@@ -29,6 +29,7 @@ from resolve_frontend_html_route import (  # noqa: E402
     read_json,
     resolve_frontend_route,
 )
+from hooks.code_dialogue_ownership import code_dialogue_run_matches, code_dialogue_threads, read_code_dialogues  # noqa: E402
 from hooks.task_run_integrity import strict_task_run_integrity_error  # noqa: E402
 from hooks.plan_write_ownership import is_test_asset_path  # noqa: E402
 from hooks.utest_test_environment import prospective_content, validate_worktree_pom  # noqa: E402
@@ -568,10 +569,18 @@ def validate_code_task_run_write(
             "active task run path identity mismatch",
             system_message="活动 task run 的路径身份与密封内容不一致，禁止据此授权写代码。",
         )
-    dialogue = run.get("codeSessionThreadId")
-    hook_session = (_CURRENT_PAYLOAD or {}).get("session_id") or os.environ.get("SESSION_ID")
-    if dialogue and hook_session != dialogue:
-        return block("Code TASK belongs to a different conversation", system_message="请回到当前 Batch 对话修改源码。")
+    if run.get("codeSessionRunId") is not None or run.get("codeSessionThreadId") is not None:
+        hook_session = (_CURRENT_PAYLOAD or {}).get("session_id") or os.environ.get("SESSION_ID")
+        batch_id = run["batchId"]
+        try:
+            ledger = read_code_dialogues(feature_dir(workspace, feature))
+            entry = ledger.get("batches", {}).get(batch_id)
+            authorized = (entry and not entry.get("receiptId") and entry["threadId"] == hook_session
+                          and code_dialogue_run_matches(run, ledger["id"], batch_id, code_dialogue_threads(entry)))
+        except (OSError, ValueError, KeyError, AttributeError, TypeError):
+            authorized = False
+        if not authorized:
+            return block("Code TASK belongs to a different conversation", system_message="请在当前拥有 Batch 的对话修改源码。")
     if run.get("status") != "started":
         return block(
             f"task run status={run.get('status')} does not authorize source writes",

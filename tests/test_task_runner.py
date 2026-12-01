@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from hooks.plan_json import load_plan_bundle, task_contract_sha256, task_set_digest  # noqa: E402
+from hooks.plan_json import task_contract_sha256, task_set_digest  # noqa: E402
 from hooks import plan_writer as plan_writer_module  # noqa: E402
 from hooks import task_runner as task_runner_module  # noqa: E402
 from hooks.parallel_validation_ownership import build_pipeline_contract  # noqa: E402
@@ -420,34 +420,60 @@ class TaskRunnerTest(unittest.TestCase):
             root_path.write_text(json.dumps(root), encoding="utf-8")
             _refresh_parallel_pipeline(feature_dir)
 
-            def run(thread: str, command: str, *args: str) -> dict:
+            def run(thread: str, command: str, *args: str, expected_exit_code: int = 0) -> dict:
                 output = io.StringIO()
                 with patch.dict("os.environ", {"SESSION_ID": thread}), redirect_stdout(output):
                     result = task_runner_module.main([
                         command, "--workspace", str(workspace), "--feature", "alpha", *args,
                     ])
-                self.assertEqual(result, 0, output.getvalue())
+                self.assertEqual(result, expected_exit_code, output.getvalue())
                 return json.loads(output.getvalue())
 
-            def progress() -> dict:
-                return task_runner_module.inspect_code_dialogue_progress(
-                    load_plan_bundle(feature_dir), feature_dir
-                )
-
             with patch.object(task_runner_module, "_code_dialogue_checkpoint") as checkpoint:
+                from inspect_state import _load_board_config, build_run_context, build_run_payload
+                (workspace / ".autobizdevops" / "state.json").write_text(json.dumps({
+                    "alpha": {"feature": "alpha", "owner": "test", "checkpoint": "code_in_progress",
+                              "stage": "Code", "iteration": "1", "updated_at": "2026-06-29 12:00:00"},
+                }), encoding="utf-8")
+                config = _load_board_config()
                 for index, ref in enumerate(batch_refs, 1):
                     repo = repositories[ref]
                     batch_id, task_id = f"B{index:03}", f"T{index:03}"
                     thread = f"{batch_id}-thread"
-                    self.assertEqual(progress(), {
-                        "completedCodeBatches": index - 1, "codeDialogueWorkspace": str(repo),
-                    })
+                    view = build_run_payload(workspace.resolve(), "alpha", config)
+                    self.assertNotIn("completedCodeBatches", view["run"])
+                    self.assertNotIn("codeDialogueWorkspace", view["run"])
+                    node_id = view["run"]["currentNodeId"]
+                    self.assertEqual(node_id, "dev.code" if index == 1 else f"dev.code.{batch_id}")
+                    definition = next(node for node in view["workflow"]["nodes"] if node["id"] == node_id)
+                    status = next(node["nodeStatus"] for node in view["run"]["nodes"] if node["id"] == node_id)
+                    action = next(state["nextAction"] for state in definition["states"] if state["nodeStatus"] == status)
+                    self.assertEqual(action["slashSkill"], "autodev-code")
+                    if index > 1:
+                        self.assertIn(f"--expected-batch {batch_id}", action["userMessage"])
+                        self.assertEqual(run("late-thread", "next-code-batch", "--expected-batch", "B001",
+                                             expected_exit_code=1)["error"], "code_batch_dispatch_changed")
+                    canonical, _ = build_run_context(workspace.resolve(), "alpha", config)
+                    self.assertEqual(canonical["run"]["currentNodeId"], "dev.code")
+                    task_args = ("--task-id", task_id, "--code-workspace", str(repo))
+                    if index == 2:
+                        unassigned = run(thread, "start", *task_args, expected_exit_code=1)
+                        self.assertEqual(unassigned["error"], "code_dialogue_task_not_assigned")
+                        self.assertEqual(unassigned["requiredAction"], "next_code_batch")
+                    if index == 3:
+                        stale_takeover = run("stale-thread", "next-code-batch", "--take-over-from", "B002-thread",
+                                             expected_exit_code=1)
+                        self.assertEqual(stale_takeover["error"], "code_dialogue_takeover_conflict")
                     batch = run(thread, "next-code-batch")
                     self.assertEqual(
                         (batch["batchId"], batch["workspaceRef"], batch["codeWorkspace"]),
                         (batch_id, ref, str(repo.resolve())),
                     )
-                    task_args = ("--task-id", task_id, "--code-workspace", str(repo))
+                    if index == 2:
+                        wrong_thread = run("another-thread", "start", *task_args, expected_exit_code=1)
+                        self.assertEqual(wrong_thread["error"], "code_dialogue_task_not_assigned")
+                        self.assertEqual(wrong_thread["requiredAction"], "next_code_batch")
+                        self.assertFalse((feature_dir / ".task-runs" / task_id).exists())
                     started = run(thread, "start", *task_args)
                     (repo / f"{task_id}.txt").write_text(f"{ref} implementation\n", encoding="utf-8")
                     run_args = ("--run-id", started["runId"])
@@ -458,17 +484,43 @@ class TaskRunnerTest(unittest.TestCase):
                     run(thread, "record-compile", *run_args, "--attempt-id", attempt["attemptId"],
                         "--exit-code", "0", "--log-exit-code", "0", "--output-file", str(compile_log))
                     run(thread, "finish-implementation", *task_args, *run_args)
+                    if index == 2:
+                        new_thread = "B002-recovery-thread"
+                        taken_over = run(new_thread, "next-code-batch", "--expected-batch", batch_id)
+                        self.assertEqual(taken_over["batchId"], batch_id)
+                        self.assertEqual(taken_over["tasks"][0]["runId"], started["runId"])
+                        self.assertEqual(taken_over["tasks"][0]["runStatus"], "implemented")
+                        stale = run(thread, "next-code-batch", "--expected-batch", batch_id, expected_exit_code=1)
+                        self.assertEqual(stale["error"], "code_dialogue_superseded")
+                        denied = run(thread, "finish-code-batch", "--batch-id", batch_id,
+                                     "--review-summary", "Stale dialogue", expected_exit_code=1)
+                        self.assertEqual(denied["error"], "code_dialogue_superseded")
+                        thread = new_thread
+                    if index == 3:
+                        with patch.object(plan_writer_module, "mark_parallel_batch_tasks_merged",
+                                          side_effect=OSError("interrupted during delivery")):
+                            run(thread, "finish-code-batch", "--batch-id", batch_id,
+                                "--review-summary", "Verified batch implementation", expected_exit_code=1)
+                        ledger = feature_dir / ".task-runs" / "code-dialogues.json"
+                        saved_delivery = json.loads(ledger.read_text(encoding="utf-8"))["batches"][batch_id]
+                        thread = "B003-recovery-thread"
+                        resumed = run(thread, "next-code-batch", "--expected-batch", batch_id)
+                        self.assertEqual(resumed["status"], "resume_delivery")
+                        self.assertEqual(resumed["reviewSummary"], saved_delivery["reviewSummary"])
                     finished = run(thread, "finish-code-batch", "--batch-id", batch_id,
                                    "--review-summary", "Verified batch implementation")
+                    if index == 3:
+                        completed_delivery = json.loads(ledger.read_text(encoding="utf-8"))["batches"][batch_id]
+                        self.assertEqual(completed_delivery["receiptId"], saved_delivery["receiptId"])
                     if index < len(batch_refs):
                         self.assertEqual(finished["status"], "batch_done")
                         self.assertEqual(finished["nextBatchId"], f"B{index + 1:03}")
+                        self.assertEqual(run(thread, "next-code-batch")["status"], "batch_done")
                     else:
                         self.assertEqual(finished["status"], "code_done")
 
                 from hooks.evidence_integrity_gate import check_code_done
                 self.assertEqual(check_code_done(feature_dir), [])
-                self.assertEqual(progress(), {"completedCodeBatches": len(batch_refs)})
                 self.assertEqual(checkpoint.call_args.args[2], "code_done")
 
     def test_review_only_plan_finishes_implementation_and_merges_without_batch_compile(self) -> None:

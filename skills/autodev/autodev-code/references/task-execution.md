@@ -2,6 +2,8 @@
 
 在 `next-code-batch` 返回的业务 checkout 工作。按 TASK 依赖顺序执行，保留已有源码和 Git 暂存状态。
 
+续跑时使用 `next-code-batch` 返回的 `runId` 和 `runStatus`。已开工的 TASK 沿用原 Run 和前端 Route，检查当前源码与已有证据后继续；`implementation_recording` 从完成登记继续，`repairMode=true` 时带 `--repair-mode`。已完成实现的 TASK 直接纳入本批 Review。
+
 1. 用 `code_task_context.py --checkout-session --task-id <TASK> --code-workspace <checkout>` 获取规格、设计和明确的实施范围。仅前端 TASK 需要先按 [Route 与回检](frontend-route.md) 做准备。
 2. 用 `task_runner.py start --task-id <TASK> --code-workspace <checkout>` 开工。已有活动 Run 时先用同一 Runner 的 `inspect`，恢复本 TASK 的真实 Run ID。源码使用普通文件工具修改。
 3. 后端在同一 checkout 的实际模块目录运行生产编译，按下文登记。前端按现有回检脚本验证当前源码。禁止补跑 UTest/E2E 或生成测试资产。
@@ -12,6 +14,6 @@
 
 ## 后端生产编译
 
-1. 默认用 `execute` 的 `run_in_background: true` 启动一次 `prepare-compile --run-id <TASK runId> --execution-cwd <当前模块绝对路径> -- <实际编译 argv>`。收到后台命令 ID 后，在同一对话用 `monitor` 等待终态。若平台自动回传结果，等待平台回传。确认成功并保存 `attemptId` 后继续。轮询超时只续等。
+1. 用 `execute` 启动一次 `prepare-compile --run-id <TASK runId> --execution-cwd <当前模块绝对路径> -- <实际编译 argv>`。托管模式使用平台默认前台执行。直接返回成功结果时保存 `attemptId`；如果平台返回后台任务 ID，则在同一对话等待其终态，保存 `attemptId` 后继续。
 2. 在模块目录前台运行同一命令，例如 `mvn -B -DskipTests compile`。为 `execute` 传入 `run_in_background: false`，用 Bash `2>&1 | tee <临时日志>` 捕获完整日志，管道后立即保存 `PIPESTATUS` 中的编译和日志退出码。
 3. `record-compile --run-id <TASK runId> --attempt-id <attemptId> --exit-code <编译退出码> --log-exit-code <tee 退出码> --output-file <完整日志>`。编译失败直接修复当前 TASK 的问题，再准备并运行新一轮编译。

@@ -24,6 +24,89 @@ class FrontendVerificationTest(unittest.TestCase):
         page.write_text('export default function Page() { return <div>Ready</div>; }')
         return workspace, fd, code, state
 
+    def test_cli_verifies_the_same_vue_run_after_code_dialogue_takeover(self):
+        from hooks import code_execution_guard, frontend_route_write_guard as write_guard, task_runner
+        from tests.test_task_runner import _read_batch, _refresh_parallel_pipeline, _write_batch
+
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace, fd, code = _workspace(Path(tmp))
+            _configure_frontend_without_batch_compile(fd)
+            plan_path = fd / 'plan.json'
+            plan = fv.read(plan_path)
+            plan['codeWorkspaces'] = {'default': str(code)}
+            plan['batches'][0]['workspaceRef'] = 'default'
+            plan_path.write_text(json.dumps(plan), encoding='utf-8')
+            batch = _read_batch(fd)
+            batch['tasks'][0]['scope']['workspaceRoots'] = {'default': '.'}
+            _write_batch(fd, batch)
+            _refresh_parallel_pipeline(fd)
+
+            base = ('--workspace', str(workspace), '--feature', 'alpha')
+            def next_batch(session, *args, expected_exit_code=0):
+                with (patch.dict(os.environ, {'SESSION_ID': session}),
+                      patch.object(task_runner, '_code_dialogue_checkpoint'), redirect_stdout(io.StringIO()) as output):
+                    code_status = task_runner.main(['next-code-batch', *base, *args])
+                self.assertEqual(code_status, expected_exit_code, output.getvalue())
+                return json.loads(output.getvalue())
+
+            owner, successor = 'owning-code-dialogue', 'successor-code-dialogue'
+            next_batch(owner)
+            with patch.dict(os.environ, {'SESSION_ID': owner}):
+                run_id = _start(workspace, code)['runId']
+                (code / 'src').mkdir()
+                page = code / 'src/Page.vue'
+                page.write_text('<template><div>Ready</div></template>', encoding='utf-8')
+                args = (workspace, code, run_id, 'src/Page.vue', '--workspace-ref', 'default')
+                path = fv.report_path(fd, 'T001', run_id)
+
+                for session, error in ((successor, 'code_dialogue_task_not_assigned'),
+                                       ('', 'code_session_task_binding_mismatch')):
+                    with self.subTest(session=session), patch.dict(os.environ, {'SESSION_ID': session}):
+                        denied = _verify_frontend(*args)
+                        self.assertEqual(denied.returncode, 2, denied.stdout + denied.stderr)
+                        self.assertEqual(json.loads(denied.stdout), {'status': 'blocked', 'error': error})
+                        self.assertFalse(path.exists())
+
+                verified = _verify_frontend(*args)
+                self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+                self.assertEqual(json.loads(verified.stdout)['status'], 'passed')
+
+            ledger = fd / '.task-runs/code-dialogues.json'
+            before = ledger.read_bytes()
+            wrong_owner = next_batch(successor, '--take-over-from', 'wrong-thread', expected_exit_code=1)
+            self.assertEqual(wrong_owner['error'], 'code_dialogue_takeover_conflict')
+            self.assertEqual(ledger.read_bytes(), before)
+            run_path = fd / '.task-runs' / 'T001' / f'{run_id}.json'
+            original_run = run_path.read_bytes()
+            taken_over = next_batch(successor)
+            self.assertEqual((taken_over['status'], taken_over['batchId']), ('execute_batch', 'B001'))
+            self.assertEqual((taken_over['tasks'][0]['runId'], taken_over['tasks'][0]['runStatus']), (run_id, 'started'))
+            self.assertEqual(run_path.read_bytes(), original_run)
+            self.assertEqual(next_batch(successor), taken_over)
+            self.assertEqual(next_batch(successor, '--take-over-from', owner), taken_over)
+
+            for session, expected in ((owner, 2), (successor, 0)):
+                with (self.subTest(session=session), patch.object(write_guard, '_CURRENT_PAYLOAD', {'session_id': session}),
+                      redirect_stdout(io.StringIO())):
+                    self.assertEqual(write_guard.validate_code_task_run_write(workspace, 'alpha', target_path=page), expected)
+            shell_call = {'tool_name': 'execute', 'tool_input': {'command': 'git status', 'cwd': str(code)}}
+            with patch.object(code_execution_guard, '_feature_dir', return_value=fd):
+                self.assertIn('CODE_DIALOGUE_SUPERSEDED',
+                              code_execution_guard.guard({**shell_call, 'session_id': owner}))
+                self.assertIsNone(code_execution_guard.guard({**shell_call, 'session_id': successor}))
+            with patch.dict(os.environ, {'SESSION_ID': owner}):
+                denied = _verify_frontend(*args)
+                self.assertEqual(denied.returncode, 2, denied.stdout + denied.stderr)
+                self.assertEqual(json.loads(denied.stdout)['error'], 'code_dialogue_task_not_assigned')
+
+            with patch.dict(os.environ, {'SESSION_ID': successor}):
+                verified = _verify_frontend(*args)
+                self.assertEqual(verified.returncode, 0, verified.stdout + verified.stderr)
+                self.assertTrue(json.loads(verified.stdout)['cacheHit'])
+                finished = _run('finish-implementation', *base, '--task-id', 'T001', '--code-workspace', str(code),
+                                '--run-id', run_id)
+                self.assertEqual(finished.returncode, 0, finished.stdout + finished.stderr)
+
     def test_default_targets_use_changed_files_in_react_and_vue_projects(self):
         from tests.test_task_runner import _git
         for page_name, content in (

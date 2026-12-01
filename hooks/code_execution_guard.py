@@ -30,6 +30,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from hooks.code_dialogue_ownership import code_dialogue_threads, read_code_dialogues
+
 try:
     from hooks.code_shell_analysis import analyze_script, normalize_path, absolute_path, executable, Invocation
 except ImportError:  # Direct hook execution from the plugin hooks directory.
@@ -84,6 +86,19 @@ def _feature_dir() -> Path | None:
     if workspace is None or not feature:
         return None
     return workspace / ".autobizdevops" / "features" / feature
+
+
+def _superseded_dialogue_batch(payload: dict[str, Any]) -> str | None:
+    session = payload.get("session_id") or os.environ.get("SESSION_ID")
+    feature_dir = _feature_dir()
+    if not session or feature_dir is None:
+        return None
+    try:
+        entries = read_code_dialogues(feature_dir).get("batches", {})
+        return next((batch_id for batch_id, entry in entries.items()
+                     if session in code_dialogue_threads(entry)[:-1]), None)
+    except (OSError, ValueError, AttributeError, TypeError):
+        return None
 
 
 def _normalize_path(raw: Any) -> str:
@@ -407,6 +422,11 @@ def guard(payload: dict[str, Any]) -> str | None:
     if not command:
         return None
     base = _execution_directory(payload, tool_input)
+    superseded_batch = _superseded_dialogue_batch(payload)
+    if superseded_batch:
+        failure = {"code": "CODE_DIALOGUE_SUPERSEDED",
+                   "reason": f"Batch {superseded_batch} 的执行权已交给新对话，请结束本回合"}
+        return _block_reason("CODE_EXECUTION_FORBIDDEN", [failure], base, None, [], "shell", tool_input, payload)
     analysis = analyze_script(command, base)
     has_validation = any(_is_validation_invocation(inv.argv) for inv in analysis.invocations)
     if not has_validation and not (analysis.issues and FORBIDDEN_COMMAND_RE.search(command)):

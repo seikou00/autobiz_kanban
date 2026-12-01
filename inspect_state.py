@@ -271,20 +271,42 @@ def build_run_context(workspace: Path, feature: str, config: dict) -> tuple[dict
     }
     if workflow_skipped:
         output["run"]["workflowSkippedNodes"] = list(workflow_skipped)
-    if feature_dir is not None and current_node_id in {"dev.plan", "dev.code", "dev.detail_design"}:
-        try:
-            from hooks.plan_json import load_plan_bundle
-            from hooks.task_runner import inspect_code_dialogue_progress
-            output["run"].update(inspect_code_dialogue_progress(load_plan_bundle(feature_dir), feature_dir))
-        except (OSError, ValueError):
-            pass
 
     return output, config
 
 
 def build_run_payload(workspace: Path, feature: str, config: dict) -> dict:
-    """Build the Feature Status payload used by both CLI and session context."""
+    """Build the public board view; session policy uses the canonical workflow."""
     payload, _effective_config = build_run_context(workspace, feature, config)
+    run = payload["run"]
+    if run["currentNodeId"] != "dev.code":
+        return payload
+    code_run = next(node for node in run["nodes"] if node["id"] == "dev.code")
+    if code_run["nodeStatus"] != "in_progress":
+        return payload
+    feature_dir = find_feature_dir(workspace, feature)
+    if feature_dir is None:
+        return payload
+    from hooks.code_dialogue_ownership import code_dialogue_ledger
+    if not code_dialogue_ledger(feature_dir).is_file():
+        return payload
+    try:
+        from hooks.plan_json import load_plan_bundle
+        from hooks.task_runner import inspect_code_dialogue_handoff
+        batch_id = inspect_code_dialogue_handoff(load_plan_bundle(feature_dir), feature_dir)
+    except (OSError, ValueError, KeyError, TypeError) as exc:
+        run.update(featureStatus="error", codeBatchError=str(exc))
+        return payload
+    if not batch_id:
+        return payload
+    code_node = next(node for node in payload["workflow"]["nodes"] if node["id"] == "dev.code")
+    projected_id = f"dev.code.{batch_id}"
+    run["currentNodeId"] = code_run["id"] = code_node["id"] = projected_id
+    code_node["label"] += f"（当前 {batch_id}）"
+    for state in code_node["states"]:
+        action = state.get("nextAction") or {}
+        if state["nodeStatus"] == "in_progress" and action.get("slashSkill") == "autodev-code":
+            action["userMessage"] += f" 本次仅处理 {batch_id}，领取命令须带 --expected-batch {batch_id}。"
     return payload
 
 

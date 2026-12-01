@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 from functools import lru_cache
 import hashlib
 import json
@@ -19,7 +20,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from hooks.json_writer_common import atomic_write_json
+from hooks.json_writer_common import atomic_write_json, resolve_feature, resolve_workspace
 from hooks.repository_snapshot import capture_file_snapshot
 from hooks.resolve_frontend_html_route import FRONTEND_ROOT, feature_dir, resolve_frontend_route
 
@@ -592,7 +593,17 @@ def main() -> int:
     if not 1 <= args.timeout <= 120 or not 100 <= args.width <= 4096 or not 100 <= args.height <= 4096:
         ap.error('timeout 1..120 seconds; viewport 100..4096')
     try:
-        result = verify(args)
+        session = nullcontext()
+        if not args.parallel_run_id and os.environ.get('SESSION_ID'):
+            from hooks import task_runner as tr
+
+            workspace, feature = resolve_workspace(args.workspace), resolve_feature(args.feature)
+            ledger = tr._code_dialogue_ledger(feature_dir(workspace, feature))
+            if ledger.is_file():
+                args.workspace, args.feature = workspace, feature
+                session = tr.bind_code_dialogue_task(args, workspace, feature, ledger)
+        with session:
+            result = verify(args)
         # Large findings stay on disk; agent reads the report only when needed.
         summary = {k: v for k, v in result.items() if k not in {'static', 'capture', 'assets', 'projectCheck'}}
         summary['projectCheckStatus'] = result.get('projectCheck', {}).get('status', 'not-run')

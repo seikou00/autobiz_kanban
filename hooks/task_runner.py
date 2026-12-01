@@ -11,10 +11,12 @@ import os
 import subprocess
 import sys
 import uuid
+from collections.abc import Iterator
+from contextlib import contextmanager
 from contextvars import ContextVar
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath, PureWindowsPath
-from typing import Any
+from typing import Any, TypedDict
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -23,6 +25,12 @@ if str(ROOT) not in sys.path:
 
 from hooks.evidence_store import EvidenceStoreError, append_evidence, read_records, stream_path  # noqa: E402
 from hooks.evidence_kernel import FileLock  # noqa: E402
+from hooks.code_dialogue_ownership import (  # noqa: E402
+    code_dialogue_ledger as _code_dialogue_ledger,
+    code_dialogue_run_matches,
+    code_dialogue_threads,
+    read_code_dialogues as _read_code_dialogues,
+)
 from hooks.runtime_guidance import RuntimeArgumentParser
 from hooks.json_writer_common import atomic_write_json, resolve_feature, resolve_workspace  # noqa: E402
 from hooks.plan_json import (  # noqa: E402
@@ -62,9 +70,20 @@ from hooks.task_run_integrity import (  # noqa: E402
     task_run_integrity_error,
     task_run_integrity_sha256,
 )
-from hooks.code_execution_guard import _production_compile_argv, _maven_arguments  # noqa: E402
+from hooks.code_execution_guard import ACTIVE_CODE_RUN_STATUSES, _production_compile_argv, _maven_arguments  # noqa: E402
 
-code_session_binding: ContextVar[dict[str, str] | None] = ContextVar("code_session_binding", default=None)
+
+class CodeSessionBinding(TypedDict):
+    workspace: str
+    feature: str
+    batchId: str
+    runId: str
+    repoRoot: str
+    threadId: str
+    threads: tuple[str, ...]
+
+
+code_session_binding: ContextVar[CodeSessionBinding | None] = ContextVar("code_session_binding", default=None)
 
 
 class TaskRunnerError(ValueError):
@@ -1110,9 +1129,7 @@ def _load_run(feature_dir: Path, task_id: str, run_id: str) -> tuple[Path, dict[
     _verify_task_run_integrity(state)
     session = code_session_binding.get()
     if state.get("codeSessionRunId") is not None or session is not None:
-        if (session is None or state.get("codeSessionRunId") != session["runId"]
-                or state.get("codeSessionThreadId") != session["threadId"]
-                or state.get("batchId") != session["batchId"]):
+        if session is None or not code_dialogue_run_matches(state, session["runId"], session["batchId"], session["threads"]):
             raise TaskRunnerError("code_session_task_binding_mismatch")
     return path, state
 
@@ -2357,15 +2374,6 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
         return _emit_error(exc)
 
 
-def _code_dialogue_ledger(feature_dir: Path) -> Path:
-    return feature_dir / ".task-runs" / "code-dialogues.json"
-
-
-def _read_code_dialogues(feature_dir: Path) -> dict[str, Any]:
-    path = _code_dialogue_ledger(feature_dir)
-    return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
-
-
 def _code_dialogue_thread() -> str:
     thread = os.environ.get("SESSION_ID", "").strip()
     if not thread or len(thread) > 128:
@@ -2387,10 +2395,11 @@ def _code_dialogue_checkpoint(workspace: Path, feature: str, checkpoint: str) ->
                               output=(result.stdout or result.stderr).strip())
 
 
-def _reviewed_code_dialogue_batches(ordered: list[dict], entries: dict) -> set[str]:
+def _reviewed_code_dialogue_batches(ordered: list[dict], entries: dict, run_id: str | None) -> set[str]:
     return {
         item["id"] for item in ordered
         if normalize_status(item.get("status")) == "done"
+        and run_id and item.get("deliveryRunId") == run_id
         and item.get("deliveryReceiptId") == entries.get(item["id"], {}).get("receiptId")
         and entries.get(item["id"], {}).get("receiptId")
     }
@@ -2409,17 +2418,19 @@ def _next_code_dialogue_batch(ordered: list[dict], reviewed: set[str]) -> dict |
                  and set(item.get("deps", [])) <= reviewed), None)
 
 
-def inspect_code_dialogue_progress(plan: PlanBundle, feature_dir: Path) -> dict[str, str | int]:
+def inspect_code_dialogue_handoff(plan: PlanBundle, feature_dir: Path) -> str | None:
     if plan.root.get("taskSetStatus") != "finalized" or not plan.batches:
-        return {}
+        return None
     ordered = plan.root["batches"]
-    entries = _read_code_dialogues(feature_dir).get("batches", {})
-    reviewed = _reviewed_code_dialogue_batches(ordered, entries)
-    progress: dict[str, str | int] = {"completedCodeBatches": len(reviewed)}
+    ledger = _read_code_dialogues(feature_dir)
+    if ledger and ledger.get("digest") != task_set_digest(plan.root, plan.batches):
+        raise TaskRunnerError("code_dialogue_plan_changed")
+    entries = ledger.get("batches", {})
+    reviewed = _reviewed_code_dialogue_batches(ordered, entries, ledger.get("id"))
+    if not reviewed:
+        return None
     batch = _next_code_dialogue_batch(ordered, reviewed)
-    if batch is not None:
-        _, progress["codeDialogueWorkspace"] = _code_dialogue_batch_workspace(plan, batch["id"])
-    return progress
+    return batch["id"] if batch is not None else None
 
 
 def _code_dialogue_handoff(batch_id: str, next_batch: dict | None, entries: dict) -> int:
@@ -2431,11 +2442,39 @@ def _code_dialogue_handoff(batch_id: str, next_batch: dict | None, entries: dict
     label = f"{next_id} {title}".strip()
     owner = entries.get(next_id, {}).get("threadId")
     if owner:
-        notice += f"下一批 {label} 已分配，请在该批对话中继续。"
+        notice += f"下一批 {label} 已在新对话领取。"
     else:
-        notice += f"请在看板新开一个 Code 对话，继续执行下一批 {label}。"
+        notice += f"下一批 {label} 使用新对话。托管模式等待看板启动，手动模式请在看板新开 Code 对话。"
     return _emit(True, status="batch_done", batchId=batch_id, nextBatchId=next_id, nextBatchTitle=title,
                  **({"nextThreadId": owner} if owner else {}), notice=notice)
+
+
+def _code_dialogue_task_progress(
+    feature_dir: Path, task: dict, session_id: str, batch_id: str, threads: tuple[str, ...],
+) -> dict:
+    task_id = task["id"]
+    progress = {"taskId": task_id, "title": task.get("title") or "", "status": task["status"]}
+    active_run = implemented_run = None
+    for path in _runs_dir(feature_dir, task_id).glob("*.json"):
+        run = json.loads(path.read_text(encoding="utf-8"))
+        if not isinstance(run, dict) or not code_dialogue_run_matches(run, session_id, batch_id, threads):
+            continue
+        if run.get("taskId") != task_id or run.get("runId") != path.stem:
+            raise TaskRunnerError("code_dialogue_task_run_identity_mismatch", taskId=task_id)
+        _verify_task_run_integrity(run)
+        if run.get("status") in ACTIVE_CODE_RUN_STATUSES:
+            if active_run is not None:
+                raise TaskRunnerError("code_dialogue_active_task_run_not_unique", taskId=task_id)
+            active_run = run
+        elif (run.get("status") == "implemented" and task.get("latestImplementationEvidenceId")
+              and run.get("implementationEvidenceId") == task["latestImplementationEvidenceId"]):
+            implemented_run = run
+    run = active_run or implemented_run
+    if run is not None:
+        progress.update(runId=run["runId"], runStatus=run["status"])
+        if (run.get("repairContext") or {}).get("taskRepair"):
+            progress["repairMode"] = True
+    return progress
 
 
 def _cmd_code_dialogue(args: argparse.Namespace) -> int:
@@ -2457,8 +2496,8 @@ def _cmd_code_dialogue(args: argparse.Namespace) -> int:
                 raise TaskRunnerError("code_dialogue_plan_changed")
             entries = state["batches"]
             ordered = plan.root["batches"]
-            reviewed = _reviewed_code_dialogue_batches(ordered, entries)
-            previous_id = next((key for key, entry in entries.items() if entry["threadId"] == thread), None)
+            reviewed = _reviewed_code_dialogue_batches(ordered, entries, state["id"])
+            previous_id = next((key for key, entry in entries.items() if thread in code_dialogue_threads(entry)), None)
             if len(reviewed) == len(ordered):
                 _code_dialogue_checkpoint(workspace, feature, "code_done")
                 return _emit(True, status="code_done", notice="全部批次已通过 Review，Code 已完成。")
@@ -2468,9 +2507,26 @@ def _cmd_code_dialogue(args: argparse.Namespace) -> int:
             if not batch:
                 raise TaskRunnerError("code_dialogue_no_ready_batch")
             batch_id = batch["id"]
+            if args.command == "next-code-batch" and args.expected_batch and args.expected_batch != batch_id:
+                raise TaskRunnerError("code_batch_dispatch_changed", expectedBatchId=args.expected_batch, batchId=batch_id)
             entry = entries.get(batch_id)
+            take_over_from = args.take_over_from if args.command == "next-code-batch" else None
+            if take_over_from is not None:
+                threads = code_dialogue_threads(entry) if entry else ()
+                replay = threads[-2:] == (take_over_from, thread)
+                if not entry or not (
+                    replay or (previous_id is None and entry["threadId"] == take_over_from)
+                ):
+                    raise TaskRunnerError("code_dialogue_takeover_conflict", batchId=batch_id,
+                                          requiredAction="next_code_batch")
             if entry and entry["threadId"] != thread:
-                raise TaskRunnerError("code_dialogue_already_assigned", batchId=batch_id, threadId=entry["threadId"])
+                if previous_id is not None:
+                    raise TaskRunnerError("code_dialogue_superseded", batchId=previous_id,
+                                          notice="本对话的 Batch 执行权已交接，请结束本回合。")
+                if args.command != "next-code-batch":
+                    raise TaskRunnerError("code_dialogue_already_assigned", batchId=batch_id,
+                                          requiredAction="next_code_batch")
+                entry = {**entry, "threadId": thread, "previousThreadIds": list(code_dialogue_threads(entry))}
             workspace_ref, checkout = _code_dialogue_batch_workspace(plan, batch_id)
             code = Path(checkout).resolve(strict=True)
             repo = resolve_git_root(code)
@@ -2478,26 +2534,35 @@ def _cmd_code_dialogue(args: argparse.Namespace) -> int:
             if args.command == "next-code-batch":
                 if normalize_status(batch.get("status")) == "done":
                     raise TaskRunnerError("code_dialogue_requires_code_rollback_for_old_delivery")
+                entry = entry or {"threadId": thread}
+                threads = code_dialogue_threads(entry)
+                task_list = [_code_dialogue_task_progress(feature_dir, task, state["id"], batch_id, threads)
+                             for task in tasks]
                 _code_dialogue_checkpoint(workspace, feature, "code_in_progress")
-                entries.setdefault(batch_id, {"threadId": thread})
+                entries[batch_id] = entry
                 atomic_write_json(_code_dialogue_ledger(feature_dir), state)
+                if entry.get("receiptId"):
+                    return _emit(True, status="resume_delivery", batchId=batch_id, reviewSummary=entry["reviewSummary"])
                 title = batch.get("title") or ""
                 label = f"{batch_id} {title}".strip()
-                task_list = [{"taskId": task["id"], "title": task.get("title") or "", "status": task["status"]}
-                             for task in tasks]
                 task_lines = "\n".join(f"- {item['taskId']} {item['title']}".rstrip() for item in task_list)
+                action = "接管并续跑" if entry.get("previousThreadIds") else "开始执行"
                 return _emit(True, status="execute_batch", batchId=batch_id, title=title,
-                             notice=f"当前对话开始执行 Batch {label}。\n\n本批 TASK\n\n{task_lines}",
+                             notice=f"当前对话{action} Batch {label}。\n\n本批 TASK\n\n{task_lines}",
                              codeWorkspace=str(code), repoRoot=str(repo), workspaceRef=workspace_ref,
                              tasks=task_list)
             summary = args.review_summary.strip()
             if not summary or not entry or args.batch_id != batch_id:
                 raise TaskRunnerError("code_dialogue_requires_matching_batch_and_review")
             implementations = {task["id"]: task.get("latestImplementationEvidenceId") for task in tasks}
+            if entry.get("receiptId") and (summary != entry.get("reviewSummary")
+                                          or implementations != entry.get("implementationEvidenceIds")):
+                raise TaskRunnerError("code_batch_delivery_receipt_changed", batchId=batch_id)
             if any(normalize_status(task.get("status")) != "implemented" or not implementations[task["id"]]
                    for task in tasks):
                 raise TaskRunnerError("code_dialogue_tasks_not_implemented", batchId=batch_id)
             records = {record["evidenceId"]: record for record in read_records(stream_path(feature_dir))}
+            threads = code_dialogue_threads(entry)
             reviewed_files = {}
             for task_id, evidence_id in implementations.items():
                 evidence = records.get(evidence_id) or {}
@@ -2508,8 +2573,7 @@ def _cmd_code_dialogue(args: argparse.Namespace) -> int:
                 saved = json.loads(path.read_text(encoding="utf-8"))
                 _verify_task_run_integrity(saved)
                 if (saved.get("implementationEvidenceId") != evidence_id
-                        or saved.get("codeSessionRunId") != state["id"]
-                        or saved.get("codeSessionThreadId") != thread):
+                        or not code_dialogue_run_matches(saved, state["id"], batch_id, threads)):
                     raise TaskRunnerError("code_dialogue_task_evidence_invalid", taskId=task_id)
                 files = [*evidence.get("changedFiles", []), *evidence.get("supportingFiles", [])]
                 reviewed_files.update({path: saved["finalSnapshot"].get(path) for path in files})
@@ -2534,42 +2598,63 @@ def _cmd_code_dialogue(args: argparse.Namespace) -> int:
         return _emit_error(exc)
 
 
+@contextmanager
+def bind_code_dialogue_task(
+    args: argparse.Namespace, workspace: Path, feature: str, state_path: Path,
+) -> Iterator[tuple[PlanBundle, str]]:
+    """Bind a TASK operation to its assigned Code dialogue while holding the ledger lock."""
+    with FileLock(state_path.with_suffix(".lock")):
+        feature_dir = state_path.parent.parent
+        state = _read_code_dialogues(feature_dir)
+        plan = load_plan_bundle(feature_dir)
+        if state["digest"] != task_set_digest(plan.root, plan.batches):
+            raise TaskRunnerError("code_dialogue_plan_changed")
+        thread = _code_dialogue_thread()
+        batch_id = plan.task_batches.get(args.task_id) if args.task_id else next(
+            (key for key, value in state["batches"].items() if thread in code_dialogue_threads(value)), None,
+        )
+        entry = state["batches"].get(batch_id, {})
+        owner, receipt = entry.get("threadId"), entry.get("receiptId")
+        if batch_id is None or owner != thread or receipt:
+            details = {
+                "requiredAction": "next_code_batch",
+                "notice": "请在当前 Code 对话运行 task_runner.py next-code-batch，按返回状态继续。",
+            }
+            if owner and thread in code_dialogue_threads(entry)[:-1]:
+                details.update(requiredAction="end_superseded_code_dialogue",
+                               notice="本对话的 Batch 执行权已交接，请结束本回合。")
+            raise TaskRunnerError("code_dialogue_task_not_assigned", taskId=args.task_id, batchId=batch_id, **details)
+        workspace_ref, code = _code_dialogue_batch_workspace(plan, batch_id)
+        args.workspace_ref = workspace_ref
+        repo = resolve_git_root(Path(code).resolve(strict=True))
+        token = code_session_binding.set({
+            "workspace": str(workspace), "feature": feature, "batchId": batch_id,
+            "runId": state["id"], "repoRoot": str(repo), "threadId": thread,
+            "threads": code_dialogue_threads(entry),
+        })
+        try:
+            yield plan, batch_id
+        finally:
+            code_session_binding.reset(token)
+
+
 def _run_code_dialogue_task(args: argparse.Namespace, workspace: Path, feature: str, state_path: Path) -> int:
     try:
-        with FileLock(state_path.with_suffix(".lock")):
-            feature_dir = state_path.parent.parent
-            state = _read_code_dialogues(feature_dir)
-            plan = load_plan_bundle(feature_dir)
-            if state["digest"] != task_set_digest(plan.root, plan.batches):
-                raise TaskRunnerError("code_dialogue_plan_changed")
-            thread = _code_dialogue_thread()
-            batch_id = plan.task_batches.get(args.task_id) if args.task_id else next(
-                (key for key, value in state["batches"].items() if value["threadId"] == thread), None,
-            )
-            entry = state["batches"].get(batch_id, {})
-            if entry.get("threadId") != thread or entry.get("receiptId"):
-                raise TaskRunnerError("code_dialogue_task_not_assigned", taskId=args.task_id, batchId=batch_id)
-            workspace_ref, code = _code_dialogue_batch_workspace(plan, batch_id)
-            args.workspace_ref = workspace_ref
-            repo = resolve_git_root(Path(code).resolve(strict=True))
-            token = code_session_binding.set(dict(workspace=str(workspace), feature=feature, batchId=batch_id,
-                                                  runId=state["id"], repoRoot=str(repo), threadId=thread))
-            try:
-                if args.command in {"prepare-compile", "record-compile"}:
-                    if not args.task_id:
-                        matches = [
-                            task["id"] for task in plan.batches[batch_id]["tasks"]
-                            if any(path.stem == args.run_id for path in _runs_dir(feature_dir, task["id"]).glob("*.json"))
-                        ]
-                        if len(matches) != 1:
-                            raise TaskRunnerError("compile_run_not_unique_in_current_batch", runId=args.run_id, batchId=batch_id)
-                        args.task_id = matches[0]
-                    if not args.code_workspace:
-                        _, task_run = _load_run(feature_dir, args.task_id, args.run_id)
-                        args.code_workspace = task_run["requestedCodeWorkspaces"]
-                return args.func(args)
-            finally:
-                code_session_binding.reset(token)
+        with bind_code_dialogue_task(args, workspace, feature, state_path) as (plan, batch_id):
+            if args.command in {"prepare-compile", "record-compile"}:
+                feature_dir = state_path.parent.parent
+                if not args.task_id:
+                    matches = [
+                        task["id"] for task in plan.batches[batch_id]["tasks"]
+                        if any(path.stem == args.run_id for path in _runs_dir(feature_dir, task["id"]).glob("*.json"))
+                    ]
+                    if len(matches) != 1:
+                        raise TaskRunnerError("compile_run_not_unique_in_current_batch", runId=args.run_id, batchId=batch_id)
+                    args.task_id = matches[0]
+                if not args.code_workspace:
+                    _, task_run = _load_run(feature_dir, args.task_id, args.run_id)
+                    args.code_workspace = task_run["requestedCodeWorkspaces"]
+            return args.func(args)
     except (OSError, ValueError) as exc:
         return _emit_error(exc)
 
@@ -2585,6 +2670,10 @@ def build_parser() -> argparse.ArgumentParser:
         if name == "finish-code-batch":
             batch.add_argument("--batch-id", required=True)
             batch.add_argument("--review-summary", required=True)
+        else:
+            batch.add_argument("--expected-batch", help="Only accept the Batch named by the board dispatch")
+            batch.add_argument("--take-over-from", metavar="THREAD_ID",
+                               help="Require this previous owner when taking over an unfinished Batch")
         batch.set_defaults(func=_cmd_code_dialogue)
 
     def common(subparser: argparse.ArgumentParser, *, needs_run: bool = False, infer_compile_context: bool = False) -> None:
