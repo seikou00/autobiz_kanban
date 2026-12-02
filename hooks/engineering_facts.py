@@ -13,7 +13,7 @@ import re
 import subprocess
 import time
 import uuid
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 from hooks.evidence_kernel import FileLock
@@ -50,8 +50,10 @@ def repository_id(root: Path) -> str:
 
 def source_path(root: Path, relative: str) -> Path:
     raw = Path(relative)
-    if raw.is_absolute() or ".." in raw.parts or not relative or ".git" in raw.parts:
+    if raw.anchor or ".." in raw.parts or not relative or ".git" in raw.parts:
         raise ValueError("engineering_source_outside_worktree")
+    if isinstance(raw, PureWindowsPath) and any(re.search(r'[<>:"|?*\x00-\x1f]', part) for part in raw.parts):
+        raise ValueError(f"engineering_source_invalid_path:{relative!r}")
     candidate = (root / raw).resolve()
     if not candidate.is_relative_to(root.resolve()):
         raise ValueError("engineering_source_outside_worktree")

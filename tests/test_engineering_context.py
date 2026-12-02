@@ -11,10 +11,10 @@ import tempfile
 import time
 import unittest
 import zipfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from unittest.mock import patch
 
-from hooks.engineering_facts import FactStore, environment_scope, git, locate
+from hooks.engineering_facts import FactStore, environment_scope, git, locate, source_path
 from hooks.engineering_context import bound_context, build_stage_context, context_base, execute, read_json
 from hooks.json_writer_common import atomic_write_json
 from hooks.parallel_batch_stage import complete_stage, fail_stage, finalize_implementation, start_stage
@@ -23,6 +23,16 @@ from hooks.runtime_artifact_guard import guard as artifact_guard
 from hooks.runtime_guidance import command_catalog
 from tests import test_code_stage_authority as authority_fixture
 from tests import test_utest_optimization as utest_fixture
+
+
+class EngineeringSourcePathTest(unittest.TestCase):
+    def test_windows_source_path_rejects_url_query_before_resolution(self):
+        root = PureWindowsPath("D:/worktree")
+        with patch("hooks.engineering_facts.Path", PureWindowsPath):
+            with self.assertRaisesRegex(ValueError, r"engineering_source_invalid_path:.*public/env\.js\?version=20240118"):
+                source_path(root, "public/env.js?version=20240118")
+            with self.assertRaisesRegex(ValueError, "engineering_source_outside_worktree"):
+                source_path(root, "D:public/env.js")
 
 
 class SharedFactsTest(unittest.TestCase):

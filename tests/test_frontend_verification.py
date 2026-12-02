@@ -249,6 +249,29 @@ class FrontendVerificationTest(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'stale'):
                 fv.assert_current(fd, task, state, code)
 
+    def test_feature_artifacts_do_not_stale_full_scope_verification(self):
+        from hooks import task_runner as tr
+        from hooks.repository_snapshot import capture_file_snapshot
+
+        with tempfile.TemporaryDirectory() as tmp:
+            workspace, fd, code, state = self.setup_task(Path(tmp))
+            artifact = code / '.autobizdevops/features/alpha/probe.json'
+            artifact.parent.mkdir(parents=True)
+            artifact.write_text('{}', encoding='utf-8')
+            relative = artifact.relative_to(code).as_posix()
+            self.assertIn(relative, capture_file_snapshot(code))
+            finished_snapshot = capture_file_snapshot(code, exclude_feature_artifacts=True)
+            self.assertNotIn(relative, finished_snapshot)
+
+            checked = _verify_frontend(workspace, code, state['runId'], '.')
+            self.assertEqual(checked.returncode, 0, checked.stdout + checked.stderr)
+            _, _, task = tr._load_plan_and_task(fd, 'T001', require_active_batch=False)
+            fv.assert_current(fd, task, state, code, finished_snapshot)
+
+            (code / 'src/Page.tsx').write_text('export default () => null;', encoding='utf-8')
+            with self.assertRaisesRegex(ValueError, 'frontend_verification_stale'):
+                fv.assert_current(fd, task, state, code, capture_file_snapshot(code, exclude_feature_artifacts=True))
+
     def test_replaying_finished_task_reuses_recorded_evidence_after_checkout_changes(self):
         with tempfile.TemporaryDirectory() as tmp:
             workspace, fd, code, state = self.setup_task(Path(tmp))

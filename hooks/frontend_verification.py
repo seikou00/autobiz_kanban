@@ -25,7 +25,7 @@ from hooks.repository_snapshot import capture_file_snapshot
 from hooks.resolve_frontend_html_route import FRONTEND_ROOT, feature_dir, resolve_frontend_route
 
 SUFFIXES = {'.tsx', '.jsx', '.vue', '.ts', '.js', '.css', '.less', '.scss', '.sass', '.html'}
-IGNORED = {'.frontend', '.git', 'node_modules', 'dist', 'build', 'coverage', '.cmbdevclaw', '__pycache__'}
+IGNORED = {'.frontend', '.git', 'node_modules', 'dist', 'build', 'coverage', '.cmbdevclaw', '.autobizdevops', '__pycache__'}
 
 
 def digest(value) -> str:
