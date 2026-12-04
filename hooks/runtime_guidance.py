@@ -76,14 +76,17 @@ def bound_operations(ctx: dict, token: str | None) -> list[dict]:
                           (state := read_json(path)).get("parallelRunId") == ctx["runId"] and
                           state.get("status") in {"started", "in_progress", "implementation_recording"}]
                 if len(active) == 1:
+                    from hooks.task_runner import _compile_inspection
                     state = active[0]
                     bound = args + ["--run-id", state["runId"]]
-                    result.append({"action": "prepare_compile", "taskId": task["id"],
-                                   "argv": argv("task_runner.py", "prepare-compile", bound),
-                                   "missingArguments": ["--execution-cwd", "-- <production-only compile argv>"],
-                                   "requires": "backend_production_sources_ready"})
+                    compile_required = _compile_inspection(state, task)["compileSummary"]["required"]
+                    if compile_required:
+                        result.append({"action": "prepare_compile", "taskId": task["id"],
+                                       "argv": argv("task_runner.py", "prepare-compile", bound),
+                                       "missingArguments": ["--execution-cwd", "-- <production-only compile argv>"],
+                                       "requires": "backend_production_sources_ready"})
                     attempt = next((a for a in state.get("compileAttempts", []) if a.get("attemptId") == state.get("latestCompileAttemptId")), None)
-                    if attempt and attempt.get("status") != "recorded":
+                    if attempt and attempt.get("status") == "prepared":
                         result.append({"action": "record_compile", "taskId": task["id"],
                                        "argv": argv("task_runner.py", "record-compile", bound + ["--attempt-id", attempt["attemptId"]]),
                                        "missingArguments": ["--exit-code", "--log-exit-code", "--output-file"],
@@ -91,7 +94,7 @@ def bound_operations(ctx: dict, token: str | None) -> list[dict]:
                     finish_args = bound + (["--repair-mode"] if state.get("repairContext", {}).get("taskRepair") else [])
                     result.append({"action": "finish_implementation", "taskId": task["id"],
                                    "argv": argv("task_runner.py", "finish-implementation", finish_args),
-                                   "requires": "current_sources_implemented_and_required_compile_passed"})
+                                   "requires": "current_sources_implemented_and_required_compile_passed" if compile_required else "current_sources_implemented"})
     elif ctx["stage"] in {"utest", "fix"} and token:
         for task in ctx["tasks"]:
             test_args = common + ["--batch-worktree", str(ctx["root"]), "--task-id", task["id"], "--owner-token", token]

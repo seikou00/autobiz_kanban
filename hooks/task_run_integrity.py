@@ -37,6 +37,7 @@ TASK_RUN_OPTIONAL_INTEGRITY_FIELDS = (
     "codeSessionRunId",
     "codeSessionThreadId",
     "productionCompileRequired",
+    "productionCompilePolicy",
     "frontendVerificationVersion",
     "compileAttempts",
     "latestCompileAttemptId",

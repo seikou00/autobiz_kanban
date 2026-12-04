@@ -8,6 +8,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import subprocess
 import sys
 import uuid
@@ -70,7 +71,13 @@ from hooks.task_run_integrity import (  # noqa: E402
     task_run_integrity_error,
     task_run_integrity_sha256,
 )
-from hooks.code_execution_guard import ACTIVE_CODE_RUN_STATUSES, _production_compile_argv, _maven_arguments  # noqa: E402
+from hooks.code_execution_guard import (  # noqa: E402
+    ACTIVE_CODE_RUN_STATUSES,
+    FORBIDDEN_COMMAND_RE,
+    _maven_arguments,
+    _production_compile_argv,
+)
+from hooks.backend_compile_policy import assess_backend_compile_requirement  # noqa: E402
 
 
 class CodeSessionBinding(TypedDict):
@@ -1057,6 +1064,14 @@ def _start_task_unlocked(
                 claimedFiles=sorted(claimed_paths),
             )
     repository_state = _repository_state(repositories)
+    compile_policy = assess_backend_compile_requirement(
+        task=task,
+        execution_mode=execution_mode,
+        scope_workspaces=scope_workspaces,
+        snapshots={item["id"]: item["snapshot"] for item in repository_state},
+        repositories=repositories,
+        resolved_scope_paths=resolved_scope_paths,
+    )
 
     _begin_parallel_implementation(workspace, feature, parallel_run_id, batch_id)
     run_id = _new_run_id()
@@ -1068,7 +1083,8 @@ def _start_task_unlocked(
         "taskId": task_id,
         "taskContractSha256": task_contract_sha256(task),
         "executionMode": execution_mode,
-        "productionCompileRequired": task_execution_lane(task) == "backend" and execution_mode == "code",
+        "productionCompileRequired": compile_policy["required"],
+        "productionCompilePolicy": compile_policy,
         "status": "started",
         "codeWorkspace": str(next(iter(repositories.values()))),
         "requestedCodeWorkspaces": [item["requestedPath"] for item in scope_workspaces],
@@ -1163,6 +1179,45 @@ def _compile_source_digest(snapshots: dict) -> str:
     return hashlib.sha256(json.dumps(sources, sort_keys=True, ensure_ascii=False).encode("utf-8")).hexdigest()
 
 
+def _compile_changed_paths(state: dict[str, Any], snapshots: dict[str, dict[str, str | None]]) -> list[str]:
+    if not state.get("resolvedScopePaths"):
+        return []
+    changed = []
+    multiple = len(snapshots) > 1
+    for repository in _state_repositories(state):
+        repo_id = repository["id"]
+        before = repository.get("snapshot")
+        if not isinstance(before, dict):
+            raise TaskRunnerError(f"task_run_repository_snapshot_missing:{repo_id}")
+        after = snapshots[repo_id]
+        changed.extend(f"{repo_id}:{name}" if multiple else name
+                       for name in before.keys() | after.keys() if before.get(name) != after.get(name))
+    return changed
+
+
+def _update_compile_policy(state: dict[str, Any], policy: dict[str, Any]) -> None:
+    state["productionCompileRequired"] = policy["required"]
+    state["productionCompilePolicy"] = policy
+    if policy["required"]:
+        return
+    for attempt in state.get("compileAttempts", []):
+        if attempt.get("status") == "prepared":
+            attempt["status"] = "superseded_not_required"
+            if attempt.get("attemptId") == state.get("latestCompileAttemptId"):
+                state.pop("latestCompileAttemptId", None)
+
+
+def _is_compile_skip_argv(argv: list[str]) -> bool:
+    if not argv:
+        return True
+    executable = argv[0].replace("\\", "/").rsplit("/", 1)[-1].lower()
+    return (
+        re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?", executable) is not None
+        and argv[1:3] in (["-m", "compileall"], ["-m", "py_compile"])
+        and FORBIDDEN_COMMAND_RE.search(" ".join(argv)) is None
+    )
+
+
 def _compile_context(workspace: Path, feature: str, task_id: str, code_workspace: Path | list[Path],
                      run_id: str, parallel_run_id: str | None, lease_token: str | None,
                      workspace_ref: str | None) -> tuple[Path, dict[str, Any], RepositoryMap, dict[str, Any]]:
@@ -1192,13 +1247,47 @@ def prepare_compile(workspace: Path, feature: str, task_id: str, code_workspace:
                     workspace_ref: str | None = None) -> dict[str, Any]:
     """Bind a forthcoming direct Bash compilation to its source snapshot."""
     with _task_run_lock(_feature_dir(workspace, feature)):
-        path, state, repositories, _ = _compile_context(workspace, feature, task_id, code_workspace, run_id,
-                                                       parallel_run_id, lease_token, workspace_ref)
-        if not argv or not all(isinstance(arg, str) and arg for arg in argv) or not _production_compile_argv(argv):
-            raise TaskRunnerError("compile_command_not_production_only", reason=f"生产编译命令不得包含测试、打包或动态目标；实际 argv={argv}")
+        path, state, repositories, task = _compile_context(workspace, feature, task_id, code_workspace, run_id,
+                                                          parallel_run_id, lease_token, workspace_ref)
         cwd = execution_cwd.expanduser().resolve()
         if not cwd.is_dir() or not any(cwd.is_relative_to(repo) for repo in repositories.values()):
             raise TaskRunnerError("compile_workspace_mismatch", reason=f"实际编译目录 {cwd} 不在当前 TASK 的业务工作区内")
+        static_argv = all(isinstance(arg, str) and arg and "$" not in arg and "`" not in arg for arg in argv)
+        valid_argv = bool(argv and static_argv and _production_compile_argv(argv))
+        if not valid_argv and not (static_argv and _is_compile_skip_argv(argv)):
+            raise TaskRunnerError("compile_command_not_production_only", reason=f"生产编译命令不得包含测试、打包或动态目标；实际 argv={argv}")
+        snapshots = {name: _git_snapshot(repo) for name, repo in repositories.items()}
+        compile_policy = assess_backend_compile_requirement(
+            task=task,
+            execution_mode=state.get("executionMode"),
+            scope_workspaces=state.get("scopeWorkspaces"),
+            snapshots=snapshots,
+            repositories=repositories,
+            resolved_scope_paths=state.get("resolvedScopePaths"),
+            changed_files=_compile_changed_paths(state, snapshots),
+        )
+        if not compile_policy["required"] and not valid_argv:
+            _update_compile_policy(state, compile_policy)
+            state["integritySha256"] = task_run_integrity_sha256(state)
+            _save_run(path, state)
+            return {
+                "taskId": task_id,
+                "runId": run_id,
+                "parallelRunId": parallel_run_id,
+                "batchId": state["batchId"],
+                "taskContractSha256": state["taskContractSha256"],
+                "argv": list(argv),
+                "executionCwd": str(cwd),
+                "status": "skipped",
+                "skipped": True,
+                "productionCompileRequired": False,
+                "skipReason": compile_policy["reason"],
+                "detectedStack": compile_policy["stack"],
+                "reason": f"当前后端工作区为非编译型技术栈（{compile_policy['stack']}），无需执行生产编译或 record-compile，可直接执行 finish-implementation。",
+                "nextAction": "finish_implementation",
+            }
+        if not valid_argv:
+            raise TaskRunnerError("compile_command_not_production_only", reason=f"生产编译命令不得包含测试、打包或动态目标；实际 argv={argv}")
         if argv[0].replace("\\", "/").rsplit("/", 1)[-1].lower() in {"mvn", "mvn.cmd", "mvnw", "mvnw.cmd"}:
             _, files, _ = _maven_arguments(argv)
             for file in files:
@@ -1206,7 +1295,6 @@ def prepare_compile(workspace: Path, feature: str, task_id: str, code_workspace:
                 if not any(target.is_relative_to(repo) for repo in repositories.values()):
                     raise TaskRunnerError("compile_build_file_workspace_mismatch", reason=f"Maven 构建文件 {target} 超出当前 TASK 的业务工作区")
         from hooks.compile_coverage import production_fingerprint
-        snapshots = {name: _git_snapshot(repo) for name, repo in repositories.items()}
         attempt = {
             "productionFingerprint": production_fingerprint(repositories, argv, snapshots=snapshots),
             "attemptId": "compile-" + uuid.uuid4().hex,
@@ -1217,6 +1305,8 @@ def prepare_compile(workspace: Path, feature: str, task_id: str, code_workspace:
         }
         state.setdefault("compileAttempts", []).append(attempt)
         state["latestCompileAttemptId"] = attempt["attemptId"]
+        state["productionCompileRequired"] = compile_policy["required"]
+        state["productionCompilePolicy"] = compile_policy
         state["integritySha256"] = task_run_integrity_sha256(state)
         _save_run(path, state)
         return dict(attempt)
@@ -1244,7 +1334,8 @@ def record_compile(workspace: Path, feature: str, task_id: str, code_workspace: 
                                                           parallel_run_id, lease_token, workspace_ref)
         attempts = state.get("compileAttempts", [])
         attempt = next((item for item in attempts if item.get("attemptId") == attempt_id), None)
-        if attempt is None or state.get("latestCompileAttemptId") != attempt_id:
+        if (attempt is None or state.get("latestCompileAttemptId") != attempt_id
+                or attempt.get("status") not in {"prepared", "recorded"}):
             raise TaskRunnerError("compile_attempt_not_current", reason="编译结果必须引用当前 TASK/run 最新的 prepare-compile attemptId")
         if attempt.get("sourceDigest") != _compile_source_digest({name: _git_snapshot(repo) for name, repo in repositories.items()}):
             raise TaskRunnerError("compile_sources_changed", reason="生产文件在准备编译后发生变化，请保留日志并对最新代码重新编译")
@@ -1294,9 +1385,27 @@ def record_compile(workspace: Path, feature: str, task_id: str, code_workspace: 
         return dict(attempt)
 
 
-def _assert_compile_passed(feature_dir: Path, task: dict[str, Any], state: dict[str, Any], final_repositories: list[dict]) -> None:
-    if task_execution_lane(task) != "backend" or state.get("executionMode") != "code":
-        return
+def _assert_compile_passed(
+    feature_dir: Path,
+    task: dict[str, Any],
+    state: dict[str, Any],
+    final_repositories: list[dict],
+    *,
+    repositories: RepositoryMap | None = None,
+    changed_files: list[str] | None = None,
+) -> dict[str, Any]:
+    compile_policy = assess_backend_compile_requirement(
+        task=task,
+        execution_mode=state.get("executionMode"),
+        scope_workspaces=state.get("scopeWorkspaces"),
+        snapshots={r["id"]: r["snapshot"] for r in final_repositories},
+        repositories=repositories,
+        resolved_scope_paths=state.get("resolvedScopePaths"),
+        changed_files=changed_files,
+    )
+    _update_compile_policy(state, compile_policy)
+    if not compile_policy["required"]:
+        return compile_policy
     attempt = next((item for item in state.get("compileAttempts", [])
                     if item.get("attemptId") == state.get("latestCompileAttemptId")), None)
     if not attempt or attempt.get("status") != "recorded":
@@ -1317,6 +1426,7 @@ def _assert_compile_passed(feature_dir: Path, task: dict[str, Any], state: dict[
         raise TaskRunnerError("production_compile_log_missing", reason="编译 Evidence 的完整日志不可读取，不能完成实现") from exc
     if hashlib.sha256(log_content).hexdigest() != logged.get("outputSha256"):
         raise TaskRunnerError("production_compile_log_changed", reason="编译日志内容与 Evidence 哈希不一致，不能完成实现")
+    return compile_policy
 
 
 def _implementation_record(
@@ -1332,6 +1442,7 @@ def _implementation_record(
     repair_context: dict[str, Any] | None,
     prior_evidence_id: str | None = None,
     compile_evidence_id: str | None = None,
+    compile_policy: dict[str, Any] | None = None,
     supporting_file_digests: dict[str, str] | None = None,
 ) -> dict[str, Any]:
     changed_files = _changed_files(file_changes)
@@ -1365,6 +1476,9 @@ def _implementation_record(
         record["priorEvidenceId"] = prior_evidence_id
     if isinstance(compile_evidence_id, str):
         record["productionCompileEvidenceId"] = compile_evidence_id
+    if isinstance(compile_policy, dict) and not compile_policy.get("required") and compile_policy.get("reason") == "non_compiled_backend":
+        record["productionCompileSkipped"] = True
+        record["productionCompilePolicy"] = compile_policy
     if supporting_file_digests:
         record["supportingFileDigests"] = supporting_file_digests
     return record
@@ -1583,7 +1697,14 @@ def _finish_implementation_unlocked(
             )
         completion_mode = "verified_existing"
 
-    _assert_compile_passed(feature_dir, task, state, final_repositories)
+    compile_policy = _assert_compile_passed(
+        feature_dir,
+        task,
+        state,
+        final_repositories,
+        repositories=repositories,
+        changed_files=_changed_files(cumulative_file_changes),
+    )
     if state.get("frontendVerificationVersion"):
         from hooks.frontend_verification import assert_current
         try:
@@ -1603,6 +1724,7 @@ def _finish_implementation_unlocked(
         "supportingFiles": normalized_supporting,
         "noCodeChangeWhy": no_code_change_why,
     })
+    state["integritySha256"] = task_run_integrity_sha256(state)
     _save_run(path, state)
     existing = next(
         (
@@ -1649,8 +1771,10 @@ def _finish_implementation_unlocked(
                     supporting_file_digests=supporting_digests,
                     repair_context=repair_context,
                     prior_evidence_id=prior_evidence_id,
-                    compile_evidence_id=next((item.get("evidenceId") for item in state.get("compileAttempts", [])
-                                             if item.get("attemptId") == state.get("latestCompileAttemptId")), None),
+                    compile_evidence_id=(next((item.get("evidenceId") for item in state.get("compileAttempts", [])
+                                               if item.get("attemptId") == state.get("latestCompileAttemptId")), None)
+                                         if compile_policy["required"] else None),
+                    compile_policy=compile_policy,
                 ),
             )
         except EvidenceStoreError as exc:
@@ -2334,24 +2458,54 @@ def _cmd_resume(args: argparse.Namespace) -> int:
 
 def _compile_inspection(state: dict[str, Any], task: dict[str, Any] | None) -> dict[str, Any]:
     attempt = next((item for item in state.get("compileAttempts", [])
-                    if item.get("attemptId") == state.get("latestCompileAttemptId")), None)
-    required = task_execution_lane(task) == "backend" and state.get("executionMode") == "code" if task is not None else state.get("productionCompileRequired")
+                    if item.get("attemptId") == state.get("latestCompileAttemptId")
+                    and item.get("status") in {"prepared", "recorded"}), None)
+    stored_policy = state.get("productionCompilePolicy")
+    compile_policy = stored_policy if isinstance(stored_policy, dict) else None
+    required = state.get("productionCompileRequired")
+    live_snapshots: dict[str, dict[str, str | None]] | None = None
+    snapshot_error: str | None = None
+    completed = state.get("status") in {"implemented", "done"}
+
+    if not completed and (task is not None or attempt is not None):
+        try:
+            repositories = {item["id"]: Path(item["path"]) for item in _state_repositories(state)}
+            if repositories:
+                live_snapshots = {name: _git_snapshot(repo) for name, repo in repositories.items()}
+            if task is not None and live_snapshots is not None:
+                compile_policy = assess_backend_compile_requirement(
+                    task=task,
+                    execution_mode=state.get("executionMode"),
+                    scope_workspaces=state.get("scopeWorkspaces"),
+                    snapshots=live_snapshots,
+                    repositories=repositories,
+                    resolved_scope_paths=state.get("resolvedScopePaths"),
+                    changed_files=_compile_changed_paths(state, live_snapshots),
+                )
+                required = compile_policy["required"]
+        except (TaskRunnerError, OSError, ValueError, KeyError) as exc:
+            snapshot_error = str(exc)
+    if required is None and task is not None:
+        required = task_execution_lane(task) == "backend" and state.get("executionMode") == "code"
+
     summary: dict[str, Any] = {"required": required, "status": "unknown" if required is None else "missing" if required else "not_required"}
-    if attempt:
+    if compile_policy is not None and compile_policy != stored_policy:
+        summary["livePolicy"] = compile_policy
+    if not required and isinstance(compile_policy, dict) and compile_policy.get("reason") == "non_compiled_backend":
+        summary["skipReason"] = compile_policy["reason"]
+        summary["detectedStack"] = compile_policy.get("stack")
+    if attempt and required is not False:
         summary.update({key: attempt.get(key) for key in
                         ("attemptId", "executionCwd", "argv", "exitCode", "logExitCode", "evidenceId", "logPath")})
         summary["status"] = "prepared" if attempt.get("status") != "recorded" else "passed" if attempt.get("passed") else "failed"
-        if state.get("status") in {"implemented", "done"}:
-            return {**state, "productionCompileRequired": required, "compileSummary": summary}
-        try:
-            repositories = {item["id"]: Path(item["path"]) for item in _state_repositories(state)}
-            summary["sourceFresh"] = attempt.get("sourceDigest") == _compile_source_digest({name: _git_snapshot(repo) for name, repo in repositories.items()})
+        if not completed and live_snapshots is not None:
+            summary["sourceFresh"] = attempt.get("sourceDigest") == _compile_source_digest(live_snapshots)
             if not summary["sourceFresh"]:
                 summary["status"] = "stale"
-        except (TaskRunnerError, OSError, ValueError, KeyError) as exc:
+        elif snapshot_error is not None:
             summary["sourceFresh"] = None
-            summary["sourceCheckReason"] = str(exc)
-    return {**state, "productionCompileRequired": required, "compileSummary": summary}
+            summary["sourceCheckReason"] = snapshot_error
+    return {**state, "compileSummary": summary}
 
 
 def _cmd_inspect(args: argparse.Namespace) -> int:

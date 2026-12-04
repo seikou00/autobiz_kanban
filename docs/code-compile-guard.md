@@ -20,7 +20,11 @@ Maven `compile` 和 `clean compile` 属于生产编译；`test/package/verify/in
 
 ## 后端编译结果登记
 
-每个后端 `executionMode=code` TASK 在完成生产代码后执行以下流程；前端与非 code 模式不增加此门槛。Plan 不预先固定模块编译命令，运行时从当前工作区的项目配置选择目标。
+每个后端 `executionMode=code` TASK 在完成生产代码后依据 `hooks/backend_compile_policy.py` 判定是否需要生产编译（`productionCompileRequired`）；前端、非 `code` 模式，以及纯 Python/Ruby/PHP/纯 Node JS 等无编译产物构建的后端不增加编译门槛（`productionCompileRequired=false`），可直接执行 `finish-implementation`。若在纯 Python 等非编译型后端仍调用 `prepare-compile`（包括传入 `python -m compileall` 或 `python -m py_compile`），不会报错阻塞，而是返回 `status="skipped"`、`skipped=true`、`nextAction="finish_implementation"`，且不会写入未完成编译尝试。
+
+**防绕过规则（fail-closed）**：编译标记（如 `pom.xml`、`build.gradle(.kts)`、`go.mod`、`Cargo.toml` 或 `.java`/`.kt`/`.go`/`.rs`/`.cs`/`.c`/`.cpp` 等编译型源码，包括祖先目录构建清单）优先级高于解释型语言标记；未知或空工作区默认要求编译，且 `finish-implementation` 会基于最终源码快照重新核对，防止在纯 Python 任务中新增编译型代码而绕过编译门槛。
+
+Plan 不预先固定模块编译命令，运行时从当前工作区的项目配置选择目标。对需要生产编译的后端执行以下流程：
 
 1. 调用 `task_runner.py prepare-compile`，传完整 TASK 绑定、当前 TASK 的 `--run-id`、模块绝对 `--execution-cwd`，在 `--` 后传精确 compile-only argv。保存返回的真实 `attemptId`。该入口冻结业务文件内容快照，**不启动编译**。
 2. 在 Bash 中运行同一 argv，实时显示完整 stdout/stderr，同时 tee 到业务工作树之外已有的临时日志目录。
