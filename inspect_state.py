@@ -153,11 +153,10 @@ def build_run_context(workspace: Path, feature: str, config: dict) -> tuple[dict
     """Build the Feature Status payload plus the effective config it was built from.
 
     ``config`` is the baseline board config.  A record that selects a profile,
-    template, dynamic stage or node skip compiles its own effective workflow
+    template or node skip compiles its own effective workflow
     here.  Callers that look nodes up by ``skill`` / ``states`` /
     ``runtimePolicy`` — session context resolving its runtime policy, for one —
-    must use the returned config: nodes inserted by profiles and dynamic stages
-    are not reachable through the baseline one.
+    must use the returned config so template and node-skip choices are respected.
     """
     sync_result = check_or_fix_state_sync(workspace, fix=True)
     state_records = sync_result.records

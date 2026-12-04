@@ -264,25 +264,12 @@ class RollbackStageTest(unittest.TestCase):
         records, _, _ = load_state_json_records(self.project)
         self.assertEqual(records[self.feature]["checkpoint"], "prd_done")
 
-    def test_respects_dynamic_workflow_stage(self) -> None:
-        self._set_checkpoint(
-            "code_in_progress",
-            workflowDecisions={"detail_design_before_code": "enabled"},
-        )
-        detail_design = self.feature_dir / "DETAIL_DESIGN.md"
-        detail_design.write_text("delete\n", encoding="utf-8")
-
+    def test_removed_dynamic_stage_cannot_be_rollback_target(self) -> None:
+        self._set_checkpoint("code_in_progress")
         plan = prepare_stage_rollback(
-            workspace=self.project,
-            feature=self.feature,
-            stage="detail_design",
+            workspace=self.project, feature=self.feature, stage="detail_design",
         )
-        result = execute_stage_rollback(plan)
-
-        self.assertTrue(result.ok, result.errors)
-        self.assertEqual(plan.target_node_id, "dev.detail_design")
-        self.assertEqual(plan.new_checkpoint, "plan_done")
-        self.assertFalse(detail_design.exists())
+        self.assertFalse(plan.ok)
 
     def test_target_in_progress_keeps_artifact_scope_identical_to_previous_done(self) -> None:
         self._set_checkpoint("plan_done")

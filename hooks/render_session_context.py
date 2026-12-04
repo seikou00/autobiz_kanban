@@ -31,8 +31,8 @@ board_config.json 注册（样例，附件约定）::
 ``done`` 指向下一个节点。它修掉的是「会话策略滞后一个节点」——例如 ``prd_done`` 时宿主已经拉起
 ``/autodev-specs``（需要 multi + 子代理）；策略必须始终跟随实际拉起的下一个节点。
 
-策略解析必须用该 Feature **编译后**的 workflow（``build_run_context`` 的第二个返回值），基线
-``board_config.json`` 里查不到 profile 与动态阶段插入的节点。反查落空时按三级阶梯降级：
+策略解析必须用该 Feature **编译后**的 workflow（``build_run_context`` 的第二个返回值），
+节点跳过情况由编译后的节点表反映。反查落空时按三级阶梯降级：
 nextAction 目标节点 → ``currentNodeId`` 自身节点 → 全局默认（``multi`` + task 开启）。
 ``needs_fix`` 走第二级：它映射的 ``blocked`` 状态没有任何节点定义，退回 ``needsFixFromCheckpoint``
 定位到的回流目标节点，拿到的正是修复所需能力。
@@ -137,46 +137,25 @@ DEFAULT_TASK_ENABLED = True
 
 
 def _find_workflow_node(value: object, node_id: str) -> Optional[dict]:
-    """在 workflow 的主节点、profile 节点和 dynamic stage 节点中查找 id。"""
-    if isinstance(value, dict):
-        nodes = value.get("nodes")
-        if isinstance(nodes, list):
-            for item in nodes:
-                if isinstance(item, dict) and item.get("id") == node_id:
-                    return item
-        for nested in value.values():
-            found = _find_workflow_node(nested, node_id)
-            if found is not None:
-                return found
-    elif isinstance(value, list):
-        for nested in value:
-            found = _find_workflow_node(nested, node_id)
-            if found is not None:
-                return found
-    return None
+    """在有效 workflow 的固定节点表中查找 id。"""
+    nodes = value.get("nodes", []) if isinstance(value, dict) else []
+    if not isinstance(nodes, list):
+        return None
+    return next(
+        (node for node in nodes if isinstance(node, dict) and node.get("id") == node_id),
+        None,
+    )
 
 
 def _find_node_by_skill(value: object, skill: str) -> Optional[dict]:
-    """按 ``skill`` 反查节点，查找范围与 :func:`_find_workflow_node` 一致。
-
-    每层先扫本层 ``nodes`` 再下钻，故主节点表优先于 profile / dynamic stage 里的原始声明。
-    """
-    if isinstance(value, dict):
-        nodes = value.get("nodes")
-        if isinstance(nodes, list):
-            for item in nodes:
-                if isinstance(item, dict) and item.get("skill") == skill:
-                    return item
-        for nested in value.values():
-            found = _find_node_by_skill(nested, skill)
-            if found is not None:
-                return found
-    elif isinstance(value, list):
-        for nested in value:
-            found = _find_node_by_skill(nested, skill)
-            if found is not None:
-                return found
-    return None
+    """在有效 workflow 的固定节点表中按 skill 反查节点。"""
+    nodes = value.get("nodes", []) if isinstance(value, dict) else []
+    if not isinstance(nodes, list):
+        return None
+    return next(
+        (node for node in nodes if isinstance(node, dict) and node.get("skill") == skill),
+        None,
+    )
 
 
 def _state_next_skill(node: dict, node_status: str) -> str:
@@ -229,8 +208,8 @@ def _runtime_policy(
 ) -> dict:
     """读取指定 workflow 节点的 ``runtimePolicy``，并补齐稳定默认值。
 
-    ``config`` 传入已编译的有效配置时直接使用（session context 走这条路，基线配置里查不到
-    profile 与动态阶段插入的节点）；未传入时按 ``board_config_path`` 读基线配置。
+    ``config`` 传入已编译的有效配置时直接使用（session context 走这条路）；
+    未传入时按 ``board_config_path`` 读基线配置。
 
     session context 是会话启动链路；节点 id 缺失、配置文件不可用或字段类型错误时
     都不应阻断会话，而是逐字段回退到 ``multi`` / ``task.enabled=true``。

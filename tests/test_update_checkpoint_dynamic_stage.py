@@ -9,14 +9,15 @@ import unittest
 from pathlib import Path
 from unittest.mock import patch
 
+from board_core.workflow_compiler import WorkflowCompileError, compile_board_config
 from board_core.state_store import load_state_json_records, write_state_records
 from hooks.init_workspace import create_feature, init_workspace
-from hooks.update_checkpoint import apply_implicit_skip_decisions, main
+from hooks.update_checkpoint import main, validate_workflow_decision_updates
 from hooks.route_checkpoint import resolve_route
 from hooks.parallel_runtime import manifest_path
 
 
-class UpdateCheckpointDynamicStageTest(unittest.TestCase):
+class UpdateCheckpointFixedWorkflowTest(unittest.TestCase):
     def setUp(self) -> None:
         self.tmp = tempfile.TemporaryDirectory()
         self.plugin_workspace = Path(self.tmp.name).resolve()
@@ -55,7 +56,7 @@ class UpdateCheckpointDynamicStageTest(unittest.TestCase):
         self.assertEqual(exit_code, 0, stdout.getvalue())
         return exit_code
 
-    def _assert_code_skip_persisted(self) -> None:
+    def _assert_code_entry_persisted(self) -> None:
         records, errors, exists = load_state_json_records(self.project)
         self.assertTrue(exists)
         self.assertEqual(errors, [])
@@ -63,14 +64,14 @@ class UpdateCheckpointDynamicStageTest(unittest.TestCase):
         self.assertEqual(record["checkpoint"], "code_in_progress")
         self.assertEqual(
             record["workflowDecisions"],
-            {"detail_design_before_code": "skipped"},
+            {},
         )
 
-    def test_direct_code_entry_persists_detail_design_skip(self) -> None:
+    def test_direct_code_entry_does_not_add_decisions(self) -> None:
         self._enter_code()
-        self._assert_code_skip_persisted()
+        self._assert_code_entry_persisted()
 
-    def test_existing_code_entry_backfills_detail_design_skip(self) -> None:
+    def test_existing_code_entry_does_not_add_decisions(self) -> None:
         records, errors, exists = load_state_json_records(self.project)
         self.assertTrue(exists)
         self.assertEqual(errors, [])
@@ -82,15 +83,53 @@ class UpdateCheckpointDynamicStageTest(unittest.TestCase):
         write_state_records(self.project, records)
 
         self._enter_code()
-        self._assert_code_skip_persisted()
+        self._assert_code_entry_persisted()
 
-    def test_explicit_detail_design_decision_is_not_overwritten(self) -> None:
-        decisions = apply_implicit_skip_decisions(
-            target_checkpoint="code_in_progress",
-            decisions={"detail_design_before_code": "enabled"},
+    def test_dynamic_decision_updates_are_rejected(self) -> None:
+        errors = validate_workflow_decision_updates(
+            old_checkpoint="plan_done", updates={"removed_stage": "enabled"}
         )
+        self.assertTrue(errors)
 
-        self.assertEqual(decisions, {"detail_design_before_code": "enabled"})
+    def test_plan_done_routes_directly_to_code_without_choice(self) -> None:
+        route, exit_code = resolve_route(self.project, self.feature)
+        self.assertEqual(exit_code, 0, route)
+        self.assertEqual(route["allowedNextCheckpoints"], ["code_in_progress"])
+        self.assertEqual(route["recommendedNextSkill"], "autodev-code")
+        self.assertFalse(route["requiresWorkflowChoice"])
+        self.assertEqual(route["workflowChoices"], [])
+
+    def test_legacy_decision_does_not_insert_nodes(self) -> None:
+        config = json.loads((Path(__file__).resolve().parents[1] / "board_core" / "board_config.json").read_text())
+        effective = compile_board_config(
+            config, workflow_decisions={"detail_design_before_code": "enabled"},
+        )
+        self.assertEqual(effective["workflow"]["nodes"], config["workflow"]["nodes"])
+        self.assertEqual(effective["workflow"]["checkpoints"]["transitions"]["plan_done"], ["code_in_progress"])
+
+    def test_fixed_nodes_can_still_be_skipped(self) -> None:
+        config = json.loads((Path(__file__).resolve().parents[1] / "board_core" / "board_config.json").read_text())
+        effective = compile_board_config(config, skipped_nodes=["dev.plan"])
+        self.assertEqual(effective["workflow"]["checkpoints"]["transitions"]["design_done"], ["code_in_progress"])
+        plan = next(node for node in effective["workflow"]["nodes"] if node["id"] == "dev.plan")
+        self.assertTrue(plan["skipped"])
+
+    def test_dynamic_stage_configuration_is_rejected(self) -> None:
+        with self.assertRaisesRegex(WorkflowCompileError, "no longer supported"):
+            compile_board_config({"workflow": {"dynamicStages": [{"id": "extra"}], "nodes": []}})
+
+    def test_overlay_node_insertion_is_rejected(self) -> None:
+        config = {"workflow": {"nodes": []}}
+        with self.assertRaisesRegex(WorkflowCompileError, "no longer supported"):
+            compile_board_config(config, overlays=[{"nodes": [{"id": "extra"}]}])
+        config["workflow"]["profiles"] = {"extra": {"nodes": [{"id": "extra"}]}}
+        with self.assertRaisesRegex(WorkflowCompileError, "no longer supported"):
+            compile_board_config(config, profile="extra")
+        overlay_dir = self.project / ".autobizdevops" / "workflow.d"
+        overlay_dir.mkdir()
+        (overlay_dir / "extra.json").write_text(json.dumps({"nodes": [{"id": "extra"}]}))
+        with self.assertRaisesRegex(WorkflowCompileError, "no longer supported"):
+            compile_board_config({"workflow": {"nodes": []}}, workspace=self.project, profile="extra")
 
     def test_code_done_is_persisted_and_routes_to_the_next_stage(self) -> None:
         self._enter_code()

@@ -230,7 +230,6 @@ CATALOG_EXACT_METADATA = {
     "plan.json": ("implementation_plan", "final"),
     "SMOKE_TEST_PLAN.json": ("smoke_test_plan", "process"),
     "SMOKE_RESULT.json": ("smoke_result", "evidence"),
-    "DETAIL_DESIGN.md": ("technical_detail", "process"),
     "SPECS_REVIEW.md": ("review_report", "evidence"),
     "REQUIREMENTS_EVAL.md": ("review_report", "evidence"),
     "UNIT_TEST_REPORT.md": ("unit_test_report", "evidence"),

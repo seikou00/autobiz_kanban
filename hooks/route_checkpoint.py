@@ -23,10 +23,7 @@ from board_core.workflow import (  # noqa: E402
 from board_core.workflow_compiler import (  # noqa: E402
     BASE_WORKFLOW_PROFILE,
     BASE_WORKFLOW_TEMPLATE,
-    ENABLED_WORKFLOW_DECISION,
-    SKIPPED_WORKFLOW_DECISION,
     WorkflowCompileError,
-    configured_dynamic_stages,
     configured_profile_options,
     configured_skip_policy,
     load_effective_board_config,
@@ -126,66 +123,6 @@ def _profile_choice_payload(workspace: Path, checkpoint: str) -> list[dict[str, 
     return choices
 
 
-def _pending_dynamic_stage(checkpoint: str, workflow_decisions: dict[str, str]) -> dict | None:
-    for stage in configured_dynamic_stages(read_json(BOARD_CONFIG_PATH)):
-        if stage["choiceCheckpoint"] != checkpoint:
-            continue
-        if stage["id"] in workflow_decisions:
-            continue
-        if stage["defaultDecision"] == "skip":
-            continue
-        return stage
-    return None
-
-
-def _workflow_choice_payload(
-    workspace: Path,
-    workflow_profile: str,
-    workflow_decisions: dict[str, str],
-    checkpoint: str,
-) -> list[dict[str, object]]:
-    stage = _pending_dynamic_stage(checkpoint, workflow_decisions)
-    if stage is None:
-        return []
-
-    choices: list[dict[str, object]] = []
-    for decision, label_key, description_key, target_key in (
-        (ENABLED_WORKFLOW_DECISION, "enableLabel", "enableDescription", "enableTargetCheckpoint"),
-        (SKIPPED_WORKFLOW_DECISION, "skipLabel", "skipDescription", "skipTargetCheckpoint"),
-    ):
-        next_decisions = {**workflow_decisions, stage["id"]: decision}
-        target = stage[target_key]
-        allowed_next: list[str] = []
-        try:
-            config = load_effective_board_config(
-                BOARD_CONFIG_PATH,
-                repo_root=ROOT,
-                workspace=workspace,
-                profile=workflow_profile,
-                workflow_decisions=next_decisions,
-            )
-            allowed_next = _allowed_next(config, checkpoint)
-        except Exception:
-            allowed_next = []
-        choices.append({
-            "id": decision,
-            "stageId": stage["id"],
-            "stageLabel": stage["label"],
-            "decision": decision,
-            "label": stage[label_key],
-            "description": stage[description_key],
-            "targetCheckpoint": target,
-            "allowedNextCheckpoints": allowed_next,
-            "recommendedNextSkill": _recommended_next_skill(
-                workspace,
-                workflow_profile,
-                [target],
-                next_decisions,
-            ),
-        })
-    return choices
-
-
 def resolve_route(workspace: Path, feature: str) -> tuple[dict, int]:
     workspace = workspace.resolve()
     result = load_state_json_records_result(workspace)
@@ -260,14 +197,9 @@ def resolve_route(workspace: Path, feature: str) -> tuple[dict, int]:
     )
     next_action = _state_next_action(nodes[current_idx], node_status)
     allowed_next = _allowed_next(config, checkpoint)
-    # Subset templates have a fixed chain: no profile or dynamic-stage choices.
+    # Subset templates have a fixed chain with no profile choices.
     is_standard_template = workflow_template == BASE_WORKFLOW_TEMPLATE
     profile_choices = _profile_choice_payload(workspace, checkpoint) if is_standard_template else []
-    workflow_choices = (
-        _workflow_choice_payload(workspace, workflow_profile, workflow_decisions, checkpoint)
-        if is_standard_template
-        else []
-    )
     workflow_skipped = normalize_workflow_skipped_nodes(record.get("workflowSkippedNodes"))
     try:
         skip_policy = configured_skip_policy(read_json(BOARD_CONFIG_PATH))
@@ -292,8 +224,8 @@ def resolve_route(workspace: Path, feature: str) -> tuple[dict, int]:
         ),
         "requiresProfileChoice": checkpoint == PROFILE_CHOICE_CHECKPOINT and len(profile_choices) > 1,
         "profileChoices": profile_choices,
-        "requiresWorkflowChoice": bool(workflow_choices),
-        "workflowChoices": workflow_choices,
+        "requiresWorkflowChoice": False,
+        "workflowChoices": [],
         "skippableNodes": skippable,
         "nextAction": next_action,
     }, 0

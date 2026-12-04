@@ -10,7 +10,6 @@
 | Specs | `proposal.md`、`specs/**/*.md`、旧规格评审 `SPECS_REVIEW.md` |
 | Design | `design.md`、`.design-contract.lock.json` |
 | Plan | `PLAN.md`、`plan.json`、完整 `plans/` 批次计划 |
-| 详细设计（启用时） | `DETAIL_DESIGN.md` |
 | Code | 下表所列运行态、阶段结果与同步派生物 |
 | CI/CD | `CICD_CHECKLIST.md`、`PR_BODY.md` |
 

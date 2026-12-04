@@ -591,7 +591,7 @@ class RuntimePolicyTest(unittest.TestCase):
             [display_path_join(plugin_root.resolve(), "agents/explore.md", platform="win32")],
         )
 
-    def test_finds_runtime_policy_on_dynamic_node(self):
+    def test_ignores_removed_dynamic_node_policy(self):
         config_path = _board_config(
             {
                 "nodes": [],
@@ -612,7 +612,7 @@ class RuntimePolicyTest(unittest.TestCase):
             }
         )
         policy = _runtime_policy("dev.detail_design", board_config_path=config_path)
-        self.assertFalse(policy["toolCustomConfig"]["task"]["enabled"])
+        self.assertTrue(policy["toolCustomConfig"]["task"]["enabled"])
 
     def test_invalid_fields_fall_back_independently(self):
         config_path = _board_config(

@@ -18,16 +18,10 @@ LEGACY_LEAN_NODES = ("dev.specs", "dev.code", "ops.archive")
 ALLOWED_TEMPLATE_KINDS = frozenset({"profile", "nodeSubset", "custom"})
 # 对外展示的模板类型名（内部 kind 保留编译语义，profile 对外呈现为 classical）。
 TEMPLATE_TYPE_BY_KIND = {"profile": "classical"}
-DEFAULT_ENABLED_DYNAMIC_PHASES = frozenset({"Biz", "Dev"})
-ALLOWED_PHASES = frozenset({"Biz", "Dev", "Ops"})
 ALLOWED_GUARDS = frozenset({"code_compile"})
 ALLOWED_WORKFLOW_DECISIONS = frozenset({"enabled", "skipped"})
-ALLOWED_DYNAMIC_STAGE_DEFAULTS = frozenset({"pending", "skip"})
-ENABLED_WORKFLOW_DECISION = "enabled"
-SKIPPED_WORKFLOW_DECISION = "skipped"
 OVERLAY_RELATIVE_DIR = Path(".autobizdevops") / "workflow.d"
 PLUGIN_OVERLAY_DIR_NAME = "workflow.d"
-NEXT_ACTION_FIELDS = ("slashSkill", "userMessage", "dialogTips")
 DERIVED_STATE_IDS = frozenset({"not_started", "in_progress", "done", "archived"})
 
 
@@ -481,91 +475,6 @@ def normalize_workflow_decisions(decisions: object | None) -> dict[str, str]:
     return normalized
 
 
-def _dynamic_stage_anchor(spec: dict, *, context: str) -> tuple[str, str]:
-    insert_after = spec.get("insertAfter")
-    insert_before = spec.get("insertBefore")
-    if bool(insert_after) == bool(insert_before):
-        raise WorkflowCompileError(f"{context} must declare exactly one of insertAfter or insertBefore")
-    if insert_after:
-        return "insertAfter", _read_string(insert_after, context=f"{context}.insertAfter")
-    return "insertBefore", _read_string(insert_before, context=f"{context}.insertBefore")
-
-
-def _read_dynamic_stage(spec: object, *, context: str) -> dict:
-    if not isinstance(spec, dict):
-        raise WorkflowCompileError(f"{context} must be an object")
-
-    stage_id = _read_string(spec.get("id"), context=f"{context}.id")
-    phase = _read_string(spec.get("phase", "Dev"), context=f"{context}.phase")
-    if phase != "Dev":
-        raise WorkflowCompileError(f"{context}.phase currently only supports Dev")
-    anchor_field, anchor_id = _dynamic_stage_anchor(spec, context=context)
-    default_decision = spec.get("defaultDecision", "pending")
-    if not isinstance(default_decision, str) or default_decision not in ALLOWED_DYNAMIC_STAGE_DEFAULTS:
-        allowed = ", ".join(sorted(ALLOWED_DYNAMIC_STAGE_DEFAULTS))
-        raise WorkflowCompileError(f"{context}.defaultDecision must be one of: {allowed}")
-
-    raw_nodes = spec.get("nodes")
-    if not isinstance(raw_nodes, list) or not raw_nodes:
-        raise WorkflowCompileError(f"{context}.nodes must be a non-empty list")
-
-    order = spec.get("order", 1000)
-    if not isinstance(order, int):
-        raise WorkflowCompileError(f"{context}.order must be an integer")
-
-    return {
-        "id": stage_id,
-        "phase": phase,
-        "label": spec.get("label", stage_id) if isinstance(spec.get("label", stage_id), str) else stage_id,
-        "description": spec.get("description", "") if isinstance(spec.get("description", ""), str) else "",
-        "choiceCheckpoint": _read_string(spec.get("choiceCheckpoint"), context=f"{context}.choiceCheckpoint"),
-        "defaultDecision": default_decision,
-        "enableTargetCheckpoint": _read_string(
-            spec.get("enableTargetCheckpoint"),
-            context=f"{context}.enableTargetCheckpoint",
-        ),
-        "skipTargetCheckpoint": _read_string(spec.get("skipTargetCheckpoint"), context=f"{context}.skipTargetCheckpoint"),
-        "enableLabel": spec.get("enableLabel", "需要") if isinstance(spec.get("enableLabel", "需要"), str) else "需要",
-        "skipLabel": spec.get("skipLabel", "不需要") if isinstance(spec.get("skipLabel", "不需要"), str) else "不需要",
-        "enableDescription": (
-            spec.get("enableDescription", "")
-            if isinstance(spec.get("enableDescription", ""), str)
-            else ""
-        ),
-        "skipDescription": (
-            spec.get("skipDescription", "")
-            if isinstance(spec.get("skipDescription", ""), str)
-            else ""
-        ),
-        "order": order,
-        "insertAnchorField": anchor_field,
-        "insertAnchorId": anchor_id,
-        "nodes": copy.deepcopy(raw_nodes),
-    }
-
-
-def configured_dynamic_stages(base_config: dict) -> tuple[dict, ...]:
-    workflow = base_config.get("workflow")
-    if not isinstance(workflow, dict):
-        return ()
-    raw_stages = workflow.get("dynamicStages", [])
-    if raw_stages is None:
-        return ()
-    if not isinstance(raw_stages, list):
-        raise WorkflowCompileError("workflow.dynamicStages must be a list")
-
-    stages: list[dict] = []
-    seen: set[str] = set()
-    for index, raw_stage in enumerate(raw_stages):
-        stage = _read_dynamic_stage(raw_stage, context=f"workflow.dynamicStages[{index}]")
-        stage_id = stage["id"]
-        if stage_id in seen:
-            raise WorkflowCompileError(f"duplicate dynamic stage id: {stage_id}")
-        seen.add(stage_id)
-        stages.append(stage)
-    return tuple(sorted(stages, key=lambda stage: (stage["order"], stage["id"])))
-
-
 def load_profile_overlays(repo_root: Path, workspace: Path | None, profile: str) -> list[dict]:
     profile = normalize_workflow_profile(profile)
     if profile == BASE_WORKFLOW_PROFILE:
@@ -579,20 +488,6 @@ def load_profile_overlays(repo_root: Path, workspace: Path | None, profile: str)
     return selected
 
 
-def _read_string(value: object, *, context: str) -> str:
-    if not isinstance(value, str) or not value.strip():
-        raise WorkflowCompileError(f"{context} must be a non-empty string")
-    return value.strip()
-
-
-def _read_string_list(value: object, *, context: str) -> list[str]:
-    if value is None:
-        return []
-    if not isinstance(value, list) or any(not isinstance(item, str) or not item.strip() for item in value):
-        raise WorkflowCompileError(f"{context} must be a list of non-empty strings")
-    return [item.strip() for item in value]
-
-
 def _artifact_dicts(node: dict, direction: str) -> list[dict]:
     artifacts = node.get("artifacts")
     if isinstance(artifacts, dict):
@@ -604,142 +499,12 @@ def _artifact_dicts(node: dict, direction: str) -> list[dict]:
     return []
 
 
-def _phase_for_node(node: dict, *, context: str) -> str:
-    phase = node.get("phase", node.get("group"))
-    if not isinstance(phase, str) or phase not in ALLOWED_PHASES:
-        allowed = ", ".join(sorted(ALLOWED_PHASES))
-        raise WorkflowCompileError(f"{context}.phase must be one of: {allowed}")
-    return phase
-
-
-def _find_skill_file(repo_root: Path, skill: str) -> Path | None:
-    skills_dir = repo_root / "skills"
-    if not skills_dir.is_dir():
-        return None
-    for path in skills_dir.rglob("SKILL.md"):
-        if path.parent.name == skill:
-            return path
-    return None
-
-
-def _validate_skill(repo_root: Path | None, skill: str, *, context: str) -> None:
-    if repo_root is None:
-        return
-    if _find_skill_file(repo_root, skill) is None:
-        raise WorkflowCompileError(f"{context}.skill is not installed: {skill}")
-
-
 def _build_next_action(skill: str, label: str) -> dict[str, str]:
     return {
         "slashSkill": skill,
         "userMessage": f"请使用 /{skill} 继续推进当前 Feature。",
         "dialogTips": f"当前阶段：{label}。",
     }
-
-
-def _read_next_action_override(value: object, *, context: str) -> dict[str, dict[str, str]]:
-    if value is None:
-        return {}
-    if not isinstance(value, dict):
-        raise WorkflowCompileError(f"{context}.nextAction must be an object")
-
-    result: dict[str, dict[str, str]] = {}
-    for state_id, action in value.items():
-        if state_id not in {"not_started", "in_progress", "done", "archived"}:
-            raise WorkflowCompileError(f"{context}.nextAction contains unknown state: {state_id}")
-        if not isinstance(action, dict):
-            raise WorkflowCompileError(f"{context}.nextAction.{state_id} must be an object")
-        normalized: dict[str, str] = {}
-        for field in NEXT_ACTION_FIELDS:
-            item = action.get(field)
-            if not isinstance(item, str) or not item.strip():
-                raise WorkflowCompileError(
-                    f"{context}.nextAction.{state_id}.{field} must be a non-empty string"
-                )
-            normalized[field] = item
-        result[state_id] = normalized
-    return result
-
-
-def _build_dynamic_node(spec: dict, *, repo_root: Path | None, context: str) -> dict:
-    if not isinstance(spec, dict):
-        raise WorkflowCompileError(f"{context} must be an object")
-
-    node_id = _read_string(spec.get("id"), context=f"{context}.id")
-    label = _read_string(spec.get("label"), context=f"{context}.label")
-    phase = _phase_for_node(spec, context=context)
-    skill = _read_string(spec.get("skill"), context=f"{context}.skill")
-    checkpoint_prefix = _read_string(spec.get("checkpointPrefix"), context=f"{context}.checkpointPrefix")
-    if checkpoint_prefix.endswith("_in_progress") or checkpoint_prefix.endswith("_done"):
-        raise WorkflowCompileError(f"{context}.checkpointPrefix must not include a checkpoint suffix")
-
-    _validate_skill(repo_root, skill, context=context)
-    guards = tuple(_read_string_list(spec.get("guards"), context=f"{context}.guards"))
-    unknown_guards = sorted(set(guards) - ALLOWED_GUARDS)
-    if unknown_guards:
-        raise WorkflowCompileError(f"{context}.guards contains unknown guard: {', '.join(unknown_guards)}")
-
-    artifacts = spec.get("artifacts", {})
-    if artifacts is None:
-        artifacts = {}
-    if not isinstance(artifacts, dict):
-        raise WorkflowCompileError(f"{context}.artifacts must be an object")
-
-    states = spec.get("states", [])
-    if states is None:
-        states = []
-    if not isinstance(states, list):
-        raise WorkflowCompileError(f"{context}.states must be a list")
-
-    return {
-        "id": node_id,
-        "label": label,
-        "group": phase,
-        "skill": skill,
-        "description": spec.get("description", label),
-        "checkpoints": [f"{checkpoint_prefix}_in_progress", f"{checkpoint_prefix}_done"],
-        "artifacts": {
-            "inputs": copy.deepcopy(artifacts.get("inputs", [])),
-            "outputs": copy.deepcopy(artifacts.get("outputs", [])),
-        },
-        "validators": _read_string_list(spec.get("validators"), context=f"{context}.validators"),
-        "guards": list(guards),
-        "hookDefinitions": copy.deepcopy(spec.get("hookDefinitions", [])),
-        "states": copy.deepcopy(states),
-        "_dynamic": True,
-        "_nextActionOverride": _read_next_action_override(spec.get("nextAction"), context=context),
-    }
-
-
-def _insert_dynamic_node(nodes: list[dict], node: dict, spec: dict, *, context: str) -> None:
-    insert_after = spec.get("insertAfter")
-    insert_before = spec.get("insertBefore")
-    if bool(insert_after) == bool(insert_before):
-        raise WorkflowCompileError(f"{context} must declare exactly one of insertAfter or insertBefore")
-
-    anchor_id = _read_string(insert_after or insert_before, context=f"{context}.insertAnchor")
-    for index, existing in enumerate(nodes):
-        if existing.get("id") == anchor_id:
-            nodes.insert(index + 1 if insert_after else index, node)
-            return
-    raise WorkflowCompileError(f"{context} references unknown insert anchor: {anchor_id}")
-
-
-def _dynamic_stage_overlay(stage: dict) -> dict:
-    nodes: list[dict] = []
-    previous_node_id = ""
-    for index, raw_node in enumerate(stage["nodes"]):
-        if not isinstance(raw_node, dict):
-            raise WorkflowCompileError(f"dynamicStage {stage['id']}.nodes[{index}] must be an object")
-        node = copy.deepcopy(raw_node)
-        if "insertAfter" not in node and "insertBefore" not in node:
-            if index == 0:
-                node[stage["insertAnchorField"]] = stage["insertAnchorId"]
-            else:
-                node["insertAfter"] = previous_node_id
-        previous_node_id = _read_string(node.get("id"), context=f"dynamicStage {stage['id']}.nodes[{index}].id")
-        nodes.append(node)
-    return {"nodes": nodes}
 
 
 def _state_id(state: dict) -> str:
@@ -934,14 +699,7 @@ def _derive_checkpoint_transitions(nodes: list[dict], base_checkpoint_config: di
     old_needs_fix_targets = old_transitions.get("needs_fix", [])
     if isinstance(old_needs_fix_targets, list):
         known_starts = {item for item in (_start_checkpoint(node) for node in nodes) if item}
-        dynamic_starts = {
-            start
-            for start in (
-                _start_checkpoint(node) if node.get("_dynamic") else None for node in nodes
-            )
-            if start and start != "archived"
-        }
-        transitions["needs_fix"] = sorted((set(old_needs_fix_targets) & known_starts) | dynamic_starts)
+        transitions["needs_fix"] = sorted(set(old_needs_fix_targets) & known_starts)
     if "archived" in {checkpoint for node in nodes for checkpoint in node.get("checkpoints", [])}:
         transitions.setdefault("archived", [])
     return transitions
@@ -974,66 +732,6 @@ def _derive_ui_transitions(nodes: list[dict]) -> list[dict]:
             }
         )
     return transitions
-
-
-def _validate_dynamic_stage_targets(nodes: list[dict], transitions: dict[str, list[str]], stages: Iterable[dict]) -> None:
-    checkpoint_to_node = {
-        checkpoint: node
-        for node in nodes
-        for checkpoint in node.get("checkpoints", [])
-        if isinstance(checkpoint, str)
-    }
-    for stage in stages:
-        enable_target = stage["enableTargetCheckpoint"]
-        if enable_target not in checkpoint_to_node:
-            raise WorkflowCompileError(
-                f"dynamic stage {stage['id']} enableTargetCheckpoint is not declared: {enable_target}"
-            )
-        allowed = transitions.get(stage["choiceCheckpoint"], [])
-        if enable_target not in allowed:
-            allowed_text = ", ".join(allowed) if allowed else "none"
-            raise WorkflowCompileError(
-                f"dynamic stage {stage['id']} choiceCheckpoint {stage['choiceCheckpoint']} "
-                f"does not transition to {enable_target}; allowed: {allowed_text}"
-            )
-
-
-def _validate_dynamic_stage_definitions(
-    nodes: list[dict],
-    dynamic_stages: Iterable[dict],
-    *,
-    repo_root: Path | None,
-) -> None:
-    node_ids = {node.get("id") for node in nodes if isinstance(node.get("id"), str)}
-    known_checkpoints = {
-        checkpoint
-        for node in nodes
-        for checkpoint in node.get("checkpoints", [])
-        if isinstance(checkpoint, str)
-    }
-
-    for stage in dynamic_stages:
-        if stage["insertAnchorId"] not in node_ids:
-            raise WorkflowCompileError(
-                f"dynamic stage {stage['id']} references unknown insert anchor: {stage['insertAnchorId']}"
-            )
-        for field in ("choiceCheckpoint", "skipTargetCheckpoint"):
-            checkpoint = stage[field]
-            if checkpoint not in known_checkpoints:
-                raise WorkflowCompileError(f"dynamic stage {stage['id']} {field} is not declared: {checkpoint}")
-
-        overlay = _dynamic_stage_overlay(stage)
-        built_nodes = [
-            _build_dynamic_node(raw_node, repo_root=repo_root, context=f"dynamic stage {stage['id']}.nodes[{index}]")
-            for index, raw_node in enumerate(overlay["nodes"])
-        ]
-        enable_target = stage["enableTargetCheckpoint"]
-        first_start = _start_checkpoint(built_nodes[0]) if built_nodes else None
-        if enable_target != first_start:
-            raise WorkflowCompileError(
-                f"dynamic stage {stage['id']} enableTargetCheckpoint must match first node start checkpoint: "
-                f"{first_start or 'none'}"
-            )
 
 
 def _validate_unique_nodes_and_checkpoints(nodes: list[dict]) -> None:
@@ -1086,20 +784,6 @@ def _renumber_nodes(nodes: list[dict]) -> None:
         node["order"] = index * 10
 
 
-def _enabled_phases(overlays: Iterable[dict]) -> set[str]:
-    enabled = set(DEFAULT_ENABLED_DYNAMIC_PHASES)
-    for overlay in overlays:
-        declared = overlay.get("enabledDynamicPhases")
-        if declared is None:
-            continue
-        phases = set(_read_string_list(declared, context="enabledDynamicPhases"))
-        unknown = sorted(phases - ALLOWED_PHASES)
-        if unknown:
-            raise WorkflowCompileError(f"enabledDynamicPhases contains unknown phase: {', '.join(unknown)}")
-        enabled.update(phases)
-    return enabled
-
-
 def _assemble_effective(
     effective: dict,
     workflow: dict,
@@ -1107,12 +791,10 @@ def _assemble_effective(
     *,
     profile: str,
     decisions: dict[str, str],
-    enabled_stages: list[dict] | None = None,
 ) -> dict:
     """Validate nodes and derive states/checkpoints/transitions into the effective config.
 
-    enabled_stages=None skips dynamic-stage target validation (subset workflows
-    do not support dynamic stages). Nodes marked skipped stay in the node array
+    Nodes marked skipped stay in the node array
     for display but every contract derivation runs on the active sublist only,
     so transitions bridge over them and their checkpoints become unknown.
     """
@@ -1132,8 +814,6 @@ def _assemble_effective(
         "transitions": _derive_checkpoint_transitions(active, checkpoint_config),
         "stageLabels": _derive_stage_labels(active, base_labels),
     }
-    if enabled_stages is not None:
-        _validate_dynamic_stage_targets(active, workflow["checkpoints"]["transitions"], enabled_stages)
     workflow["transitions"] = _derive_ui_transitions(active)
     effective["workflowProfile"] = profile
     effective["workflowDecisions"] = decisions
@@ -1152,14 +832,12 @@ def compile_board_config(
 ) -> dict:
     """Compile a profile-specific effective workflow config."""
     profile = normalize_workflow_profile(profile)
+    # Retain historical decisions as metadata only; they cannot change the workflow.
     decisions = normalize_workflow_decisions(workflow_decisions)
     skipped = normalize_workflow_skipped_nodes(skipped_nodes)
-    dynamic_stages = configured_dynamic_stages(base_config)
-    stage_by_id = {stage["id"]: stage for stage in dynamic_stages}
-    unknown_decisions = sorted(set(decisions) - set(stage_by_id))
-    if unknown_decisions:
-        raise WorkflowCompileError(f"workflowDecisions contains unknown stage: {', '.join(unknown_decisions)}")
-
+    base_workflow = base_config.get("workflow")
+    if isinstance(base_workflow, dict) and base_workflow.get("dynamicStages"):
+        raise WorkflowCompileError("dynamic workflow stages are no longer supported")
     effective = copy.deepcopy(base_config)
     loaded_overlays = overlays
     if loaded_overlays is None:
@@ -1171,18 +849,16 @@ def compile_board_config(
         if configured_overlay is not None:
             loaded_overlays.append(configured_overlay)
         loaded_overlays.extend(load_profile_overlays(root, workspace, profile))
-        loaded_overlays.extend(
-            _dynamic_stage_overlay(stage)
-            for stage in dynamic_stages
-            if decisions.get(stage["id"]) == ENABLED_WORKFLOW_DECISION
-        )
+
+    for overlay in loaded_overlays:
+        if overlay.get("nodes"):
+            raise WorkflowCompileError("dynamic workflow node insertion is no longer supported")
 
     if not loaded_overlays and not skipped:
         workflow = effective.get("workflow")
         nodes = workflow.get("nodes") if isinstance(workflow, dict) else None
         if not isinstance(nodes, list):
             raise WorkflowCompileError("workflow.nodes must be a list")
-        _validate_dynamic_stage_definitions(nodes, dynamic_stages, repo_root=repo_root)
         effective["workflowProfile"] = profile
         effective["workflowDecisions"] = decisions
         return effective
@@ -1195,54 +871,17 @@ def compile_board_config(
         raise WorkflowCompileError("workflow.nodes must be a list")
     nodes = copy.deepcopy(nodes)
 
-    enabled_phases = _enabled_phases(loaded_overlays)
-    for overlay_index, overlay in enumerate(loaded_overlays):
-        overlay_nodes = overlay.get("nodes", [])
-        if not isinstance(overlay_nodes, list):
-            raise WorkflowCompileError(f"overlay[{overlay_index}].nodes must be a list")
-        for node_index, spec in enumerate(overlay_nodes):
-            context = f"overlay[{overlay_index}].nodes[{node_index}]"
-            dynamic_node = _build_dynamic_node(spec, repo_root=repo_root, context=context)
-            phase = dynamic_node["group"]
-            if phase not in enabled_phases:
-                raise WorkflowCompileError(
-                    f"{context}.phase {phase} is supported by the compiler but disabled by phase policy"
-                )
-            _insert_dynamic_node(nodes, dynamic_node, spec, context=context)
-
-    _validate_dynamic_stage_definitions(nodes, dynamic_stages, repo_root=repo_root)
-    enabled_stages = [
-        stage
-        for stage in dynamic_stages
-        if decisions.get(stage["id"]) == ENABLED_WORKFLOW_DECISION
-    ]
     dropped: dict[str, list[str]] = {}
     if skipped:
-        # Skips apply after overlay/dynamic insertion so dynamic nodes are
-        # skippable too. Stages whose checkpoints left the active chain must
-        # not be target-validated.
         active = _mark_skipped_nodes(nodes, skipped)
         dropped = _drop_broken_inputs(active)
         _filter_checkpoint_config(workflow, active)
-        active_checkpoints = {
-            checkpoint
-            for node in active
-            for checkpoint in node.get("checkpoints", [])
-            if isinstance(checkpoint, str)
-        }
-        enabled_stages = [
-            stage
-            for stage in enabled_stages
-            if stage["enableTargetCheckpoint"] in active_checkpoints
-            and stage["choiceCheckpoint"] in active_checkpoints
-        ]
     effective = _assemble_effective(
         effective,
         workflow,
         nodes,
         profile=profile,
         decisions=decisions,
-        enabled_stages=enabled_stages,
     )
     if skipped:
         effective["workflowSkippedNodes"] = list(skipped)
@@ -1379,7 +1018,6 @@ def compile_node_subset(
         nodes,
         profile=profile,
         decisions=decisions,
-        enabled_stages=None,
     )
     effective["workflowNodeSubset"] = [str(node.get("id", "")) for node in nodes]
     effective["workflowDroppedInputs"] = {

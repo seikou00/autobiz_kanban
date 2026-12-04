@@ -59,7 +59,7 @@ PARSERS = {
     ROUTE_STANDARD: FRONTEND_ROOT / "with-standard-html" / "references" / "standard-html-parser.md",
 }
 
-DOC_NAMES = ("PLAN.md", "DETAIL_DESIGN.md", "design.md", "proposal.md", "PRD.md")
+DOC_NAMES = ("PLAN.md", "design.md", "proposal.md", "PRD.md")
 HTML_PATH_RE = re.compile(r"[A-Za-z]:[^\s\"'<>|]+?\.html?", re.IGNORECASE)
 FRONTEND_INTENT_RE = re.compile(
     r"(前端|页面|组件|Vue|React|ElementUI|AntD|tsx|jsx|\.vue)", re.IGNORECASE

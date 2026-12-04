@@ -134,7 +134,6 @@ CAPABILITY_ITEM = re.compile(
 DESIGN_API_DEF_RE = re.compile(r"^\|\s*(API-\d{3})\s*\|", re.MULTILINE)
 DESIGN_DATA_DEF_RE = re.compile(r"^\|\s*(DATA-\d{3})\s*\|", re.MULTILINE)
 DESIGN_DECISION_DEF_RE = re.compile(r"^\|\s*(D-\d{3})\s*\|", re.MULTILINE)
-DETAIL_DESIGN_ID = re.compile(r"\bDD-\d{2,3}\b")
 REPO_ROOT = Path(__file__).resolve().parents[3]
 SMOKE_TYPES = {"startup", "api", "ui", "cli", "migration", "health", "custom"}
 SMOKE_SEAM_TYPES = {"startup", "api", "http", "ui", "cli", "job", "migration", "health", "custom"}
@@ -1125,9 +1124,6 @@ def _known_design_refs(ctx: HookContext) -> set[str]:
         for kind in ("API", "DATA", "D")
         for item in design_ids[kind]
     }
-    detail = ctx.file("DETAIL_DESIGN.md")
-    if is_nonempty(detail):
-        refs.update(f"DETAIL_DESIGN.md#{item}" for item in DETAIL_DESIGN_ID.findall(read_text(detail)))
     return refs
 
 
