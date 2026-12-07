@@ -430,6 +430,8 @@ class CollectedSessionContextTest(unittest.TestCase):
             command = config["inspectCommands"][platform]["session_context_inject"]
             separator = "\\" if platform == "win32" else "/"
             self.assertIn("render_collected_session_context.py", command)
+            self.assertIn("--collector-timeout-seconds 60", command)
+            self.assertIn("--npm-install-timeout-seconds 15", command)
             self.assertIn('--knowledge-path-platform "${knowledgePath}"', command)
             self.assertIn(
                 "--knowledge-collector ${{pluginPath}}{0}hooks{0}collect-knowledge.js".format(
