@@ -206,7 +206,7 @@ def resolve_route(workspace: Path, feature: str) -> tuple[dict, int]:
         skippable = skippable_node_ids(list(nodes), checkpoint, locked_nodes=skip_policy["lockedNodes"])
     except WorkflowCompileError:
         skippable = []
-    return {
+    payload = {
         "ok": True,
         "feature": feature,
         "workflowProfile": workflow_profile,
@@ -228,7 +228,16 @@ def resolve_route(workspace: Path, feature: str) -> tuple[dict, int]:
         "workflowChoices": [],
         "skippableNodes": skippable,
         "nextAction": next_action,
-    }, 0
+    }
+    from hooks.code_dialogue_ownership import batch_fix_status, FIX_BLOCKING_STATES
+    fix = batch_fix_status(workspace / ".autobizdevops" / "features" / feature)
+    if fix:
+        payload["batchFix"] = fix
+        if fix["status"] in FIX_BLOCKING_STATES:
+            payload.update(allowedNextCheckpoints=[], recommendedNextSkill="", skippableNodes=[],
+                           nextAction={"slashSkill": "autobizdevops-batch-fix",
+                                       "userMessage": f'先处理 Batch 修复 {fix["fixId"]}'})
+    return payload, 0
 
 
 def main(argv: list[str] | None = None) -> int:

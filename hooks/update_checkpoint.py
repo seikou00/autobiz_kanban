@@ -814,6 +814,18 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _update(args: argparse.Namespace, workspace: Path, feature: str) -> int:
+    from hooks.evidence_kernel import FileLock
+    from hooks.state_checkpoint import batch_fix_checkpoint_pause
+
+    with FileLock(workspace / ".autobizdevops" / ".batch-fix-state.lock"):
+        pause = batch_fix_checkpoint_pause(workspace, feature)
+        if pause:
+            print(json.dumps({"ok": False, "error": "batch_fix_paused", "batchFix": pause}, ensure_ascii=False))
+            return 1
+        return _update_checkpoint_unlocked(args, workspace, feature)
+
+
+def _update_checkpoint_unlocked(args: argparse.Namespace, workspace: Path, feature: str) -> int:
     if args.skip_node:
         result = prepare_skip_update(
             workspace=workspace,

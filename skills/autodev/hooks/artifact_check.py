@@ -4,6 +4,8 @@
 from __future__ import annotations
 
 import argparse
+import contextlib
+import io
 import json
 import re
 import subprocess
@@ -2887,6 +2889,17 @@ def validate_config_schema(
                         raise HookCheckError("unknown_validator", f"{contract.skill}:{validator}")
     except BoardConfigError as error:
         raise HookCheckError("invalid_board_config", str(error)) from error
+
+
+def validate_batch_fix_candidate(workspace: Path, feature: str, base: Path) -> list[str]:
+    ctx = HookContext("autodev-code", feature, workspace, artifact_base=base)
+    output = io.StringIO()
+    with contextlib.redirect_stdout(output):
+        errors = sum(validate(ctx) for validate in (
+            validate_specs_contract, validate_design_contract, validate_design_contract_lock,
+            validate_plan_json_contract, validate_plan_ref_resolution, validate_plan_scenario_coverage,
+        ))
+    return [line for line in output.getvalue().splitlines() if "FAIL" in line] if errors else []
 
 
 def run_precheck(

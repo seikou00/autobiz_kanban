@@ -33,3 +33,5 @@ python -X utf8 "<pluginPath>/hooks/task_runner.py" finish-code-batch --batch-id 
 登记成功后报告本批结果，并显示返回的 `notice`。最后一批由 Runner 通过门禁后更新 `code_done`，直接告知用户 Code 已完成。
 
 进入 `code_done` 后，用户询问下一阶段时参考 `${pluginPath}/skills/references/ui-continuation-guide.md`。
+
+Batch 交付后，使用 [`/autobizdevops-batch-fix`](../../autobizdevops-batch-fix/SKILL.md) 针对该批次开启新的修复 Run。

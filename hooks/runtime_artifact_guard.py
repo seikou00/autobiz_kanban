@@ -11,6 +11,7 @@ import shlex
 import sys
 import hashlib
 from pathlib import Path
+from urllib.parse import unquote, urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
@@ -37,14 +38,19 @@ PROTECTED_DRAFT_MARKER = ".tmp/plan_writer/draft"
 MUTATING_COMMANDS = {
     "cp", "dd", "install", "mv", "perl", "rm", "sed", "tee", "touch", "truncate",
 }
+FILE_WRITE_TOOLS = frozenset({"write_file", "edit_file", "apply_patch", "Write", "Edit"})
 
 
 def _as_dict(value):
     return value if isinstance(value, dict) else {}
 
 
+def _raw_tool_input(payload):
+    return payload.get("tool_input") or payload.get("input")
+
+
 def _tool_input(payload):
-    return _as_dict(payload.get("tool_input") or payload.get("input"))
+    return _as_dict(_raw_tool_input(payload))
 
 
 def _workspace_root():
@@ -122,11 +128,117 @@ def protected_path(raw_path):
     return False
 
 
-def _candidate_paths(tool_input):
-    for key in ("filePath", "file_path", "path", "targetPath", "target_path"):
+def tool_name(payload: dict) -> str:
+    return str(payload.get("tool_name") or payload.get("toolName") or "")
+
+
+def tool_session_id(payload: dict) -> str | None:
+    session = payload.get("session_id") or payload.get("sessionId") or os.environ.get("SESSION_ID")
+    return session if isinstance(session, str) else None
+
+
+def tool_call_id(payload: dict) -> str | None:
+    for key in ("tool_use_id", "toolUseId", "tool_call_id", "toolCallId"):
+        value = payload.get(key)
+        if isinstance(value, str) and value:
+            return value
+    return None
+
+
+def _candidate_paths(tool_input, *, patch):
+    for key in ("filePath", "file_path", "path", "targetPath", "target_path", "absolutePath", "relativePath", "filename"):
         value = tool_input.get(key)
-        if isinstance(value, str):
+        if isinstance(value, str) and value.strip():
             yield value
+        elif isinstance(value, list):
+            yield from (item for item in value if isinstance(item, str) and item.strip())
+    if patch:
+        for key in ("patch", "input", "content"):
+            value = tool_input.get(key)
+            if isinstance(value, str):
+                yield from re.findall(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): ([^\r\n]+)\r?$", value, re.M)
+
+
+def _absolute_tool_path(raw: str, cwd: Path) -> Path:
+    if not isinstance(raw, str):
+        raise ValueError("invalid_tool_path")
+    if raw[:5].lower() == "file:":
+        uri = urlsplit(raw)
+        if uri.query or uri.fragment or not uri.path.startswith("/"):
+            raise ValueError("invalid_tool_file_uri")
+        path = unquote(uri.path, errors="strict")
+        host = unquote(uri.netloc, errors="strict")
+        if host and host.lower() != "localhost":
+            if os.name != "nt" or any(char in host for char in "/\\:@"):
+                raise ValueError("unsupported_tool_file_uri_host")
+            path = f"//{host}{path}"
+        elif os.name == "nt" and re.match(r"^/[A-Za-z]:/", path):
+            path = path[1:]
+        raw = path
+    path = Path(raw).expanduser()
+    if path.drive and not path.is_absolute():
+        raise ValueError("ambiguous_drive_relative_tool_path")
+    return (cwd / path).resolve(strict=False)
+
+
+def tool_working_directory(payload: dict) -> Path:
+    tool_input = _tool_input(payload)
+    cwd = payload.get("cwd") or tool_input.get("cwd")
+    workspace = (payload.get("workspaceRoot") or payload.get("workspace_root")
+                 or tool_input.get("workspaceRoot") or tool_input.get("workspace_root"))
+    root = _absolute_tool_path(workspace, Path.cwd()) if workspace else Path.cwd().resolve()
+    return _absolute_tool_path(cwd, root) if cwd else root
+
+
+def tool_write_paths(payload: dict) -> list[Path]:
+    name = tool_name(payload)
+    if name and name not in FILE_WRITE_TOOLS:
+        return []
+    raw_input = _raw_tool_input(payload)
+    tool_input = _as_dict(raw_input)
+    if not name and _command(tool_input, payload):
+        return []
+    if name == "apply_patch" and isinstance(raw_input, str):
+        tool_input = {"patch": raw_input}
+    cwd = tool_working_directory(payload)
+    paths = _candidate_paths(tool_input, patch=name in {"apply_patch", ""})
+    # String keys retain distinct spellings in case-sensitive directories.
+    normalized = (_absolute_tool_path(raw, cwd) for raw in paths)
+    return list({str(path): path for path in normalized}.values())
+
+
+def _fix_target(candidate: Path) -> bool | None:
+    """Return True for owned runtime files, False for authorized doc drafts."""
+    parts = candidate.parts
+    if ".autobizdevops" not in parts or "batch-fixes" not in parts:
+        return None
+    index = parts.index("batch-fixes")
+    if parts[index - 1] != ".runtime":
+        return None
+    relative = parts[index + 1:]
+    draft = relative[2:]
+    is_doc = draft == ("design.md",) or (len(draft) > 1 and draft[0] == "specs" and draft[-1].endswith(".md"))
+    if len(relative) > 2 and relative[1] == "staged" and is_doc:
+        from hooks.code_dialogue_ownership import require_batch_fix_owner
+        try:
+            session = require_batch_fix_owner(Path(*parts[:index - 1]), relative[0])
+            return session.get("status") != "active"
+        except (OSError, ValueError):
+            return True
+    return True
+
+
+def _fix_protects_formal_contract(candidate: Path) -> bool:
+    for base in candidate.parents:
+        if base.parent.parts[-2:] == (".autobizdevops", "features"):
+            relative = candidate.relative_to(base)
+            if (relative.as_posix() in {"design.md", ".design-contract.lock.json", "FEATURE_API_DETAIL.md"}
+                    or relative.parts[0] == "specs"):
+                from hooks.code_dialogue_ownership import active_batch_fix
+
+                return active_batch_fix(base, hydrate=False) is not None
+            break
+    return False
 
 
 def _command(tool_input, payload):
@@ -149,7 +261,7 @@ def _words(command):
 def _mentions_protected_artifact(command):
     markers = PROTECTED_ROOT_FILES | PROTECTED_RUNTIME_FILES | PROTECTED_EVIDENCE_FILES | PROTECTED_STATE_FILES
     normalized = command.replace("\\", "/")
-    return "code-dialogues.json" in normalized or "code-dialogues.lock" in normalized or "/frontend-verification/" in normalized or "/frontend-route/" in normalized or "/.engineering/" in normalized or (".parallel-runs/" in normalized and any(
+    return "/batch-fixes/" in normalized or "code-dialogues.json" in normalized or "code-dialogues.lock" in normalized or "/frontend-verification/" in normalized or "/frontend-route/" in normalized or "/.engineering/" in normalized or (".parallel-runs/" in normalized and any(
         marker in normalized for marker in ("/utest/", "/engineering/", "/dispatch/", "/recovery-archives/", "/diagnostics/"))) or PROTECTED_DRAFT_MARKER in normalized or any(
         marker in command for marker in markers
     )
@@ -222,16 +334,24 @@ def _record_block(payload, error_code, target_path=None, command=""):
 
 
 def guard(payload):
-    tool_name = str(payload.get("tool_name") or payload.get("toolName") or "")
+    name = tool_name(payload)
     tool_input = _tool_input(payload)
-    if tool_name in {"write_file", "edit_file", "apply_patch", "Write", "Edit"}:
-        for path in _candidate_paths(tool_input):
-            if protected_path(path):
+    if name in FILE_WRITE_TOOLS:
+        try:
+            paths = tool_write_paths(payload)
+        except (OSError, RuntimeError, ValueError) as exc:
+            return _guard_reason(str(exc))
+        for candidate in paths:
+            path = str(candidate)
+            fix_target = _fix_target(candidate)
+            if fix_target is True or (fix_target is None and (
+                _fix_protects_formal_contract(candidate) or protected_path(path)
+            )):
                 _record_block(payload, "RUNTIME_ARTIFACT_DIRECT_WRITE", target_path=path)
                 return _guard_reason(
                     "RUNTIME_ARTIFACT_OWNED: {} 只能由对应 Runtime writer 生成；修复：调用 hooks 下的专用 writer/runner。".format(path)
                 )
-    if tool_name.lower() in {"execute", "bash", "shell"}:
+    if name.lower() in {"execute", "bash", "shell"}:
         command = _command(tool_input, payload)
         if not command:
             return None

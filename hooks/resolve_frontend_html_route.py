@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import json
 import re
 import sys
@@ -81,7 +82,8 @@ def _import_ui_context_helpers():
 
 
 def feature_dir(workspace: Path, feature: str) -> Path:
-    return workspace / ".autobizdevops" / "features" / feature
+    from hooks.code_dialogue_ownership import batch_fix_artifacts
+    return batch_fix_artifacts(workspace / ".autobizdevops" / "features" / feature)
 
 
 def evidence_path(workspace: Path, feature: str, task_id: str | None = None) -> Path:
@@ -1030,6 +1032,12 @@ def route_payload(
     batch_id: str | None = None,
     task_id: str | None = None,
 ) -> dict[str, Any]:
+    from hooks.code_dialogue_ownership import batch_fix_binding
+    fix = batch_fix_binding.get()
+    if fix:
+        if feature != fix["feature"] or task_id not in fix["taskIds"] or batch_id not in {None, fix["batchId"]}:
+            raise FrontendRouteError("batch_fix_route_task_out_of_scope")
+        batch_id = fix["batchId"]
     ui_context = _ui_context_payload(workspace, feature)
     if ui_context is not None:
         return route_payload_from_ui_context(
@@ -1223,6 +1231,7 @@ def main(argv: list[str] | None = None) -> int:
         "--task-id",
         help="current TASK id; the resolver derives its owning unfinished Batch from the Plan",
     )
+    parser.add_argument("--fix-id")
     parser.add_argument("--write-evidence", action="store_true")
     parser.add_argument("--start-route-run", action="store_true", help="start a fresh frontend route run")
     parser.add_argument(
@@ -1243,24 +1252,28 @@ def main(argv: list[str] | None = None) -> int:
         feature = args.feature.strip() if args.feature else resolve_env_feature(None, required=True)
         if not feature:
             raise ValueError("feature 不能为空")
-        if args.mark or args.review_status:
-            payload = mark_evidence(
-                workspace,
-                feature,
-                mark=args.mark,
-                review_status=args.review_status,
-                task_id=args.task_id,
-            )
-        else:
-            payload = resolve_frontend_route(
-                workspace,
-                feature,
-                html_files=args.html_file,
-                write_evidence=args.write_evidence or args.start_route_run,
-                start_route_run=args.start_route_run,
-                batch_id=args.batch_id,
-                task_id=args.task_id,
-            )
+        from hooks.batch_fix import bind_fix
+        with bind_fix(workspace, feature, args.fix_id, args.task_id) if args.fix_id else nullcontext() as fix:
+            if fix and (not args.task_id or args.batch_id not in {None, fix["batchId"]}):
+                raise ValueError("batch_fix_route_task_required")
+            if args.mark or args.review_status:
+                payload = mark_evidence(
+                    workspace,
+                    feature,
+                    mark=args.mark,
+                    review_status=args.review_status,
+                    task_id=args.task_id,
+                )
+            else:
+                payload = resolve_frontend_route(
+                    workspace,
+                    feature,
+                    html_files=args.html_file,
+                    write_evidence=args.write_evidence or args.start_route_run,
+                    start_route_run=args.start_route_run,
+                    batch_id=args.batch_id,
+                    task_id=args.task_id,
+                )
     except (FrontendRouteError, ValueError) as exc:
         print(f"frontend route resolve failed: {exc}", file=sys.stderr)
         if isinstance(exc, FrontendRouteError) and str(exc).startswith(

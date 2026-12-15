@@ -3,21 +3,21 @@
 from __future__ import annotations
 
 import json
-
+import tempfile
+import unittest
+from pathlib import Path
 
 from tests.test_task_runner import _workspace
 
 
-def test_current_code_plan_has_no_batch_compile_surface(tmp_path):
-    """New Code plans delegate validation to Review/UTest, not a Batch compiler."""
+class CodeStageIterativeEditingTest(unittest.TestCase):
+    def test_current_code_plan_has_no_batch_compile_surface(self):
+        with tempfile.TemporaryDirectory() as directory:
+            _, feature_dir, _ = _workspace(Path(directory))
+            root = json.loads((feature_dir / "plan.json").read_text(encoding="utf-8"))
+            batch = json.loads((feature_dir / "plans" / "B001" / "plan.json").read_text(encoding="utf-8"))
 
-    _workspace(tmp_path)
-    root_path = tmp_path / "artifacts" / ".autobizdevops" / "features" / "alpha" / "plan.json"
-    batch_path = root_path.parent / "plans" / "B001" / "plan.json"
-    root = json.loads(root_path.read_text(encoding="utf-8"))
-    batch = json.loads(batch_path.read_text(encoding="utf-8"))
-
-    assert root["taskValidationPolicy"]["codeGate"] == "review_only"
-    assert "compileProfiles" not in root
-    assert "compileCommand" not in batch
-    assert "batchCompile" not in batch
+        self.assertEqual(root["taskValidationPolicy"]["codeGate"], "review_only")
+        self.assertNotIn("compileProfiles", root)
+        self.assertNotIn("compileCommand", batch)
+        self.assertNotIn("batchCompile", batch)

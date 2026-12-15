@@ -33,7 +33,7 @@ from board_core.workflow_compiler import (  # noqa: E402
     normalize_workflow_decisions,
 )
 from board_core.workflow import find_current_node  # noqa: E402
-from artifact_check import run_postcheck, run_precheck  # noqa: E402
+from artifact_check import run_postcheck, run_precheck, validate_batch_fix_candidate  # noqa: E402
 from paths import ensure_dir, get_feature_hook_log_path  # noqa: E402
 
 
@@ -370,6 +370,15 @@ def _contracts_for_record(
     ):
         return WORKFLOW_CONTRACTS
     return load_record_workflow_contracts(repo_root, record, workspace=workspace_root)
+
+
+def batch_fix_checkpoint_pause(workspace: Path, feature: str) -> dict | None:
+    from hooks.code_dialogue_ownership import FIX_BLOCKING_STATES, batch_fix_status
+
+    status = batch_fix_status(workspace / ".autobizdevops" / "features" / feature)
+    if status and status["status"] in FIX_BLOCKING_STATES:
+        return status
+    return None
 
 
 def validate_transitions(

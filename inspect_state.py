@@ -278,6 +278,16 @@ def build_run_payload(workspace: Path, feature: str, config: dict) -> dict:
     """Build the public board view; session policy uses the canonical workflow."""
     payload, _effective_config = build_run_context(workspace, feature, config)
     run = payload["run"]
+    from hooks.code_dialogue_ownership import batch_fix_status, FIX_BLOCKING_STATES
+    fix = batch_fix_status(workspace / ".autobizdevops" / "features" / feature)
+    if fix:
+        run["batchFix"] = fix
+        if fix["status"] in FIX_BLOCKING_STATES:
+            for node in payload["workflow"]["nodes"]:
+                if node["id"] == run["currentNodeId"]:
+                    for state in node["states"]:
+                        state.pop("nextAction", None)
+            return payload
     if run["currentNodeId"] != "dev.code":
         return payload
     code_run = next(node for node in run["nodes"] if node["id"] == "dev.code")

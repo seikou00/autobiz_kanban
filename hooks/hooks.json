@@ -23,7 +23,7 @@
       ]
     },
     {
-      "matcher": "write_file|edit_file|apply_patch",
+      "matcher": "write_file|edit_file|apply_patch|Write|Edit",
       "hooks": [
         {
           "type": "command",
@@ -50,12 +50,18 @@
         {
           "type": "command",
           "command": "python -X utf8 hooks/frontend_route_write_guard.py",
-          "timeout": 10,
+          "timeout": 60,
           "onBlock": {
             "reason": "代码写入闸门检查不通过",
             "systemMessage": "业务代码写入必须由完整的 v2 task run 和当前探索证明授权；前端任务还必须完成 FRONTEND_ROUTE 协议。",
             "additionalContext": "不要手工修改 .task-runs。先运行 code_task_context 并完成只读探索，再由 task_runner start；start 成功后才能运行 prepare_html_analysis.py、生成 .frontend 产物、复制项目 assets 或写业务代码。absolute-html/standard-html 还需完整读取 route SKILL、创建 route todos 并由 route SKILL 转交 parser；Route 清单完成不是 start 的前置条件。"
           },
+          "persistAfterInterrupt": true
+        },
+        {
+          "type": "command",
+          "command": "python -X utf8 hooks/runtime_artifact_guard.py",
+          "timeout": 30,
           "persistAfterInterrupt": true
         },
         {
@@ -137,7 +143,7 @@
       ]
     },
     {
-      "matcher": "write_file|edit_file|apply_patch",
+      "matcher": "write_file|edit_file|apply_patch|Write|Edit",
       "hooks": [
         {
           "type": "command",

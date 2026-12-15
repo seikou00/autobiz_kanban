@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import argparse
+from contextlib import nullcontext
 import re
 import sys
 from pathlib import Path
@@ -158,7 +159,7 @@ def _resolve_refs(base: Path, refs: list[str], *, design: bool) -> tuple[list[di
             if not design and not (anchor.startswith("REQ-") or anchor.startswith("SCN-")):
                 raise WriterError(f"specRefs 只允许 REQ/SCN anchor: {ref}")
             path = _resolve_path(base, ref, anchor, design=design)
-        except WriterError as exc:
+        except (WriterError, ValueError, OSError) as exc:
             errors.append({"reason": "invalid_artifact_ref", "detail": f"{ref}: {exc}"})
             resolved.append({"ref": ref, "found": False, "error": "invalid_artifact_ref"})
             continue
@@ -249,7 +250,10 @@ def build_context(
     code_workspaces: list[Path] | None = None,
     checkout_session: bool = False,
 ) -> WriterResult:
-    base = feature_dir(workspace, feature)
+    from hooks.code_dialogue_ownership import batch_fix_binding, batch_fix_artifacts
+
+    base = batch_fix_artifacts(feature_dir(workspace, feature))
+    fix = batch_fix_binding.get()
     plan_path = base / PLAN_FILE
     try:
         data = load_plan(plan_path)
@@ -264,7 +268,7 @@ def build_context(
             errors=[{"reason": "invalid_plan_json", "detail": ",".join(structure_errors)}],
         )
 
-    active_batch_id = data.get("activeBatchId")
+    active_batch_id = fix["batchId"] if fix else data.get("activeBatchId")
     if not isinstance(active_batch_id, str):
         next_batch_id = data.get("nextBatchId")
         # Parallel Code runs intentionally leave the activeBatchId
@@ -504,13 +508,17 @@ def _cmd_context(args: argparse.Namespace) -> int:
         workspace = resolve_workspace(args.workspace)
         feature = resolve_feature(args.feature)
         code_workspaces = [Path(item).expanduser().resolve() for item in (args.code_workspace or [])]
-        result = build_context(
-            workspace=workspace,
-            feature=feature,
-            task_id=args.task_id,
-            code_workspaces=code_workspaces,
-            checkout_session=args.checkout_session,
-        )
+        from hooks.batch_fix import bind_fix
+        with bind_fix(workspace, feature, args.fix_id, args.task_id) if args.fix_id else nullcontext() as fix:
+            if fix and code_workspaces and code_workspaces != [Path(fix["checkout"])]:
+                raise ValueError("batch_fix_checkout_mismatch")
+            result = build_context(
+                workspace=workspace,
+                feature=feature,
+                task_id=args.task_id,
+                code_workspaces=[Path(fix["checkout"])] if fix else code_workspaces,
+                checkout_session=bool(fix) or args.checkout_session,
+            )
     except WriterError as exc:
         result = fail("path_resolution_failed", str(exc))
     return render_result(result)
@@ -521,6 +529,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--workspace", help="产物工作区根目录，默认由 PLUGIN_WORKSPACE/PROJECT_DIR 推导")
     parser.add_argument("--feature", help="Feature ID，默认读取 FEATURE_ID")
     parser.add_argument("--checkout-session", action="store_true", help="当前原仓库的 Code Batch 对话")
+    parser.add_argument("--fix-id")
     parser.add_argument("--task-id", required=True, help="Task ID，例如 T001")
     parser.add_argument("--code-workspace", action="append", help="业务代码仓库路径，可重复传入")
     return parser

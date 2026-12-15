@@ -86,6 +86,11 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     payload, exit_code = resolve_route(workspace, feature)
+    fix = payload.get("batchFix")
+    if fix and fix["status"] != "completed":
+        payload.update(ok=False, error="batch_fix_paused",
+                       errors=[f'先在 /autobizdevops-batch-fix 处理 {fix["fixId"]}'])
+        exit_code = 1
     if args.json:
         json.dump(payload, sys.stdout, ensure_ascii=False, indent=2)
         print()

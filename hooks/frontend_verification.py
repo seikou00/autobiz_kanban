@@ -20,6 +20,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+from hooks.code_dialogue_ownership import batch_fix_binding
 from hooks.json_writer_common import atomic_write_json, resolve_feature, resolve_workspace
 from hooks.repository_snapshot import capture_file_snapshot
 from hooks.resolve_frontend_html_route import FRONTEND_ROOT, feature_dir, resolve_frontend_route
@@ -179,7 +180,10 @@ def owned_code_targets(root: Path, state: dict, snapshot: dict) -> set[str]:
     requested = Path(state.get('requestedCodeWorkspaces', [str(git_root)])[0]).resolve()
     scope = requested.relative_to(git_root).as_posix() if requested.is_relative_to(git_root) else '.'
     prefix = '' if scope == '.' else scope.rstrip('/') + '/'
-    if state.get('status') == 'implemented' and isinstance(state.get('fileChanges'), list):
+    if state.get('fixId') and (state.get('status') == 'implemented' or state.get('fixRecheckOnly')):
+        changed = state.get('fixChangedFiles', [])
+        names = [p[len(prefix):] for p in changed if not prefix or p.startswith(prefix)]
+    elif state.get('status') == 'implemented' and isinstance(state.get('fileChanges'), list):
         changed = [item.get('path', '').split(':', 1)[-1] for item in state['fileChanges']]
         names = [p[len(prefix):] for p in changed if not prefix or p.startswith(prefix)]
     else:
@@ -195,6 +199,22 @@ def binding(root: Path, route: dict, targets: list[str], snapshot: dict | None =
             'sourceDigest': digest(source_inputs(root, route)), 'checkerDigest': checker_digest(),
             'assetDigest': digest(asset_targets(root, route)),
             'targets': targets, 'route': route.get('route'), 'htmlSourcePaths': route.get('htmlSourcePaths', [])}
+
+
+def _module_snapshot(snapshot: dict, repo: Path, module: Path) -> dict:
+    if module == repo:
+        return snapshot
+    prefix = module.relative_to(repo).as_posix() + '/'
+    return {path[len(prefix):]: sha for path, sha in snapshot.items() if path.startswith(prefix)}
+
+
+def _verification_snapshot(root: Path, repo: Path) -> dict:
+    fix = batch_fix_binding.get()
+    if fix and fix['status'] == 'active' and repo == Path(fix['repo']) and root.is_relative_to(repo):
+        from hooks.batch_fix import live_source_snapshot
+
+        return _module_snapshot(live_source_snapshot(fix), repo, root)
+    return capture_file_snapshot(root)
 
 
 def validate_capture(captured: dict, binding_digest: str, source_count: int) -> None:
@@ -214,13 +234,22 @@ def assert_current(fd: Path, task: dict, state: dict, root: Path, snapshot: dict
     result = read(report_path(fd, task['id'], state['runId']))
     if result.get('status') not in {'passed', 'has-suggestions'}:
         raise ValueError('frontend_verification_missing_or_failed:run frontend_verification.py for current TASK/run')
-    route = resolve_frontend_route(fd.parents[2], fd.name, task_id=task['id'])
+    if state.get('fixId'):
+        fix = batch_fix_binding.get()
+        if fix:
+            base = Path(fix["featureDir"])
+            route = resolve_frontend_route(base.parents[2], base.name, task_id=task['id'])
+        else:
+            route = read(fd / 'frontend-route' / task['id'] / 'FRONTEND_ROUTE.json')
+    else:
+        route = resolve_frontend_route(fd.parents[2], fd.name, task_id=task['id'])
     route['_assetMappings'] = result.get('assets', {}).get('verifiedMappings', [])
     route['_publicRoot'] = result.get('assets', {}).get('publicRoot')
-    if snapshot is not None and root != Path(state['codeWorkspace']).resolve():
-        prefix = root.relative_to(Path(state['codeWorkspace']).resolve()).as_posix().rstrip('/') + '/'
-        snapshot = {p[len(prefix):]: sha for p, sha in snapshot.items() if p.startswith(prefix)}
-    snapshot = snapshot if snapshot is not None else capture_file_snapshot(root)
+    repo = Path(state['codeWorkspace']).resolve() if snapshot is not None or batch_fix_binding.get() else root
+    if snapshot is None:
+        snapshot = _verification_snapshot(root, repo)
+    else:
+        snapshot = _module_snapshot(snapshot, repo, root)
     targets = result.get('binding', {}).get('targets', [])
     covered = source_snapshot(snapshot, root, targets)
     if not owned_code_targets(root, state, snapshot).issubset(covered):
@@ -389,7 +418,7 @@ def publish_route_summary(args, result: dict) -> None:
 
 def _verify(args) -> dict:
     from hooks import task_runner as tr
-    fd = feature_dir(args.workspace, args.feature)
+    fd = tr._feature_dir(args.workspace, args.feature)
     _, batch, task = tr._load_plan_and_task(fd, args.task_id, require_active_batch=False)
     args._frontend_batch_id = batch
     _, state = tr._load_run(fd, args.task_id, args.run_id)
@@ -409,11 +438,12 @@ def _verify(args) -> dict:
     if task.get('uiRequired') is not True:
         raise ValueError('frontend_verification_requires_ui_task')
     route = resolve_frontend_route(args.workspace, args.feature, task_id=args.task_id)
-    path = report_path(fd, args.task_id, args.run_id)
+    path = report_path(feature_dir(args.workspace, args.feature), args.task_id, args.run_id)
     previous = read(path)
     route['_assetMappings'] = previous.get('assets', {}).get('verifiedMappings', [])
     route['_publicRoot'] = previous.get('assets', {}).get('publicRoot')
-    snapshot = capture_file_snapshot(root)
+    repo = Path(state['codeWorkspace']).resolve()
+    snapshot = _verification_snapshot(root, repo)
     targets = {(root / t).resolve().relative_to(root).as_posix() for t in (args.target or [])}
     targets.update(owned_code_targets(root, state, snapshot))
     if not targets:
@@ -510,7 +540,7 @@ def _verify(args) -> dict:
             visual['decision'] = 'failed'
         result['visual'] = {'status': visual['decision'], 'findings': visual['findings']}
     # Source/resource edits during validation invalidate the entire attempt.
-    if current != binding(root, route, targets):
+    if current != binding(root, route, targets, _verification_snapshot(root, repo)):
         raise ValueError('frontend_source_changed_during_verification')
     # A retry without a new passing review cannot erase a known visual defect.
     if same and previous.get('visual', {}).get('status') == 'failed' and result['visual']['status'] != 'passed':
@@ -573,6 +603,7 @@ def main() -> int:
         ap.add_argument('--' + arg, required=True)
     for arg in ('parallel-run-id', 'lease-token', 'workspace-ref'):
         ap.add_argument('--' + arg)
+    ap.add_argument('--fix-id')
     ap.add_argument('--candidate-wave', type=int, help='Retired candidate recheck option')
     ap.add_argument('--target', action='append')
     ap.add_argument('--check-script', help='Optional existing build/typecheck script; never installed automatically')
@@ -594,7 +625,13 @@ def main() -> int:
         ap.error('timeout 1..120 seconds; viewport 100..4096')
     try:
         session = nullcontext()
-        if not args.parallel_run_id and os.environ.get('SESSION_ID'):
+        if args.fix_id:
+            from hooks.batch_fix import bind_fix
+            if args.parallel_run_id or args.lease_token:
+                raise ValueError('batch_fix_unsupported_delivery')
+            args.workspace, args.feature = resolve_workspace(args.workspace), resolve_feature(args.feature)
+            session = bind_fix(args.workspace, args.feature, args.fix_id, args.task_id)
+        elif not args.parallel_run_id and os.environ.get('SESSION_ID'):
             from hooks import task_runner as tr
 
             workspace, feature = resolve_workspace(args.workspace), resolve_feature(args.feature)
@@ -602,7 +639,11 @@ def main() -> int:
             if ledger.is_file():
                 args.workspace, args.feature = workspace, feature
                 session = tr.bind_code_dialogue_task(args, workspace, feature, ledger)
-        with session:
+        with session as binding:
+            if args.fix_id:
+                if args.code_workspace.resolve() != Path(binding["checkout"]):
+                    raise ValueError("batch_fix_checkout_mismatch")
+                args.workspace_ref = binding["workspaceRef"]
             result = verify(args)
         # Large findings stay on disk; agent reads the report only when needed.
         summary = {k: v for k, v in result.items() if k not in {'static', 'capture', 'assets', 'projectCheck'}}

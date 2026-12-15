@@ -18,6 +18,7 @@ import os
 import posixpath
 import re
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +31,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from hooks.code_dialogue_ownership import code_dialogue_threads, read_code_dialogues
+from hooks.code_dialogue_ownership import FIX_ID, code_dialogue_threads, read_code_dialogues
 
 try:
     from hooks.code_shell_analysis import analyze_script, normalize_path, absolute_path, executable, Invocation
@@ -412,6 +413,102 @@ def _block_reason(prefix: str, failures: list[dict[str, Any]], directory: str,
     return f"{prefix}: {explanations}\nGUARD_DIAGNOSTICS: " + json.dumps(details, ensure_ascii=False)
 
 
+FIX_BOUND_SCRIPTS = {"task_runner.py", "code_task_context.py", "frontend_verification.py",
+                     "resolve_frontend_html_route.py"}
+
+
+def _python_script(invocation: Invocation) -> tuple[Path | None, list[str]]:
+    if not _executable(invocation.argv[0]).startswith("python"):
+        return None, []
+    args = invocation.argv[1:]
+    while args:
+        if args[:2] == ["-X", "utf8"]:
+            args = args[2:]
+        elif args[0] == "-B":
+            args = args[1:]
+        else:
+            try:
+                return (Path(invocation.cwd) / args[0]).resolve(), args[1:]
+            except (OSError, RuntimeError):
+                break
+    return None, []
+
+
+def _explicit_batch_fix_command(invocation: Invocation) -> bool:
+    if not re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?", _executable(invocation.argv[0])):
+        return False
+    script, args = _python_script(invocation)
+    if invocation.output_files or not args or script is None or script.parent != ROOT / "hooks":
+        return False
+    if script.name == "batch_fix.py":
+        return args[0] in {"list", "preview", "begin", "status", "stage-docs", "review", "finish", "resume", "abort"}
+    if script.name not in FIX_BOUND_SCRIPTS:
+        return False
+    if script.name == "task_runner.py":
+        command, *args = args
+        if command in {"next-code-batch", "finish-code-batch"}:
+            return False
+        if command == "prepare-compile":
+            # The runner consumes the remaining tokens once the compiler argv starts.
+            end = 0
+            while end < len(args) and args[end].startswith("--") and args[end] != "--":
+                end += 1 if "=" in args[end] else 2
+            args = args[:end]
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        option, separator, value = arg.partition("=")
+        if option == "--fix-id":
+            fix_id = args[index + 1] if not separator and index + 1 < len(args) else value
+            return FIX_ID.fullmatch(fix_id) is not None
+    return False
+
+
+def _repair_command_reason(analysis, fix: dict) -> str | None:
+    from hooks.batch_fix import _active_runs
+    from hooks.task_run_integrity import strict_task_run_integrity_error
+
+    repo, base = Path(fix["repo"]), Path(fix["featureDir"])
+    runs = [run for run in _active_runs(base) if run.get("fixId") == fix["fixId"]
+            and run.get("status") == "started" and strict_task_run_integrity_error(run) is None]
+    inspection = {"cat", "head", "tail", "rg", "grep", "wc", "diff", "stat", "tree"}
+    git_queries = {"status", "diff", "log", "show", "rev-parse", "ls-files", "branch"}
+    trusted = FIX_BOUND_SCRIPTS | {"batch_fix.py", "resolve_next_skill.py"}
+    if analysis.issues:
+        return "BATCH_FIX_UNSUPPORTED_SHELL_FORM"
+    for invocation in analysis.invocations:
+        argv = invocation.argv
+        name = _executable(argv[0])
+        args = argv[1:]
+        if any(not Path(path).resolve().is_relative_to(Path(tempfile.gettempdir()).resolve())
+               or Path(path).resolve().is_relative_to(repo) or Path(path).resolve().is_relative_to(base)
+               for path in invocation.output_files):
+            return "BATCH_FIX_SHELL_OUTPUT_OUT_OF_SCOPE"
+        script, _ = _python_script(invocation)
+        if script and script.parent == ROOT / "hooks" and script.name in trusted and not invocation.output_files:
+            continue
+        if script in {ROOT / "read_state_json.py", ROOT / "inspect_state.py"} and not invocation.output_files:
+            continue
+        if not invocation.output_files and (_is_environment_query(argv) or name in inspection):
+            continue
+        if (name == "git" and args and args[0] in git_queries and not invocation.output_files
+                and not any(value in {"-d", "-D", "-m", "-M", "-c", "-C", "--edit-description", "--set-upstream-to"}
+                            or value.startswith(("--output", "--ext-diff", "--textconv", "--exec"))
+                            for value in args[1:])
+                and (args[0] != "branch" or args[1:] in ([], ["--show-current"], ["--list"]))):
+            continue
+        if fix["status"] == "active" and len(runs) == 1 and _production_compile_argv(argv):
+            for attempt in runs[0].get("compileAttempts", []):
+                if (attempt.get("status") == "prepared" and attempt.get("argv") == argv
+                        and _normalize_path(attempt.get("executionCwd")) == _normalize_path(invocation.cwd)):
+                    break
+            else:
+                return "BATCH_FIX_COMPILE_NOT_PREPARED"
+            continue
+        return "BATCH_FIX_COMMAND_NOT_AUTHORIZED"
+    return None
+
+
 def guard(payload: dict[str, Any]) -> str | None:
     """Authorize every executable statement, with a concrete reason on rejection."""
     tool_name = str(payload.get("tool_name") or payload.get("toolName") or "").lower()
@@ -423,11 +520,36 @@ def guard(payload: dict[str, Any]) -> str | None:
         return None
     base = _execution_directory(payload, tool_input)
     superseded_batch = _superseded_dialogue_batch(payload)
+    analysis = analyze_script(command, base)
+    if (superseded_batch and not analysis.issues and analysis.invocations
+            and all(_explicit_batch_fix_command(invocation) for invocation in analysis.invocations)):
+        superseded_batch = None
+    fd = _feature_dir()
+    if fd is not None:
+        from hooks.code_dialogue_ownership import active_batch_fix
+        for feature_dir in fd.parent.glob("*"):
+            try:
+                fix = active_batch_fix(feature_dir)
+                if not fix or (feature_dir != fd and fix["repo"] not in command
+                               and not any(_within(directory, fix["repo"])
+                                           for directory in [base, *(inv.cwd for inv in analysis.invocations)])):
+                    continue
+                reason = _repair_command_reason(analysis, fix)
+            except (OSError, ValueError):
+                reason = "BATCH_FIX_GUARD_STATE_INVALID"
+            if superseded_batch and (reason or not analysis.invocations or not all(
+                _explicit_batch_fix_command(invocation) or _production_compile_argv(invocation.argv)
+                for invocation in analysis.invocations
+            )):
+                break
+            if reason:
+                return _block_reason("CODE_EXECUTION_FORBIDDEN", [{"code": reason, "reason": reason}],
+                                     base, None, [], "batch_fix", tool_input, payload)
+            return None
     if superseded_batch:
         failure = {"code": "CODE_DIALOGUE_SUPERSEDED",
                    "reason": f"Batch {superseded_batch} 的执行权已交给新对话，请结束本回合"}
         return _block_reason("CODE_EXECUTION_FORBIDDEN", [failure], base, None, [], "shell", tool_input, payload)
-    analysis = analyze_script(command, base)
     has_validation = any(_is_validation_invocation(inv.argv) for inv in analysis.invocations)
     if not has_validation and not (analysis.issues and FORBIDDEN_COMMAND_RE.search(command)):
         return None

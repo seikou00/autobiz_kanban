@@ -594,6 +594,7 @@ def append_evidence(
     record: dict[str, Any],
     *,
     output_tail: str | None = None,
+    fix_publication: bool = False,
 ) -> dict[str, Any]:
     """Append a single evidence record and refresh the integrity index.
 
@@ -611,6 +612,16 @@ def append_evidence(
         _recover_pending_appends(target_feature_dir)
         _ensure_index_matches(target_feature_dir, allow_missing_for_empty_stream=True)
         records = read_records(stream_path(target_feature_dir))
+        if fix_publication:
+            if not record.get("fixId") or not record.get("runId"):
+                raise EvidenceStoreError("invalid_batch_fix_evidence_identity")
+            attempt = record.get("compile", {}).get("attemptId")
+            for existing in records:
+                if (all(existing.get(key) == record.get(key) for key in ("fixId", "runId", "action"))
+                        and existing.get("compile", {}).get("attemptId") == attempt):
+                    if any(existing.get(key) != value for key, value in record.items()):
+                        raise EvidenceStoreError("conflicting_batch_fix_evidence_replay")
+                    return existing
         payload = dict(record)
         payload.setdefault("version", EVIDENCE_VERSION)
         payload["artifactVersion"] = EVIDENCE_ARTIFACT_VERSION

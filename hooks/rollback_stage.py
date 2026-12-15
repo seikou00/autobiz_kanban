@@ -1011,6 +1011,11 @@ def prepare_stage_rollback(
             stage=stage,
             errors=[f"feature 不是安全的相对路径: {feature}"],
         )
+    from hooks.code_dialogue_ownership import active_batch_fix
+    active_fix = active_batch_fix(workspace / ".autobizdevops" / "features" / feature)
+    if active_fix:
+        return _failed_plan(workspace=workspace, feature=feature, stage=stage,
+                            errors=[f'BATCH_FIX_PAUSED: {active_fix["fixId"]}'])
     if not stage:
         return _failed_plan(workspace=workspace, feature=feature, stage=stage, errors=["stage 不能为空"])
     if code_source not in {"keep", "restore"}:
@@ -1624,6 +1629,10 @@ def execute_stage_rollback(plan: RollbackPlan) -> RollbackResult:
     if not plan.ok:
         return RollbackResult(ok=False, plan=plan, errors=plan.errors)
     with _rollback_feature_lock(plan.workspace, plan.feature):
+        from hooks.code_dialogue_ownership import active_batch_fix
+        fix = active_batch_fix(plan.workspace / ".autobizdevops" / "features" / plan.feature)
+        if fix:
+            return RollbackResult(ok=False, plan=plan, errors=(f'BATCH_FIX_PAUSED: {fix["fixId"]}',))
         with _rollback_history_lock(plan.workspace):
             return _execute_stage_rollback_locked(plan)
 

@@ -52,13 +52,14 @@ class HookContext:
     required_inputs: tuple[str, ...] = ()
     required_outputs: tuple[str, ...] = ()
     target_checkpoint: str | None = None
+    artifact_base: Path | None = None
 
     def requires_artifact(self, name: str) -> bool:
         return name in self.required_inputs or name in self.required_outputs
 
     @property
     def feature_dir(self) -> Path:
-        return self.root / ".autobizdevops" / "features" / self.slug
+        return self.artifact_base or self.root / ".autobizdevops" / "features" / self.slug
 
     def file(self, name: str) -> Path:
         return self.feature_dir / name

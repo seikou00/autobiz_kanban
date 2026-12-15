@@ -40,7 +40,9 @@ from hooks.evidence_kernel import FileLock, unlink_if_exists  # noqa: E402
 from hooks.implementation_scope import load_scope  # noqa: E402
 from hooks.spec_contract import SPEC_SCENARIO_DEF_RE  # noqa: E402
 from hooks.plan_scope import resolve_plan_scope, scope_report  # noqa: E402
-from hooks.plan_json import (  # noqa: E402
+from hooks.plan_json import (
+    PlanBundle,
+    find_task,  # noqa: E402
     TEST_STAGE_MAX_REPAIR_ATTEMPTS,
     BATCH_STRATEGY,
     FRONTEND_ROUTES,
@@ -153,8 +155,8 @@ def _initial(feature: str) -> dict[str, Any]:
     }
 
 
-def _load(workspace: Path, feature: str) -> dict[str, Any]:
-    path = _path(workspace, feature)
+def _load(workspace: Path, feature: str, *, base: Path | None = None) -> dict[str, Any]:
+    path = base / PLAN_FILE if base is not None else _path(workspace, feature)
     if not path.is_file() or path.stat().st_size <= 0:
         return _initial(feature)
     root = load_json(path)
@@ -178,7 +180,7 @@ def _load(workspace: Path, feature: str) -> dict[str, Any]:
     task_items: list[dict[str, Any]] = []
     assignments: dict[str, str] = {}
     batch_plans: dict[str, dict[str, Any]] = {}
-    feature_dir = _path(workspace, feature).parent
+    feature_dir = path.parent
     for entry in data.get("batches", []):
         if not isinstance(entry, dict) or not isinstance(entry.get("id"), str):
             continue
@@ -1103,6 +1105,7 @@ def _project_batches(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, di
             **({"mergeCommitSha": previous.get("mergeCommitSha")} if "mergeCommitSha" in previous else {}),
             **({"deliveryRunId": previous.get("deliveryRunId")} if "deliveryRunId" in previous else {}),
             **({"deliveryReceiptId": previous["deliveryReceiptId"]} if "deliveryReceiptId" in previous else {}),
+            **({"latestFixReceiptId": previous["latestFixReceiptId"]} if "latestFixReceiptId" in previous else {}),
             **({"mergedAt": previous.get("mergedAt")} if "mergedAt" in previous else {}),
             "startedAt": previous.get("startedAt"),
             "completedAt": previous.get("completedAt") if status == "done" else None,
@@ -1132,6 +1135,7 @@ def _project_batches(data: dict[str, Any]) -> tuple[dict[str, Any], dict[str, di
                 **({"mergeCommitSha": previous.get("mergeCommitSha")} if "mergeCommitSha" in previous else {}),
                 **({"deliveryRunId": previous.get("deliveryRunId")} if "deliveryRunId" in previous else {}),
                 **({"deliveryReceiptId": previous["deliveryReceiptId"]} if "deliveryReceiptId" in previous else {}),
+                **({"latestFixReceiptId": previous["latestFixReceiptId"]} if "latestFixReceiptId" in previous else {}),
             }
         )
     root["batches"] = root_entries
@@ -1877,6 +1881,61 @@ def mark_parallel_batch_tasks_merged(
         data["activeBatchId"] = None
         data["nextBatchId"] = None
         return _write(workspace, feature, data)
+
+
+def batch_fix_plan_projection(workspace: Path, feature: str, base: Path, live: PlanBundle) -> dict[str, Any]:
+    """Validate the candidate against the delivery topology of the published plan."""
+    data = _load(workspace, feature, base=base)
+    data["reviewContextDigest"] = review_context_digest(base, data["codeWorkspaces"])
+    root, batches = _project_batches(data)
+    old_batches = {item["id"]: item for item in live.root["batches"]}
+    fixed_fields = ("deps", "taskIds", "workspaceRef", "executionLane", "executionStage",
+                    "deliveryKind", "atomicGroupId", "specRoots")
+    if (list(old_batches) != [item["id"] for item in root["batches"]]
+            or root["codeWorkspaces"] != live.root["codeWorkspaces"]
+            or any(any(item.get(key) != old_batches[item["id"]].get(key) for key in fixed_fields)
+                   for item in root["batches"])
+            or any(task.get("deps") != find_task(live, task["id"])[1].get("deps")
+                   for task in data["tasks"])):
+        raise ValueError("batch_fix_topology_changed: revise through formal Plan")
+    errors = validate_plan_bundle_data(root, batches)
+    if errors:
+        raise ValueError("batch_fix_candidate_plan_invalid:" + ",".join(errors))
+    return data
+
+
+def apply_batch_fix_publication(workspace: Path, feature: str, publication: dict[str, Any]) -> WriterResult:
+    """Apply the frozen Plan projection with per-file compare-and-swap on replay."""
+    from hooks.batch_fix import apply_publication_files
+
+    with _plan_lock(workspace, feature):
+        return WriterResult(
+            ok=True,
+            path=_path(workspace, feature),
+            changed=apply_publication_files(_path(workspace, feature).parent, publication, group="plan"),
+        )
+
+
+def prepare_batch_fix_plan(workspace: Path, feature: str, base: Path, live: PlanBundle,
+                           batch_id: str, fix_id: str, evidence_ids: dict[str, str]) -> dict[str, Any]:
+    data = batch_fix_plan_projection(workspace, feature, base, live)
+    for task_id, evidence_id in evidence_ids.items():
+        task = _find_task(data, task_id)
+        task.update(
+            evidenceIds=_append_unique(task.get("evidenceIds") or [], [evidence_id]),
+            implementationEvidenceIds=_append_unique(task.get("implementationEvidenceIds") or [], [evidence_id]),
+            latestImplementationEvidenceId=evidence_id,
+            implementationRevision=int(task.get("implementationRevision") or 0) + 1,
+            completionEvidenceIds=[], latestPassEvidenceId=None,
+        )
+        task.pop("completedRevalidation", None)
+    data["_batchPlans"][batch_id]["latestFixReceiptId"] = fix_id
+    root, batches = _project_batches(data)
+    errors = validate_plan_bundle_data(root, batches)
+    if errors:
+        raise ValueError("batch_fix_publication_plan_invalid:" + ",".join(errors))
+    return {"plan.json": root, "PLAN.md": _render_plan_md(data),
+            **{f"plans/{key}/plan.json": value for key, value in batches.items()}}
 
 
 def _fmt(values: Any) -> str:

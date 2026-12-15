@@ -4,7 +4,10 @@
 from __future__ import annotations
 
 import hashlib
+import re
 import subprocess
+from collections.abc import Collection
+from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Dict
 
@@ -23,10 +26,25 @@ WORKFLOW_RUNTIME_DIRECTORY = f"{PLATFORM_RUNTIME_DIRECTORY}workflows/"
 RUNTIME_DIRECTORIES = frozenset({PLATFORM_RUNTIME_DIRECTORY.rstrip("/"), ".frontend"})
 RUNTIME_PATHSPECS = tuple(f":(glob)**/{name}/**" for name in sorted(RUNTIME_DIRECTORIES))
 RUNTIME_EXCLUDES = tuple(f":(exclude,glob)**/{name}/**" for name in sorted(RUNTIME_DIRECTORIES))
+FEATURE_ARTIFACT_EXCLUDE = ":(exclude,glob)**/.autobizdevops/**"
+INDEX_DEBUG_STAT = re.compile(
+    rb"  ctime: (\d+:\d+)\r?\n  mtime: (\d+:\d+)\r?\n  dev: (\d+)\tino: (\d+)\r?\n"
+    rb"  uid: (\d+)\tgid: (\d+)\r?\n  size: (\d+)\tflags: ([\da-fA-F]+)\r?\n"
+)
 
 
 class RepositorySnapshotError(ValueError):
     pass
+
+
+@dataclass
+class WorkingTreeInventory:
+    dirty: set[str]
+    untracked: set[str]
+    flagged: set[str]
+    filtered: set[str]
+    non_regular: set[str]
+    index_stats: dict[str, str]
 
 
 def _run_text(repo: Path, *args: str) -> subprocess.CompletedProcess[str]:
@@ -187,60 +205,176 @@ def hash_file(path: Path) -> str | None:
     return digest.hexdigest()
 
 
-def capture_file_snapshot(repo: Path, *, exclude_feature_artifacts: bool = False) -> dict[str, str | None]:
-    completed = subprocess.run(
-        git_command(
-            "-C",
-            str(repo),
-            "ls-files",
-            "-co",
-            "--exclude-standard",
-            "-z",
-            "--",
-            ".",
-            *RUNTIME_EXCLUDES,
-            *([":(exclude,glob)**/.autobizdevops/**"] if exclude_feature_artifacts else []),
-        ),
-        capture_output=True,
-        check=False,
+def _snapshot_pathspec(exclude_feature_artifacts: bool) -> tuple[str, ...]:
+    feature_excludes = (FEATURE_ARTIFACT_EXCLUDE,) if exclude_feature_artifacts else ()
+    return ("--", ".", *RUNTIME_EXCLUDES, *feature_excludes)
+
+
+def _run_bytes(repo: Path, *args: str, stdin: bytes | None = None) -> subprocess.CompletedProcess[bytes]:
+    return subprocess.run(
+        git_command("--no-optional-locks", "-C", str(repo), *args), input=stdin, capture_output=True, check=False,
     )
+
+
+def _snapshot_git(repo: Path, *args: str, stdin: bytes | None = None) -> bytes:
+    completed = _run_bytes(repo, *args, stdin=stdin)
     if completed.returncode != 0:
         raise RepositorySnapshotError("git_snapshot_failed")
-    paths = sorted(
-        {
-            raw.decode("utf-8", errors="surrogateescape")
-            for raw in completed.stdout.split(b"\0")
-            if raw
-        }
-    )
-    return {path: hash_file(repo / path) for path in paths}
+    return completed.stdout
+
+
+def _decode_path(raw: bytes) -> str:
+    return raw.decode("utf-8", errors="surrogateescape")
+
+
+def _nul_paths(output: bytes) -> set[str]:
+    return {_decode_path(raw) for raw in output.split(b"\0") if raw}
+
+
+def is_snapshot_excluded(path: str, *, exclude_feature_artifacts: bool = False) -> bool:
+    directories = path.split("/")[:-1]
+    return (not RUNTIME_DIRECTORIES.isdisjoint(directories)
+            or (exclude_feature_artifacts and ".autobizdevops" in directories))
+
+
+def capture_file_snapshot(repo: Path, *, exclude_feature_artifacts: bool = False) -> dict[str, str | None]:
+    paths = _nul_paths(_snapshot_git(repo, "ls-files", "-co", "--exclude-standard", "-z",
+                                   *_snapshot_pathspec(exclude_feature_artifacts)))
+    return {path: hash_file(repo / path) for path in sorted(paths)}
+
+
+def _untracked_paths(repo: Path, pathspec: tuple[str, ...]) -> set[str]:
+    return _nul_paths(_snapshot_git(repo, "ls-files", "-o", "--exclude-standard", "-z", *pathspec))
 
 
 def capture_untracked_files(repo: Path) -> list[str]:
-    completed = subprocess.run(
-        git_command(
-            "-C",
-            str(repo),
-            "ls-files",
-            "-o",
-            "--exclude-standard",
-            "-z",
-            "--",
-            ".",
-            *RUNTIME_EXCLUDES,
-        ),
-        capture_output=True,
-        check=False,
+    return sorted(_untracked_paths(repo, _snapshot_pathspec(False)))
+
+
+def _index_inventory(output: bytes) -> tuple[dict[str, str], set[str], set[str]]:
+    """Parse NUL-terminated names, then Git's separate ASCII stat records."""
+    stats: dict[str, str] = {}
+    flagged: set[str] = set()
+    non_regular: set[str] = set()
+    position = 0
+    while position < len(output):
+        end = output.find(b"\0", position)
+        if end < 0:
+            raise RepositorySnapshotError("git_snapshot_index_debug_format")
+        header, _, raw_path = output[position:end].partition(b"\t")
+        fields = header.split(b" ")
+        stat = INDEX_DEBUG_STAT.match(output, end + 1)
+        if (len(fields) != 4 or not raw_path or stat is None
+                or len(fields[0]) != 1 or fields[1] not in {b"100644", b"100755", b"120000", b"160000"}
+                or len(fields[2]) not in {40, 64} or fields[3] not in {b"0", b"1", b"2", b"3"}):
+            raise RepositorySnapshotError("git_snapshot_index_debug_format")
+        tag, mode, _, stage = fields
+        path = _decode_path(raw_path)
+        if tag == b"S" or tag.islower():
+            flagged.add(path)
+        if mode in {b"120000", b"160000"} or stage != b"0":
+            non_regular.add(path)
+        stats[path] = ",".join(value.decode("ascii") for value in stat.groups())
+        position = stat.end()
+    return stats, flagged, non_regular
+
+
+def _snapshot_filters(repo: Path, tracked: Collection[str]) -> tuple[set[str], list[str]]:
+    if not tracked:
+        return set(), []
+    configured = _run_bytes(repo, "config", "--null", "--name-only", "--get-regexp",
+                            r"^filter\..*\.(clean|process|required)$")
+    if configured.returncode not in {0, 1}:
+        raise RepositorySnapshotError("git_snapshot_filter_config_failed")
+    drivers = {key[len(b"filter."):].rsplit(b".", 1)[0] for key in configured.stdout.split(b"\0") if key}
+    # check-attr prints these words both for special states and for literal
+    # driver names. Treat an ambiguous value as a driver if configured.
+    inactive_values = {b"unspecified", b"unset", b"set", b""} - drivers
+    paths = b"".join(path.encode("utf-8", errors="surrogateescape") + b"\0" for path in tracked)
+    fields = _snapshot_git(repo, "check-attr", "-z", "--stdin", "filter", stdin=paths).split(b"\0")
+    if len(fields) != len(tracked) * 3 + 1 or fields[-1]:
+        raise RepositorySnapshotError("git_snapshot_filter_attributes_failed")
+    filtered = set()
+    overrides = set()
+    for raw_path, attribute, value in zip(fields[0::3], fields[1::3], fields[2::3]):
+        if attribute != b"filter":
+            raise RepositorySnapshotError("git_snapshot_filter_attributes_failed")
+        if value not in inactive_values:
+            filtered.add(_decode_path(raw_path))
+            if value in drivers:
+                overrides.add(_decode_path(value))
+    options = []
+    for driver in sorted(overrides):
+        if "=" in driver:
+            raise RepositorySnapshotError("git_snapshot_filter_config_failed")
+        for setting in ("clean=", "process=", "required=false"):
+            options.extend(("-c", f"filter.{driver}.{setting}"))
+    return filtered, options
+
+
+def working_tree_inventory(repo: Path, tracked: Collection[str] | None = None) -> WorkingTreeInventory:
+    pathspec = _snapshot_pathspec(True)
+    stat_options = ("-c", "core.fsmonitor=false", "-c", "core.trustctime=true", "-c", "core.checkStat=default")
+    if tracked is None:
+        tracked = _nul_paths(_snapshot_git(repo, *stat_options, "ls-files", "-z", *pathspec))
+    filtered, filter_options = _snapshot_filters(repo, tracked)
+    completed = _run_bytes(
+        repo, *stat_options, "-c", "core.autocrlf=false", "-c", "core.safecrlf=false", *filter_options,
+        "diff-files", "--name-only", "--no-renames", "--ignore-submodules=all", "-z", *pathspec,
     )
-    if completed.returncode != 0:
-        raise RepositorySnapshotError("git_snapshot_failed")
-    return sorted(
-        {
-            raw.decode("utf-8", errors="surrogateescape")
-            for raw in completed.stdout.split(b"\0")
-            if raw
-        }
-    )
+    # diff-files can report a failed worktree stat on stderr and still exit 0.
+    if completed.returncode or completed.stderr:
+        raise RepositorySnapshotError("git_snapshot_diff_files_failed")
+    # Read the cache after the diff. A concurrent status refresh can hide a
+    # normalized change in the diff or show it as a cache delta here.
+    stats, flagged, non_regular = _index_inventory(_snapshot_git(
+        repo, *stat_options, "ls-files", "-v", "--stage", "--debug", "-z", *pathspec,
+    ))
+    return WorkingTreeInventory(_nul_paths(completed.stdout), _untracked_paths(repo, pathspec),
+                                flagged, filtered, non_regular, stats)
+
+
+def _worktree_stat(path: Path) -> str | None:
+    try:
+        stat = path.lstat()
+    except (FileNotFoundError, NotADirectoryError):
+        return None
+    return f"{stat.st_mtime_ns}:{stat.st_ctime_ns}:{stat.st_ino}:{stat.st_size}:{stat.st_mode}"
+
+
+def recent_worktree_stats(repo: Path, index_stats: dict[str, str], started_seconds: int) -> dict[str, str | None]:
+    # Git builds can compare times at whole-second resolution. FAT mtime has
+    # two-second granularity, so include the preceding second as well.
+    recent = {}
+    for name, stat in index_stats.items():
+        ctime, mtime, _ = stat.split(",", 2)
+        if max(int(ctime.split(":")[0]), int(mtime.split(":")[0])) >= started_seconds - 1:
+            recent[name] = _worktree_stat(repo / name)
+    return recent
+
+
+def incremental_file_snapshot(
+    repo: Path, baseline: dict[str, str | None], baseline_index_stats: dict[str, str],
+    baseline_candidates: Collection[str], additional_candidates: Collection[str],
+    baseline_recent_stats: dict[str, str | None],
+) -> dict[str, str | None]:
+    current = working_tree_inventory(repo, baseline_index_stats.keys())
+    if current.index_stats.keys() != baseline_index_stats.keys():
+        raise RepositorySnapshotError("git_snapshot_tracked_paths_changed")
+    # A status refresh can cache new raw bytes that Git normalizes to the old
+    # blob, even though HEAD and all index stage entries stayed unchanged.
+    stat_changed = {path for path, stat in current.index_stats.items() if stat != baseline_index_stats[path]}
+    candidates = current.dirty | current.untracked | current.flagged | current.filtered | current.non_regular
+    candidates.update(stat_changed, baseline_candidates, additional_candidates)
+    candidates.update(path for path, stat in baseline_recent_stats.items()
+                      if path not in candidates and _worktree_stat(repo / path) != stat)
+    live = baseline.copy()
+    for path in sorted(candidates):
+        if path in current.index_stats or path in current.untracked:
+            live[path] = hash_file(repo / path)
+        else:
+            live.pop(path, None)
+    return live
 
 
 def working_tree_changed_files(repo: Path) -> list[str]:
@@ -250,23 +384,17 @@ def working_tree_changed_files(repo: Path) -> list[str]:
     sealed. Use NUL-delimited Git output so CJK and Windows paths remain
     lossless, and add untracked files explicitly.
     """
-    completed = _run_text(
+    completed = _run_bytes(
         repo,
         "diff",
         "--name-only",
         "-z",
         "HEAD",
-        "--",
-        ".",
-        *RUNTIME_EXCLUDES,
+        *_snapshot_pathspec(False),
     )
     if completed.returncode != 0:
         raise RepositorySnapshotError("git_worktree_status_failed")
-    changed = {
-        raw.decode("utf-8", errors="surrogateescape")
-        for raw in completed.stdout.encode("utf-8", errors="surrogateescape").split(b"\0")
-        if raw
-    }
+    changed = _nul_paths(completed.stdout)
     changed.update(capture_untracked_files(repo))
     return sorted(changed)
 

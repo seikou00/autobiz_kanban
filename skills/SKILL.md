@@ -34,6 +34,8 @@ version: v1.1.08311
 
 产物同步使用独立技能 [`/autobizdevops-artifact-sync`](autobizdevops-artifact-sync/SKILL.md)，统一负责 `FEATURE_API_DETAIL.md` 生成、产物上传、增量同步与失败重试。同步脚本位于该技能的 `scripts/`，不作为 Board 节点，不推进 checkpoint；checkpoint 更新后不再自动上传。
 
+已交付批次的局部修复使用独立技能 [`/autobizdevops-batch-fix`](autobizdevops-batch-fix/SKILL.md)。它由用户按需触发，支持同步修复涉及的规格、设计和 Plan。
+
 ### 技能映射
 | 阶段                  | 调用 Skill   | 本工程文件                               |
 |---------------------|------------|-------------------------------------|

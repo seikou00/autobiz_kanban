@@ -27,6 +27,9 @@ if str(ROOT) not in sys.path:
 from hooks.evidence_store import EvidenceStoreError, append_evidence, read_records, stream_path  # noqa: E402
 from hooks.evidence_kernel import FileLock  # noqa: E402
 from hooks.code_dialogue_ownership import (  # noqa: E402
+    active_batch_fix,
+    batch_fix_artifacts,
+    batch_fix_binding,
     code_dialogue_ledger as _code_dialogue_ledger,
     code_dialogue_run_matches,
     code_dialogue_threads,
@@ -376,7 +379,7 @@ def _load_plan_and_task(
     require_active_batch: bool = True,
 ) -> tuple[PlanBundle, str, dict[str, Any]]:
     try:
-        bundle = load_plan_bundle(feature_dir)
+        bundle = load_plan_bundle(batch_fix_artifacts(feature_dir))
         batch_id, task = find_task(bundle, task_id)
     except ValueError as exc:
         raise TaskRunnerError(f"invalid_plan_json:{exc}") from exc
@@ -408,7 +411,7 @@ def _require_parallel_workflow_for_multi_batch(
     parallel_run_id: str | None,
 ) -> None:
     """Prevent the legacy one-active-batch runner from serializing a DAG."""
-    if parallel_run_id is not None or code_session_binding.get() is not None:
+    if parallel_run_id is not None or code_session_binding.get() is not None or batch_fix_binding.get():
         return
     batch_ids = _unfinished_batch_ids(bundle)
     if len(batch_ids) > 1:
@@ -674,7 +677,12 @@ def _assert_repositories_match(state: dict[str, Any], repositories: RepositoryMa
 
 def _git_snapshot(repo: Path) -> dict[str, str | None]:
     try:
-        if code_session_binding.get() is not None:
+        fix = batch_fix_binding.get()
+        if fix and fix["status"] == "active" and repo == Path(fix["repo"]):
+            from hooks.batch_fix import live_source_snapshot
+
+            return live_source_snapshot(fix)
+        if code_session_binding.get() is not None or fix:
             return capture_file_snapshot(repo, exclude_feature_artifacts=True)
         return capture_file_snapshot(repo)
     except RepositorySnapshotError as exc:
@@ -741,6 +749,12 @@ def _historical_task_file_changes(
 ) -> list[dict[str, str]]:
     """Read implementation changes from prior runs, including forced aborts."""
 
+    fix = batch_fix_binding.get()
+    if fix:
+        from hooks.batch_fix import evidence_chain
+        chain = evidence_chain(feature_dir, task_id, fix["priorEvidenceIds"][task_id],
+                               _read_code_dialogues(feature_dir), fix["batchId"])
+        return _merge_file_changes(*(record.get("fileChanges") for record, _ in reversed(chain)))
     run_dir = _runs_dir(feature_dir, task_id)
     if not run_dir.is_dir():
         return []
@@ -977,11 +991,17 @@ def _start_task_unlocked(
     workspace_ref: str | None = None,
 ) -> dict[str, Any]:
     session = code_session_binding.get()
+    fix = batch_fix_binding.get()
+    if fix:
+        if task_id in fix.get("implementationRuns", {}):
+            raise TaskRunnerError("batch_fix_task_already_implemented", taskId=task_id)
+        repair_context = {"taskRepair": True, "priorEvidenceId": fix["priorEvidenceIds"][task_id],
+                          "originalStatus": "done", "fixId": fix["fixId"]}
     feature_dir = _feature_dir(workspace, feature)
     plan, batch_id, task = _load_plan_and_task(
         feature_dir,
         task_id,
-        require_active_batch=require_active_batch and parallel_run_id is None and session is None,
+        require_active_batch=require_active_batch and parallel_run_id is None and session is None and fix is None,
     )
     _require_parallel_workflow_for_multi_batch(plan, parallel_run_id=parallel_run_id)
     _assert_parallel_context(workspace, feature, parallel_run_id, batch_id, lease_token, code_workspace)
@@ -1017,7 +1037,7 @@ def _start_task_unlocked(
             requestedCodeWorkspaces=[str(path.resolve()) for path in requested_workspaces],
         )
     repositories = _resolve_repositories(requested_workspaces, workspace_ref)
-    if session is None:
+    if session is None and fix is None:
         _assert_runtime_artifacts_ignored(repositories)
     scope_workspaces = _scope_workspaces(requested_workspaces, repositories)
     workspace_roots = task_workspace_roots(task)
@@ -1043,7 +1063,7 @@ def _start_task_unlocked(
         )
     execution_mode = task_execution_mode(task)
     declared_scope_paths, resolved_scope_paths = _resolved_scope_paths(task, scope_workspaces)
-    if session is None:
+    if session is None and fix is None:
         # Worktree runs allow changes already recorded by this Batch's tasks.
         in_workspace_dirty_paths = {
             path for path in _repository_worktree_changes(repositories)
@@ -1113,9 +1133,13 @@ def _start_task_unlocked(
         state["revalidation"] = dict(pending_revalidation)
     if isinstance(repair_context, dict):
         state["repairContext"] = dict(repair_context)
+    if fix:
+        state["fixId"] = fix["fixId"]
     state["integritySha256"] = task_run_integrity_sha256(state)
     path = _run_path(feature_dir, task_id, run_id)
     _save_run(path, state)
+    if fix:
+        return state
     result = set_task_execution_status(
         workspace,
         feature,
@@ -1143,6 +1167,12 @@ def _load_run(feature_dir: Path, task_id: str, run_id: str) -> tuple[Path, dict[
     if not isinstance(state, dict):
         raise TaskRunnerError(f"invalid_task_run:{run_id}")
     _verify_task_run_integrity(state)
+    fix = batch_fix_binding.get()
+    if state.get("fixId") or fix:
+        if (not fix or state.get("fixId") != fix["fixId"] or task_id not in fix["taskIds"]
+                or state.get("runId") != run_id or state.get("taskId") != task_id
+                or state.get("integritySha256") != task_run_integrity_sha256(state)):
+            raise TaskRunnerError("batch_fix_run_binding_mismatch")
     session = code_session_binding.get()
     if state.get("codeSessionRunId") is not None or session is not None:
         if session is None or not code_dialogue_run_matches(state, session["runId"], session["batchId"], session["threads"]):
@@ -1329,7 +1359,7 @@ def record_compile(workspace: Path, feature: str, task_id: str, code_workspace: 
                    workspace_ref: str | None = None) -> dict[str, Any]:
     """Record an existing Bash result; never launches Maven or any compiler."""
     with _task_run_lock(_feature_dir(workspace, feature)):
-        feature_dir = _feature_dir(workspace, feature)
+        feature_dir = batch_fix_artifacts(_feature_dir(workspace, feature))
         path, state, repositories, task = _compile_context(workspace, feature, task_id, code_workspace, run_id,
                                                           parallel_run_id, lease_token, workspace_ref)
         attempts = state.get("compileAttempts", [])
@@ -1499,7 +1529,9 @@ def _finish_implementation_unlocked(
     workspace_ref: str | None = None,
 ) -> tuple[bool, dict[str, Any]]:
     session = code_session_binding.get()
+    fix = batch_fix_binding.get()
     feature_dir = _feature_dir(workspace, feature)
+    evidence_base = batch_fix_artifacts(feature_dir)
     plan, batch_id, task = _load_plan_and_task(feature_dir, task_id, require_active_batch=False)
     _assert_parallel_context(workspace, feature, parallel_run_id, batch_id, lease_token, code_workspace)
     execution_mode = task_execution_mode(task)
@@ -1526,6 +1558,11 @@ def _finish_implementation_unlocked(
     repositories = _resolve_repositories(requested_workspaces, workspace_ref)
     _assert_repositories_match(state, repositories)
     _assert_requested_workspaces_match(state, requested_workspaces, repositories)
+    if fix and state.get("status") == "implemented":
+        from hooks.batch_fix import _save_session
+        fix.setdefault("implementationRuns", {})[task_id] = run_id
+        _save_session(feature_dir, fix)
+        return True, state
     if state.get("status") == "implemented":
         implementation_evidence_id = state.get("implementationEvidenceId")
         latest_implementation_evidence_id = task.get("latestImplementationEvidenceId")
@@ -1544,7 +1581,7 @@ def _finish_implementation_unlocked(
         latest_implementation_run_id = next(
             (
                 record.get("runId")
-                for record in read_records(stream_path(feature_dir))
+                for record in read_records(stream_path(evidence_base))
                 if record.get("action") == "implementation"
                 and record.get("taskId") == task_id
                 and record.get("evidenceId") == latest_implementation_evidence_id
@@ -1571,8 +1608,27 @@ def _finish_implementation_unlocked(
 
     _begin_parallel_implementation(workspace, feature, parallel_run_id, batch_id)
     file_changes, final_repositories = _repository_changes(state, repositories)
+    if fix and state.get("fixRecheckOnly"):
+        if file_changes:
+            raise TaskRunnerError("batch_fix_recheck_source_changed")
+        file_changes = state.get("fixSourceChanges", [])
+        no_code_change_why = no_code_change_why or state.get("noCodeChangeWhy")
+        supporting_files = supporting_files or state.get("supportingFiles", [])
     repair_context = state.get("repairContext")
     repair_context = repair_context if isinstance(repair_context, dict) else None
+    if fix:
+        from hooks.batch_fix import assert_run_paths
+        assert_run_paths(fix, task_id, _changed_files(file_changes))
+        if state.get("fixRecheckOnly") is False:
+            # Rework starts from the current checkout but also owns the earlier
+            # edits from this task in the same fix.
+            touched = set(_changed_files(file_changes)) | set(_changed_files(state.get("fixSourceChanges", [])))
+            baseline = fix["sourceBaseline"]
+            current = final_repositories[0]["snapshot"]
+            file_changes = _snapshot_changes(
+                {name: baseline[name] for name in touched if name in baseline},
+                {name: current[name] for name in touched if name in current},
+            )
     adopted_file_changes = (
         repair_context.get("adoptedFileChanges", [])
         if isinstance(repair_context, dict)
@@ -1637,13 +1693,13 @@ def _finish_implementation_unlocked(
         )
     normalized_supporting = _validate_supporting_files(repositories, supporting_files)
     supporting_digests = {}
-    if session is not None:
+    if session is not None or fix:
         for relative in normalized_supporting:
             digest = final_repositories[0]["snapshot"].get(relative)
             if not digest:
                 raise TaskRunnerError(f"supporting_file_not_in_snapshot:{relative}")
             supporting_digests[relative] = digest
-    if cumulative_file_changes or transient_validation_files:
+    if (file_changes if fix else cumulative_file_changes) or transient_validation_files:
         if execution_mode == "external_dependency":
             raise TaskRunnerError(
                 "external_dependency_code_changes_forbidden",
@@ -1698,7 +1754,7 @@ def _finish_implementation_unlocked(
         completion_mode = "verified_existing"
 
     compile_policy = _assert_compile_passed(
-        feature_dir,
+        evidence_base,
         task,
         state,
         final_repositories,
@@ -1708,7 +1764,7 @@ def _finish_implementation_unlocked(
     if state.get("frontendVerificationVersion"):
         from hooks.frontend_verification import assert_current
         try:
-            frontend = assert_current(feature_dir, task, state, requested_workspaces[0], final_repositories[0]["snapshot"])
+            frontend = assert_current(evidence_base, task, state, requested_workspaces[0], final_repositories[0]["snapshot"])
         except ValueError as exc:
             raise TaskRunnerError(str(exc), requiredAction="verify_current_frontend_task") from exc
         state["frontendVerificationPath"] = frontend["reportPath"]
@@ -1724,15 +1780,20 @@ def _finish_implementation_unlocked(
         "supportingFiles": normalized_supporting,
         "noCodeChangeWhy": no_code_change_why,
     })
+    if fix:
+        state["fixChangedFiles"] = _changed_files(file_changes)
+        state["fixSourceChanges"] = file_changes
     state["integritySha256"] = task_run_integrity_sha256(state)
     _save_run(path, state)
     existing = next(
         (
             record
-            for record in read_records(stream_path(feature_dir))
+            for record in read_records(stream_path(evidence_base))
             if record.get("action") == "implementation"
             and record.get("taskId") == task_id
             and record.get("runId") == run_id
+            and (not fix or record.get("repairContext", {}).get("fixValidationRevision", 0)
+                 == repair_context.get("fixValidationRevision", 0))
         ),
         None,
     )
@@ -1740,12 +1801,12 @@ def _finish_implementation_unlocked(
         evidence_id = str(existing["evidenceId"])
     else:
         # 在 repair_mode 下，找到之前的 implementation 证据作为 priorEvidenceId
-        prior_evidence_id = None
-        if repair_mode:
+        prior_evidence_id = fix["priorEvidenceIds"][task_id] if fix else None
+        if repair_mode and not fix:
             prior_impl_record = next(
                 (
                     record
-                    for record in reversed(list(read_records(stream_path(feature_dir))))
+                    for record in reversed(list(read_records(stream_path(evidence_base))))
                     if record.get("action") == "implementation"
                     and record.get("taskId") == task_id
                     and record.get("runId") != run_id
@@ -1758,7 +1819,7 @@ def _finish_implementation_unlocked(
 
         try:
             evidence = append_evidence(
-                feature_dir,
+                evidence_base,
                 _implementation_record(
                     feature=feature,
                     task=task,
@@ -1780,6 +1841,16 @@ def _finish_implementation_unlocked(
         except EvidenceStoreError as exc:
             raise TaskRunnerError(f"evidence_append_failed:{exc}") from exc
         evidence_id = str(evidence["evidenceId"])
+    if fix:
+        from hooks.batch_fix import _save_session, record_run_changes
+        record_run_changes(fix, task_id, state["fixChangedFiles"])
+        state.update(status="implemented", success=True, evidenceIds=[evidence_id],
+                     implementationEvidenceId=evidence_id)
+        state["integritySha256"] = task_run_integrity_sha256(state)
+        _save_run(path, state)
+        fix.setdefault("implementationRuns", {})[task_id] = run_id
+        _save_session(feature_dir, fix)
+        return True, state
     result = record_task_implementation(
         workspace,
         feature,
@@ -1802,7 +1873,7 @@ def _finish_implementation_unlocked(
             task_id,
             "done",
             expected_task_contract_sha256=str(state.get("taskContractSha256", "")),
-            parallel=parallel_run_id is not None,
+            parallel=parallel_run_id is not None or session is not None,
         )
         if not result.ok:
             raise TaskRunnerError("failed_to_restore_done_status")
@@ -2024,6 +2095,10 @@ def _abort_task_unlocked(
             }
         )
     _save_run(path, state)
+    if batch_fix_binding.get():
+        from hooks.batch_fix import record_run_changes
+        record_run_changes(batch_fix_binding.get(), task_id, changed_files)
+        return state
     try:
         result = set_task_execution_status(
             workspace,
@@ -2053,16 +2128,22 @@ def _resume_task_unlocked(
     code_workspace: Path | list[Path],
     run_id: str,
     *,
+    rework: bool = False,
     parallel_run_id: str | None = None,
     lease_token: str | None = None,
     workspace_ref: str | None = None,
 ) -> dict[str, Any]:
     feature_dir = _feature_dir(workspace, feature)
-    _, batch_id, task = _load_plan_and_task(feature_dir, task_id, require_active_batch=parallel_run_id is None)
+    _, batch_id, task = _load_plan_and_task(feature_dir, task_id, require_active_batch=parallel_run_id is None and not batch_fix_binding.get())
     path, state = _load_run(feature_dir, task_id, run_id)
-    if state.get("status") != "aborted":
+    fix = batch_fix_binding.get()
+    recheck = bool(fix and state.get("status") == "implemented"
+                   and fix.get("implementationRuns", {}).get(task_id) == run_id)
+    if rework and not recheck:
+        raise TaskRunnerError("batch_fix_rework_requires_implemented_task", taskId=task_id)
+    if state.get("status") != "aborted" and not recheck:
         raise TaskRunnerError(f"task_run_cannot_resume:{state.get('status')}")
-    if state.get("evidenceIds"):
+    if state.get("evidenceIds") and not recheck:
         raise TaskRunnerError("task_run_cannot_resume_with_evidence")
     if state.get("taskContractSha256") != task_contract_sha256(task):
         raise TaskRunnerError(f"task_contract_changed_after_start:{task_id}")
@@ -2089,7 +2170,8 @@ def _resume_task_unlocked(
     repositories = _resolve_repositories(requested_workspaces, workspace_ref)
     _assert_repositories_match(state, repositories)
     _assert_requested_workspaces_match(state, requested_workspaces, repositories)
-    _assert_runtime_artifacts_ignored(repositories)
+    if not batch_fix_binding.get():
+        _assert_runtime_artifacts_ignored(repositories)
     active = (
         _active_parallel_batch_runs(feature_dir, parallel_run_id, batch_id)
         if parallel_run_id is not None
@@ -2109,17 +2191,26 @@ def _resume_task_unlocked(
             requiredAction="finish_or_abort_active_run_before_resume",
             activeRuns=active,
         )
+    if recheck:
+        from hooks.batch_fix import _save_session
+        snapshots = _repository_state(repositories)
+        context = state["repairContext"]
+        context["fixValidationRevision"] = int(context.get("fixValidationRevision", 0)) + 1
+        state.update(repositories=snapshots, snapshot=snapshots[0]["snapshot"],
+                     fixRecheckOnly=not rework, evidenceIds=[], implementationEvidenceId=None)
+        state.pop("latestCompileAttemptId", None)
     _begin_parallel_implementation(workspace, feature, parallel_run_id, batch_id)
-    result = set_task_execution_status(
-        workspace,
-        feature,
-        task_id,
-        "in_progress",
-        expected_task_contract_sha256=str(state["taskContractSha256"]),
-        parallel=parallel_run_id is not None,
-    )
-    if not result.ok:
-        raise TaskRunnerError("plan_status_update_failed")
+    if not batch_fix_binding.get():
+        result = set_task_execution_status(
+            workspace,
+            feature,
+            task_id,
+            "in_progress",
+            expected_task_contract_sha256=str(state["taskContractSha256"]),
+            parallel=parallel_run_id is not None,
+        )
+        if not result.ok:
+            raise TaskRunnerError("plan_status_update_failed")
     state.update(
         {
             "status": "started",
@@ -2127,7 +2218,12 @@ def _resume_task_unlocked(
             "resumeCount": int(state.get("resumeCount", 0)) + 1,
         }
     )
+    if fix:
+        state["integritySha256"] = task_run_integrity_sha256(state)
     _save_run(path, state)
+    if recheck:
+        fix["implementationRuns"].pop(task_id)
+        _save_session(feature_dir, fix)
     return state
 
 
@@ -2203,7 +2299,7 @@ def start_task_repair(
         # Load plan and task
         bundle, batch_id, task = _load_plan_and_task(
             feature_dir, task_id,
-            require_active_batch=parallel_run_id is None and code_session_binding.get() is None,
+            require_active_batch=parallel_run_id is None and code_session_binding.get() is None and not batch_fix_binding.get(),
         )
         _assert_parallel_context(workspace, feature, parallel_run_id, batch_id, lease_token, code_workspace)
 
@@ -2217,6 +2313,8 @@ def start_task_repair(
 
         # Verify prior evidence exists
         latest_impl_evidence = str(task.get("latestImplementationEvidenceId", ""))
+        if batch_fix_binding.get():
+            latest_impl_evidence = batch_fix_binding.get()["priorEvidenceIds"][task_id]
         if latest_impl_evidence != prior_evidence_id:
             raise TaskRunnerError(
                 f"task_repair_prior_evidence_mismatch:{task_id}",
@@ -2285,6 +2383,7 @@ def resume_task(
     code_workspace: Path | list[Path],
     run_id: str,
     *,
+    rework: bool = False,
     parallel_run_id: str | None = None,
     lease_token: str | None = None,
     workspace_ref: str | None = None,
@@ -2297,6 +2396,7 @@ def resume_task(
             task_id,
             code_workspace,
             run_id,
+            rework=rework,
             parallel_run_id=parallel_run_id,
             lease_token=lease_token,
             workspace_ref=workspace_ref,
@@ -2306,7 +2406,7 @@ def resume_task(
 def _resolve(args: argparse.Namespace) -> tuple[Path, str, list[Path]]:
     workspace = resolve_workspace(args.workspace)
     feature = resolve_feature(args.feature)
-    code_workspaces = [Path(item).expanduser().resolve() for item in args.code_workspace]
+    code_workspaces = [Path(item).expanduser().resolve() for item in (args.code_workspace or [])]
     return workspace, feature, code_workspaces
 
 
@@ -2353,6 +2453,7 @@ def _cmd_finish_implementation(args: argparse.Namespace) -> int:
             completionMode=state.get("completionMode"),
             implementationEvidenceId=state.get("implementationEvidenceId"),
             changedFiles=state.get("changedFiles", []),
+            **({"fixChangedFiles": state.get("fixChangedFiles", [])} if state.get("fixId") else {}),
             transientValidationFiles=state.get("transientValidationFiles", []),
             batchContinuation=continuation,
             continueCurrentBatch=bool(continuation),
@@ -2446,6 +2547,7 @@ def _cmd_resume(args: argparse.Namespace) -> int:
             args.task_id,
             code_workspace,
             args.run_id,
+            rework=args.rework,
             parallel_run_id=args.parallel_run_id,
             lease_token=args.lease_token,
             workspace_ref=args.workspace_ref,
@@ -2522,6 +2624,8 @@ def _cmd_inspect(args: argparse.Namespace) -> int:
         runs = []
         for path in sorted(_runs_dir(feature_dir, args.task_id).glob("*.json")):
             state = json.loads(path.read_text(encoding="utf-8"))
+            if batch_fix_binding.get() and state.get("fixId") != batch_fix_binding.get()["fixId"]:
+                continue
             runs.append(_compile_inspection(state, task))
         return _emit(True, runs=runs)
     except (TaskRunnerError, ValueError, json.JSONDecodeError) as exc:
@@ -2636,7 +2740,9 @@ def _cmd_code_dialogue(args: argparse.Namespace) -> int:
         workspace, feature = resolve_workspace(args.workspace), resolve_feature(args.feature)
         feature_dir = _feature_dir(workspace, feature)
         thread = _code_dialogue_thread()
-        with FileLock(_code_dialogue_ledger(feature_dir).with_suffix(".lock")):
+        with (FileLock(workspace / ".autobizdevops" / ".batch-fix-checkouts.lock", timeout=5),
+              FileLock(_code_dialogue_ledger(feature_dir).with_suffix(".lock"))):
+            _assert_no_batch_fix(feature_dir)
             plan = load_plan_bundle(feature_dir)
             if plan.root.get("taskSetStatus") != "finalized" or not plan.batches:
                 raise TaskRunnerError("code_dialogue_requires_finalized_plan")
@@ -2684,6 +2790,11 @@ def _cmd_code_dialogue(args: argparse.Namespace) -> int:
             workspace_ref, checkout = _code_dialogue_batch_workspace(plan, batch_id)
             code = Path(checkout).resolve(strict=True)
             repo = resolve_git_root(code)
+            for sibling in feature_dir.parent.glob("*"):
+                if sibling != feature_dir:
+                    fix = active_batch_fix(sibling)
+                    if fix and fix["repo"] == str(repo):
+                        raise TaskRunnerError("batch_fix_checkout_busy", feature=sibling.name, fixId=fix["fixId"])
             tasks = plan.batches[batch_id]["tasks"]
             if args.command == "next-code-batch":
                 if normalize_status(batch.get("status")) == "done":
@@ -2759,6 +2870,7 @@ def bind_code_dialogue_task(
     """Bind a TASK operation to its assigned Code dialogue while holding the ledger lock."""
     with FileLock(state_path.with_suffix(".lock")):
         feature_dir = state_path.parent.parent
+        _assert_no_batch_fix(feature_dir)
         state = _read_code_dialogues(feature_dir)
         plan = load_plan_bundle(feature_dir)
         if state["digest"] != task_set_digest(plan.root, plan.batches):
@@ -2834,7 +2946,8 @@ def build_parser() -> argparse.ArgumentParser:
         subparser.add_argument("--workspace")
         subparser.add_argument("--feature")
         subparser.add_argument("--task-id", required=not infer_compile_context)
-        subparser.add_argument("--code-workspace", required=not infer_compile_context, action="append")
+        subparser.add_argument("--code-workspace", action="append")
+        subparser.add_argument("--fix-id")
         subparser.add_argument("--parallel-run-id")
         subparser.add_argument("--lease-token")
         subparser.add_argument("--workspace-ref")
@@ -2879,6 +2992,7 @@ def build_parser() -> argparse.ArgumentParser:
 
     resume = subparsers.add_parser("resume")
     common(resume, needs_run=True)
+    resume.add_argument("--rework", action="store_true", help="Reopen an implemented batch-fix task for review corrections")
     resume.set_defaults(func=_cmd_resume)
 
     inspect = subparsers.add_parser("inspect")
@@ -2889,8 +3003,45 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _assert_no_batch_fix(base: Path) -> None:
+    fix = active_batch_fix(base)
+    if fix:
+        raise TaskRunnerError("batch_fix_paused", fixId=fix["fixId"], status=fix["status"])
+
+
+def _run_batch_fix_task(args: argparse.Namespace) -> int:
+    from hooks.batch_fix import bind_fix
+
+    try:
+        workspace, feature = resolve_workspace(args.workspace), resolve_feature(args.feature)
+        with bind_fix(workspace, feature, args.fix_id, args.task_id, read_only=args.command == "inspect") as fix:
+            if args.parallel_run_id or args.lease_token:
+                raise TaskRunnerError("batch_fix_unsupported_delivery")
+            if not args.task_id:
+                matches = [key for key in fix["taskIds"]
+                           if _run_path(_feature_dir(workspace, feature), key, args.run_id).is_file()]
+                if len(matches) != 1:
+                    raise TaskRunnerError("batch_fix_run_not_unique")
+                args.task_id = matches[0]
+            if args.code_workspace and [str(Path(path).resolve()) for path in args.code_workspace] != [fix["checkout"]]:
+                raise TaskRunnerError("batch_fix_checkout_mismatch")
+            args.code_workspace = [fix["checkout"]]
+            args.workspace_ref = fix["workspaceRef"]
+            return args.func(args)
+    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        return _emit_error(exc)
+
+
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    if getattr(args, "fix_id", None):
+        return _run_batch_fix_task(args)
+    if hasattr(args, "task_id"):
+        try:
+            workspace, feature = resolve_workspace(args.workspace), resolve_feature(args.feature)
+            _assert_no_batch_fix(_feature_dir(workspace, feature))
+        except (OSError, ValueError) as exc:
+            return _emit_error(exc)
     if hasattr(args, "task_id") and not args.parallel_run_id and os.environ.get("SESSION_ID"):
         try:
             workspace, feature = resolve_workspace(args.workspace), resolve_feature(args.feature)

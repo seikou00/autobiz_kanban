@@ -519,6 +519,7 @@ class SyncSession:
         if self.feature_dir is None:
             raise ValueError(f"Feature 目录不存在: {feature}")
         self.feature, self.project_code = feature, project_code
+        self.batch_fix = self._check_batch_fix()
         self.employee_id = employee_id
         self.upload_base = object_directory(project_code, feature, employee_id, ".")
         self.nodes = configured_nodes(self.config)
@@ -527,6 +528,42 @@ class SyncSession:
         # --check must never migrate or write synchronization state.
         self._status: dict[str, Any] | None = None
         self._diagnostics_reported = False
+
+    def _check_batch_fix(self, *, require_fresh_api: bool = False) -> dict[str, Any] | None:
+        """Read only the repair status protocol shipped with the Feature."""
+        root = self.feature_dir / ".runtime" / "batch-fixes"
+        completed = []
+        for path in sorted(root.glob("fix-*/session.json")):
+            fix_id = path.parent.name
+            if not re.fullmatch(r"fix-[a-f0-9]{32}", fix_id):
+                continue
+            if not path.resolve().is_relative_to(self.feature_dir.resolve()):
+                raise ValueError(f"BATCH_FIX_STATUS_INVALID: {fix_id}")
+            fix = json.loads(path.read_text(encoding="utf-8"))
+            if (not isinstance(fix, dict) or fix.get("fixId") != fix_id
+                    or fix.get("feature") != self.feature or not isinstance(fix.get("batchId"), str)):
+                raise ValueError(f"BATCH_FIX_STATUS_INVALID: {fix_id}")
+            status = fix.get("status")
+            if status in ("active", "publishing", "conflict", "aborting"):
+                raise ValueError(f"BATCH_FIX_PAUSED: {fix_id}")
+            if status == "completed":
+                if not isinstance(fix.get("completedAt"), str) or not isinstance(fix.get("impact"), dict):
+                    raise ValueError(f"BATCH_FIX_STATUS_INVALID: {fix_id}")
+                completed.append(fix)
+            elif status != "aborted":
+                raise ValueError(f"BATCH_FIX_STATUS_INVALID: {fix_id}")
+        if not completed:
+            return None
+        fix = max(completed, key=lambda item: item["completedAt"])
+        regeneration_required = not (self.feature_dir / "FEATURE_API_DETAIL.md").is_file() and any(
+            item["impact"].get("artifactSyncRequired")
+            and "FEATURE_API_DETAIL.md" in item["impact"].get("staleArtifacts", [])
+            for item in completed
+        )
+        if require_fresh_api and regeneration_required:
+            raise ValueError("BATCH_FIX_ARTIFACT_REGENERATION_REQUIRED: FEATURE_API_DETAIL.md")
+        return {**{key: fix[key] for key in ("fixId", "batchId", "status", "impact")},
+                "artifactRegenerationRequired": regeneration_required}
 
     @property
     def status(self) -> dict[str, Any]:
@@ -613,6 +650,7 @@ class SyncSession:
         return event_id
 
     def prepare(self) -> list[str]:
+        self._check_batch_fix(require_fresh_api=True)
         self.report_diagnostics()
         event_ids = self.pending_event_ids()
         for node in self.nodes:
@@ -655,6 +693,7 @@ class SyncSession:
         return int(bool(error))
 
     def execute_event(self, event_id: str, upload: Callable[[dict[str, Any]], tuple[bool, str]]) -> int:
+        self._check_batch_fix(require_fresh_api=True)
         event = self.event_for_target(event_id)
         event.update(status="pending", attempts=int(event.get("attempts", 0) or 0) + 1, updated_at=utc_now())
         for field in ("last_error", "skipped_reason", "synced_at"):

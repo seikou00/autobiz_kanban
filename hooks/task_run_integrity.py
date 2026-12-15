@@ -79,6 +79,11 @@ def task_run_integrity_sha256(state: dict[str, Any]) -> str:
         for field in TASK_RUN_OPTIONAL_INTEGRITY_FIELDS
         if field in state
     })
+    if state.get("fixId"):
+        payload.update({field: state.get(field) for field in (
+            "fixId", "taskContractSha256", "fixChangedFiles", "fixSourceChanges", "fixRecheckOnly",
+            "finalSnapshot", "implementationEvidenceId",
+        )})
     content = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(content).hexdigest()
 
@@ -121,4 +126,6 @@ def strict_task_run_integrity_error(state: dict[str, Any]) -> str | None:
         return "task_run_snapshot_invalid"
     if not isinstance(state.get("integritySha256"), str):
         return "task_run_integrity_missing"
+    if state.get("fixId") and state["integritySha256"] != task_run_integrity_sha256(state):
+        return "batch_fix_task_run_integrity_mismatch"
     return task_run_integrity_error(state)

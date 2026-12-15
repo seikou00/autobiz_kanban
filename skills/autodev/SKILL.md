@@ -29,3 +29,5 @@ prd_done → specs → design → plan → code → cicd
 `/autodev-code` 通过 `task_runner.py next-code-batch` 领取当前批次，使用 Plan 绑定的仓库和分支。在本对话实现、编译并 Review，发现问题时修复后复验，再登记交付。
 
 中间批次交付后，按 Runner 的提示新开对话继续。最后一批通过门禁后才更新 `code_done`。
+
+需要修复已交付的 Code Batch 或 TASK 时，使用 [`/autobizdevops-batch-fix`](../autobizdevops-batch-fix/SKILL.md)。
