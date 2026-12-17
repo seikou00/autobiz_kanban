@@ -1,5 +1,5 @@
 ---
-name: autobizdevops-batch-fix
+name: autobizdevops-feature-fix
 description: 根据功能缺陷或行为变更定位已交付的 Feature，统一修复标准流程的多个 Code Batch 或 lite-v1 的多个仓库组件。
 ---
 

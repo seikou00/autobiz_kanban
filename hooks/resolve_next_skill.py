@@ -90,8 +90,9 @@ def main(argv: list[str] | None = None) -> int:
     from hooks.code_dialogue_ownership import FIX_BLOCKING_STATES
 
     if fix and fix["status"] in FIX_BLOCKING_STATES:
+        skill = payload["nextAction"]["slashSkill"]
         payload.update(ok=False, error="batch_fix_paused",
-                       errors=[f'先在 /autobizdevops-batch-fix 处理 {fix["fixId"]}'])
+                       errors=[f'先在 /{skill} 处理 {fix["fixId"]}'])
         exit_code = 1
     if args.json:
         json.dump(payload, sys.stdout, ensure_ascii=False, indent=2)

@@ -34,4 +34,4 @@ python -X utf8 "${pluginPath}/hooks/update_checkpoint.py" --checkpoint lite_code
 
 ## 修复已交付功能
 
-使用 [`/autobizdevops-batch-fix`](../autobizdevops-batch-fix/SKILL.md) 根据用户描述定位 Feature、`LITE_SPEC.md` 和仓库组件。向用户确认拟修复范围和验收行为，再在同一 `fixId` 下修改暂存规格与获准组件。用 `batch_fix.py verify` 逐仓验证，复核后由 `finish` 同步已批准规格、验证回执和 `DELIVERY_SUMMARY.md`，再按新摘要交接 CI/CD。规格有改动时，在发布前请求用户批准复核返回的 `litePlanSha256`。
+使用 [`/autobizdevops-feature-fix`](../autobizdevops-feature-fix/SKILL.md) 根据用户描述定位 Feature、`LITE_SPEC.md` 和仓库组件。向用户确认拟修复范围和验收行为，再在同一 `fixId` 下修改暂存规格与获准组件。用 `batch_fix.py verify` 逐仓验证，复核后由 `finish` 同步已批准规格、验证回执和 `DELIVERY_SUMMARY.md`，再按新摘要交接 CI/CD。规格有改动时，在发布前请求用户批准复核返回的 `litePlanSha256`。

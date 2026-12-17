@@ -54,7 +54,7 @@ python -X utf8 "${pluginPath}/read_state_json.py" --feature "${feature}"
 
 3. 每次需要当前 checkpoint 时，运行上面脚本读取，不得从 `hooks.ndjson` 等其他文件推断。
 4. 读取仓库构建配置、流水线配置、已有流程产物和用户输入，整理 CI/CD 所需上下文
-   - `lite-v1` 读取最新 `DELIVERY_SUMMARY.md`，按 Git 根核对已批准组件、待提交改动和验证结果。已交付的功能缺陷交由 [`/autobizdevops-batch-fix`](../../autobizdevops-batch-fix/SKILL.md) 处理。
+   - `lite-v1` 读取最新 `DELIVERY_SUMMARY.md`，按 Git 根核对已批准组件、待提交改动和验证结果。已交付的功能缺陷交由 [`/autobizdevops-feature-fix`](../../autobizdevops-feature-fix/SKILL.md) 处理。
 5. 使用统一脚本将当前 Feature 的 checkpoint 推进为 `cicd_in_progress`。写 `CI/CD（来源: Dev 交接）`：
 
 ```bash

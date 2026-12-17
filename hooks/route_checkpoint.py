@@ -243,7 +243,7 @@ def resolve_route(workspace: Path, feature: str) -> tuple[dict, int]:
         payload["batchFix"] = fix
         if fix["status"] in FIX_BLOCKING_STATES:
             payload.update(allowedNextCheckpoints=[], recommendedNextSkill="", skippableNodes=[],
-                           nextAction={"slashSkill": "autobizdevops-batch-fix",
+                           nextAction={"slashSkill": "autobizdevops-feature-fix",
                                        "userMessage": f'先处理 Feature 修复 {fix["fixId"]}'})
     return payload, 0
 

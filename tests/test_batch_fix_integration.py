@@ -1283,8 +1283,8 @@ class BatchFixPackagingTest(unittest.TestCase):
             with ZipFile(archive) as packaged:
                 for name in (
                     "hooks/batch_fix.py",
-                    "skills/autobizdevops-batch-fix/SKILL.md",
-                    "skills/autobizdevops-batch-fix/references/fix-workflow.md",
+                    "skills/autobizdevops-feature-fix/SKILL.md",
+                    "skills/autobizdevops-feature-fix/references/fix-workflow.md",
                 ):
                     self.assertIn(name, packaged.namelist())
         self.assertEqual(before, {path: path.read_bytes() for path in protected})

@@ -340,7 +340,12 @@ class FeatureFixLiteTest(unittest.TestCase):
         fix = self.cli("begin", *selectors, "--selection-digest", preview["selectionDigest"])
         fix_id = fix["fixId"]
         binding = ("--fix-id", fix_id)
-        self.assertEqual(route_checkpoint.resolve_route(self.fixture.project, "alpha")[0]["batchFix"]["fixId"], fix_id)
+        route, _ = route_checkpoint.resolve_route(self.fixture.project, "alpha")
+        self.assertEqual(route["batchFix"]["fixId"], fix_id)
+        self.assertEqual(route["nextAction"]["slashSkill"], "autobizdevops-feature-fix")
+        next_skill = self.fixture.cli("hooks/resolve_next_skill.py", "--json", check=False)
+        self.assertEqual(next_skill.returncode, 1)
+        self.assertIn("/autobizdevops-feature-fix", json.loads(next_skill.stdout)["errors"][0])
         for repo_id, checkout in zip(("R01", "R02"), (root, other)):
             source = checkout / "state.txt"
             payload = {"tool_name": "edit_file", "tool_call_id": repo_id, "tool_input": {"path": str(source)}}

@@ -30,4 +30,4 @@ prd_done → specs → design → plan → code → cicd
 
 中间批次交付后，按 Runner 的提示新开对话继续。最后一批通过门禁后才更新 `code_done`。
 
-需要修复已交付功能时，使用 [`/autobizdevops-batch-fix`](../autobizdevops-batch-fix/SKILL.md)。
+需要修复已交付功能时，使用 [`/autobizdevops-feature-fix`](../autobizdevops-feature-fix/SKILL.md)。
