@@ -1,5 +1,6 @@
 """Durable Code Batch ownership and TASK run provenance."""
 
+import hashlib
 import json
 import re
 from collections.abc import Iterator
@@ -66,10 +67,30 @@ def _read_batch_fix_session(feature_dir: Path, fix_id: str) -> dict:
     session = json.loads(path.read_text(encoding="utf-8"))
     if not isinstance(session, dict) or session.get("fixId") != fix_id or session.get("feature") != feature_dir.name:
         raise ValueError("batch_fix_invalid_session")
+    if session.get("schemaVersion") == 2:
+        if (Path(session.get("featureDir", "")) != feature_dir or path.resolve() != path
+                or not all(isinstance(session.get(key), dict) for key in ("repos", "batches", "tasks"))):
+            raise ValueError("batch_fix_invalid_session")
+        if session.get("status") == "active" and (path.parent / "journal.json").is_file():
+            session["status"] = "publishing"
     return session
 
 
 def _hydrate_batch_fix(feature_dir: Path, session: dict) -> dict:
+    if session.get("schemaVersion") == 2:
+        path = batch_fix_dir(feature_dir, session["fixId"]) / "baseline.json"
+        try:
+            content = path.read_bytes()
+            sidecar = json.loads(content)
+            if (hashlib.sha256(content).hexdigest() != session["baselineSha256"]
+                    or sidecar["schemaVersion"] != 2 or sidecar["fixId"] != session["fixId"]
+                    or set(sidecar["repos"]) != set(session["repos"])
+                    or any(entry["git"] != session["repos"][key]["git"]
+                           for key, entry in sidecar["repos"].items())):
+                raise ValueError("batch_fix_invalid_baseline")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            raise ValueError("batch_fix_invalid_baseline") from exc
+        return {**session, "_baseline": sidecar["repos"]}
     if "baselineVersion" not in session:
         return session
     path = batch_fix_dir(feature_dir, session["fixId"]) / "baseline.json"
@@ -132,17 +153,66 @@ def _batch_fix_sessions(feature_dir: Path) -> Iterator[dict]:
         yield _read_batch_fix_session(feature_dir, path.parent.name)
 
 
+def fix_repositories(session: dict) -> dict:
+    if session.get("schemaVersion") == 2:
+        return session["repos"]
+    return {"legacy": {"root": session["repo"], "git": session["git"]}}
+
+
+def fix_task_ids(session: dict) -> list[str]:
+    return list(session["tasks"]) if session.get("schemaVersion") == 2 else session["taskIds"]
+
+
+def fix_task_binding(session: dict, task_id: str) -> dict:
+    if task_id not in fix_task_ids(session):
+        raise ValueError("batch_fix_task_out_of_scope")
+    if session.get("schemaVersion") != 2:
+        return session
+    task = session["tasks"][task_id]
+    repo = session["repos"][task["repoId"]]
+    batch = session["batches"][task["batchId"]]
+    baseline = session.get("_baseline", {}).get(task["repoId"], {})
+    return {
+        **batch, "batchId": task["batchId"], "repo": repo["root"], "git": repo["git"],
+        "repoId": task["repoId"], "taskIds": [task_id],
+        "taskPaths": {task_id: task["taskPaths"]}, "taskOwnedPaths": {task_id: task["taskOwnedPaths"]},
+        "priorEvidenceIds": {task_id: task["priorEvidenceId"]},
+        "compileReferences": {task_id: task["compileReference"]} if task["compileReference"] else {},
+        "blockedDirtyPaths": repo["blockedDirtyPaths"],
+        "sourceBaseline": {path: value["sha256"] if value else None
+                           for path, value in baseline.get("sourceBaseline", {}).items()},
+    }
+
+
+def fix_receipt_batch(receipt: dict, batch_id: str) -> dict:
+    if receipt.get("schemaVersion") == 2:
+        return receipt["batches"][batch_id]
+    if receipt["batchId"] != batch_id:
+        raise ValueError("batch_fix_receipt_batch_mismatch")
+    return receipt
+
+
+def fix_status_view(session: dict) -> dict:
+    if session.get("schemaVersion") != 2:
+        keys = ("fixId", "batchId", "status", "impact") if session["status"] == "completed" else (
+            "fixId", "batchId", "status")
+        return {key: session[key] for key in keys}
+    batch_ids = list(session["batches"])
+    return {
+        **{key: session[key] for key in ("schemaVersion", "fixId", "feature", "workflowTemplate", "status")},
+        "batchId": batch_ids[0] if len(batch_ids) == 1 else None,
+        "batchIds": batch_ids, "taskIds": fix_task_ids(session), "repoIds": list(session["repos"]),
+        **({"impact": session["impact"]} if session["status"] == "completed" else {}),
+        **({"conflict": session["conflict"]} if "conflict" in session else {}),
+    }
+
+
 def batch_fix_status(feature_dir: Path) -> dict | None:
     active = active_batch_fix(feature_dir, hydrate=False)
     if active:
-        return {key: active[key] for key in ("fixId", "batchId", "status")}
-    sessions = [
-        session for session in _batch_fix_sessions(feature_dir) if session.get("status") == "completed"
-    ]
-    if sessions:
-        latest = max(sessions, key=lambda item: item["completedAt"])
-        return {key: latest[key] for key in ("fixId", "batchId", "status", "impact")}
-    return None
+        return fix_status_view(active)
+    completed = [session for session in _batch_fix_sessions(feature_dir) if session.get("status") == "completed"]
+    return fix_status_view(max(completed, key=lambda item: item["completedAt"])) if completed else None
 
 
 def require_batch_fix_owner(
@@ -150,7 +220,7 @@ def require_batch_fix_owner(
 ) -> dict:
     """Validate a fix and optional task; thread is accepted for caller compatibility."""
     session = read_batch_fix(feature_dir, fix_id)
-    if task_id is not None and task_id not in session["taskIds"]:
+    if task_id is not None and task_id not in fix_task_ids(session):
         raise ValueError("batch_fix_task_out_of_scope")
     return session
 

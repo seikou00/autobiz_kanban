@@ -63,6 +63,7 @@ from hooks.render_session_context import (  # noqa: E402
     _compose_prompt,
     _fill_plugin_root,
     _heading_slug,
+    _lite_session_note,
     _load_domain_context,
     _norm_path,
     _parse_selected,
@@ -777,6 +778,9 @@ def render(
         unit_sections,
         domain_context,
     )
+    lite_note = _lite_session_note(plugin_workspace, project, feature, session_workspace_path)
+    if lite_note:
+        prompt += "\n\n" + lite_note
     units_by_source = {"remote": [], "local": [], "miss": []}
     for status in load_status:
         key = status["source"] if status["loaded"] else "miss"

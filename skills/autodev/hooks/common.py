@@ -53,6 +53,8 @@ class HookContext:
     required_outputs: tuple[str, ...] = ()
     target_checkpoint: str | None = None
     artifact_base: Path | None = None
+    requires_specs_traceability: bool = True
+    requires_design_lock: bool = True
 
     def requires_artifact(self, name: str) -> bool:
         return name in self.required_inputs or name in self.required_outputs

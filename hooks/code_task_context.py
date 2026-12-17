@@ -250,7 +250,7 @@ def build_context(
     code_workspaces: list[Path] | None = None,
     checkout_session: bool = False,
 ) -> WriterResult:
-    from hooks.code_dialogue_ownership import batch_fix_binding, batch_fix_artifacts
+    from hooks.code_dialogue_ownership import batch_fix_binding, batch_fix_artifacts, fix_task_binding
 
     base = batch_fix_artifacts(feature_dir(workspace, feature))
     fix = batch_fix_binding.get()
@@ -268,7 +268,7 @@ def build_context(
             errors=[{"reason": "invalid_plan_json", "detail": ",".join(structure_errors)}],
         )
 
-    active_batch_id = fix["batchId"] if fix else data.get("activeBatchId")
+    active_batch_id = fix_task_binding(fix, task_id)["batchId"] if fix else data.get("activeBatchId")
     if not isinstance(active_batch_id, str):
         next_batch_id = data.get("nextBatchId")
         # Parallel Code runs intentionally leave the activeBatchId
@@ -509,18 +509,23 @@ def _cmd_context(args: argparse.Namespace) -> int:
         feature = resolve_feature(args.feature)
         code_workspaces = [Path(item).expanduser().resolve() for item in (args.code_workspace or [])]
         from hooks.batch_fix import bind_fix
+        from hooks.code_dialogue_ownership import fix_task_binding
+
         with bind_fix(workspace, feature, args.fix_id, args.task_id) if args.fix_id else nullcontext() as fix:
-            if fix and code_workspaces and code_workspaces != [Path(fix["checkout"])]:
+            binding = fix_task_binding(fix, args.task_id) if fix else None
+            if binding and code_workspaces and code_workspaces != [Path(binding["checkout"])]:
                 raise ValueError("batch_fix_checkout_mismatch")
             result = build_context(
                 workspace=workspace,
                 feature=feature,
                 task_id=args.task_id,
-                code_workspaces=[Path(fix["checkout"])] if fix else code_workspaces,
+                code_workspaces=[Path(binding["checkout"])] if binding else code_workspaces,
                 checkout_session=bool(fix) or args.checkout_session,
             )
     except WriterError as exc:
         result = fail("path_resolution_failed", str(exc))
+    except (OSError, ValueError) as exc:
+        result = fail(str(exc), args.task_id)
     return render_result(result)
 
 

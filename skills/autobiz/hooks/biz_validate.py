@@ -156,26 +156,10 @@ def _ok(message: str, details: Optional[Dict[str, Any]] = None) -> Dict[str, Any
     return result
 
 
-def validate_prd(
-    feature: Optional[str], workspace: Path, draft: bool = False
-) -> Dict[str, Any]:
-    feature_dir = resolve_feature_dir(feature, workspace)
-    if not feature_dir:
-        return _fail(f"未找到 feature 目录: feature={feature}")
-
-    slug = feature_dir.name
-    record, contracts, errors = _resolve_feature_context(slug, workspace)
+def validate_prd_artifact(feature_dir: Path) -> tuple[List[str], List[str]]:
+    """Validate PRD content without reading or repairing project state."""
+    errors: List[str] = []
     warnings: List[str] = []
-    if errors:
-        return _fail("prd 阶段产出物校验未通过", {"feature": slug, "errors": errors})
-
-    contract = _skill_contract_or_none(contracts, "autobiz-requirement-discuss")
-    if contract is None:
-        return _ok(
-            "prd 校验跳过：PRD 生成节点不在当前工作流链中",
-            {"feature": slug, "skipped": True},
-        )
-
     prd_md = exact_file(feature_dir, "PRD.md")
 
     if prd_md is None:
@@ -226,6 +210,30 @@ def validate_prd(
                 )
                 errors.extend(source_errors)
                 warnings.extend(source_warnings)
+    return errors, warnings
+
+
+def validate_prd(
+    feature: Optional[str], workspace: Path, draft: bool = False
+) -> Dict[str, Any]:
+    feature_dir = resolve_feature_dir(feature, workspace)
+    if not feature_dir:
+        return _fail(f"未找到 feature 目录: feature={feature}")
+
+    slug = feature_dir.name
+    record, contracts, errors = _resolve_feature_context(slug, workspace)
+    warnings: List[str] = []
+    if errors:
+        return _fail("prd 阶段产出物校验未通过", {"feature": slug, "errors": errors})
+
+    contract = _skill_contract_or_none(contracts, "autobiz-requirement-discuss")
+    if contract is None:
+        return _ok(
+            "prd 校验跳过：PRD 生成节点不在当前工作流链中",
+            {"feature": slug, "skipped": True},
+        )
+
+    errors, warnings = validate_prd_artifact(feature_dir)
 
     if not draft:
         _check_done_checkpoint(record, contract, warnings)

@@ -1,47 +1,49 @@
-# 已交付批次的修复流程
+# Feature 修复流程
 
-使用平台注入的 Feature，或在各命令中指定 `--feature "$feature"` 和 `--workspace "$workspace"`。修复由 Feature 和 `fixId` 标识。打开新会话后可用同一 `--fix-id` 继续。
+## 定位与确认
 
 ```bash
-python -X utf8 "${pluginPath}/hooks/batch_fix.py" list
-python -X utf8 "${pluginPath}/hooks/batch_fix.py" preview --batch-id B001 --task-id T001
-python -X utf8 "${pluginPath}/hooks/batch_fix.py" begin --batch-id B001 --task-id T001
+python -X utf8 "${pluginPath}/hooks/batch_fix.py" locate --query "<缺陷或预期行为>" \
+  --file "backend:src/orders.py" --ref SCN-001
 ```
 
-省略 `--task-id` 选择批次全部任务。可重复传入该参数选择多项。后续批次已交付且文件内容与最近一次交付写入一致时，可以在当前版本上修复早期 TASK。`preview` 的 `sourceAttribution` 会列出对应的批次、TASK 和证据。若返回 `batch_fix_code_dialogue_active`，等待已领取的批次交付。工作区出现冲突时，保留外部改动并按诊断处理。只有当前标准 Code 对话交付支持此入口。
+按已有条件传入 `--query`、`--file` 或 `--ref`。未注入 Feature 时默认跨活跃 Feature 搜索。显式添加 `--all-features` 可跨 Feature 搜索。核对返回的匹配证据、验收条件和候选目标。先向用户展示并确认拟修复的 Feature 和目标，受影响的下游目标用于复核。切换到已匹配的 Feature 会话后再开工。没有注入时用 `--feature "$feature"` 和 `--workspace "$workspace"`。
 
-## 契约与实现
+标准示例选择两个已交付 Batch 中的指定任务。单独提供 Batch ID 选择该 Batch 下可修复的 TASK。
 
-1. 用 `code_task_context.py --fix-id "$fixId" --task-id T001` 查看候选契约。需要改规格或设计时，编辑 Feature 下 `.runtime/batch-fixes/<fixId>/staged/` 中的 `design.md` 或 `specs/**/*.md`。运行 `batch_fix.py stage-docs --fix-id "$fixId"` 校验。需要同步 TASK 契约字段时，先准备以 TASK ID 为键、字段补丁为值的 JSON，再传 `--tasks-file <path>`。涉及任务或依赖拓扑重排时走正式 Plan。
-2. 用 `task_runner.py start --fix-id "$fixId" --task-id T001` 开工。只修改返回范围内的目标代码。生产编译沿用 [TASK 实现协议](../../autodev/autodev-code/references/task-execution.md)。参考 `preview` 或 `begin` 返回的 `compileReferences`，在原批次对应的构建目录按记录的命令编译当前源码。缺少记录时，按当前项目的构建配置和 TASK 实现协议执行。给 `prepare-compile`、`record-compile` 和 `finish-implementation` 都带上 `--fix-id`。
-3. 前端先按 [Route 协议](../../autodev/autodev-code/references/frontend-route.md) 重建任务的 Route 记录。调用 `resolve_frontend_html_route.py` 和 `frontend_verification.py` 时传入同一个 `--fix-id`，使用实际 TASK、Run 与 checkout。按当前前端和后端规则完成验证。
-4. 全部修改完成后，编译型后端以最终源码的生产编译通过作为进入 Review 的条件。若后一项 TASK 的改动使编译或回检证据过期，用 `task_runner.py resume --fix-id "$fixId" --task-id <TASK> --run-id <RUN>` 重新验证，并再次登记实现。
+```bash
+python -X utf8 "${pluginPath}/hooks/batch_fix.py" preview --target B001:T001 --target B002:T002
+python -X utf8 "${pluginPath}/hooks/batch_fix.py" begin --target B001:T001 --target B002:T002 \
+  --selection-digest "$selectionDigest"
+```
+
+Lite 将两个命令中的 `--target` 替换为 `--repo R01 --repo "R02:组件目录"`，以实际批准的 repoId 和目录为准。仅验证组件不能写入。标准旧入口仍支持 `--batch-id B001 [--task-id T001]`。
+
+## 文档、实现与验证
+
+1. 用 `begin` 返回的 `candidateDir` 编辑暂存文档。标准可改 `PRD.md`、`proposal.md`、`specs/**/*.md` 和 `design.md`。Lite 可改 `LITE_SPEC.md`。运行 `batch_fix.py stage-docs --fix-id "$fixId"` 校验。标准 TASK 契约改动用 `--tasks-file <path>` 提交以 TASK ID 为键的 JSON 字段补丁。Plan 和 Design lock 由 writer 生成。调整 TASK 或依赖拓扑需走正式 Plan，Lite 扩大仓库或组件权限需走 Lite 规划。
+2. 标准用 `code_task_context.py --fix-id "$fixId" --task-id T001` 核对契约，再用 `task_runner.py start --fix-id "$fixId" --task-id T001` 开工。按返回的 TASK 和真实 checkout 写文件。生产编译沿用 [TASK 实现协议](../../autodev/autodev-code/references/task-execution.md)，参考对应 TASK 的编译目录和参数。给 `prepare-compile`、`record-compile` 和 `finish-implementation` 传入同一 `--fix-id`。
+3. 前端按 [Route 协议](../../autodev/autodev-code/references/frontend-route.md)准备任务 Route。调用 `resolve_frontend_html_route.py` 和 `frontend_verification.py` 时传入同一 `--fix-id`。后续 TASK 导致已有证据过期时，用 `task_runner.py resume --fix-id "$fixId" --task-id <TASK> --run-id <RUN>` 重新验证并登记。
+4. Lite 在获准实现的真实组件内写源码。每个参与仓库及其获准验证组件均使用最终源码验证。一个仓库包含多个获准组件时，用 `--subdir` 指定组件目录。
+
+```bash
+python -X utf8 "${pluginPath}/hooks/batch_fix.py" verify --fix-id "$fixId" --repo R01 -- npm run typecheck
+python -X utf8 "${pluginPath}/hooks/batch_fix.py" verify --fix-id "$fixId" --repo R02 \
+  --subdir "组件目录" -- python -m unittest discover
+```
 
 ## Review 与交付
 
-所有选中的 TASK 完成后，先取得当前 Review 范围和 `reviewDigest`。
-
 ```bash
 python -X utf8 "${pluginPath}/hooks/batch_fix.py" review --fix-id "$fixId"
-```
-
-对照返回的修复前备份、实际源码差异和候选契约，核对验收条件、对后续批次的影响和最终编译或回检结果。发现代码问题时，用 `task_runner.py resume --rework --fix-id "$fixId" --task-id <TASK> --run-id <RUN>` 打开该 TASK 返工，再验证、登记实现并重新 Review。全部问题解决后，用当前 `reviewDigest` 和实际通过结论登记交付。
-
-```bash
 python -X utf8 "${pluginPath}/hooks/batch_fix.py" finish --fix-id "$fixId" \
   --review-status passed --review-digest "$reviewDigest" --review-summary "$reviewSummary"
 ```
 
-## 恢复与交接
+复核文档和各仓库 diff、验收条件、影响范围与最终验证回执。标准修复需返工时用 `task_runner.py resume --rework --fix-id "$fixId" --task-id <TASK> --run-id <RUN>`。每次改动后重新取得 Review 结果。Lite 的 `liteSpecChanged` 为真时，独立执行 `finish` 并在原命令追加 `--expected-lite-plan-sha256 "$litePlanSha256"` 供用户批准。
 
-新会话先运行 `batch_fix.py status`，从 `batchFix.fixId` 获取当前修复 ID。已知 ID 时，用 `status --fix-id "$fixId"` 查看详情。状态为 `active` 时，直接带该 ID 继续现有修复。发布中断用 `resume --fix-id "$fixId"` 重放同一笔事务。发布前可用 `abort --fix-id "$fixId"` 取消。若文件已被其他进程改动，Runner 会保留文件并报告冲突。
+完成后按回执汇报修复、验收及受影响范围。需要更新标准接口产物时使用 `/autobizdevops-artifact-sync`。Lite 使用新 `DELIVERY_SUMMARY.md` 交接 CI/CD，按摘要列出的待提交路径逐仓处理。历史 CI/CD 结果过期时重新核对流水线。
 
-如果状态为 `conflict`，撤销未归因的修改后可用 `resume --fix-id "$fixId"` 恢复。需要结束修复并保留工作区文件时，用下面的命令。同一命令可重试中断的取消操作。
+## 恢复
 
-```bash
-python -X utf8 "${pluginPath}/hooks/batch_fix.py" abort --fix-id "$fixId" --keep-worktree
-```
-
-此操作保留冲突记录、备份与候选文档。再次执行 `begin` 前，可能需要手动处理保留下来的改动。不要用 `git checkout` 处理已交付但尚未提交的文件，以免覆盖交付内容。
-
-根据回执中的受影响 TASK、批次和历史产物安排复验。需更新交付文档时，用 `/autobizdevops-artifact-sync` 生成当前接口文档并做增量同步。
+新会话运行 `status` 获取 `batchFix.fixId`。用 `status --fix-id "$fixId"` 查看具体范围。已有发布日志时用 `resume --fix-id "$fixId"` 重试。发布前可用 `abort --fix-id "$fixId"` 恢复各仓库内可归因的改动。发生冲突时保留外部字节，按诊断处理后再重试。确认要保留工作区文件并关闭冲突修复时使用 `abort --fix-id "$fixId" --keep-worktree`。

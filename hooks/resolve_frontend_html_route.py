@@ -1032,12 +1032,15 @@ def route_payload(
     batch_id: str | None = None,
     task_id: str | None = None,
 ) -> dict[str, Any]:
-    from hooks.code_dialogue_ownership import batch_fix_binding
+    from hooks.code_dialogue_ownership import batch_fix_binding, fix_task_binding, fix_task_ids
     fix = batch_fix_binding.get()
     if fix:
-        if feature != fix["feature"] or task_id not in fix["taskIds"] or batch_id not in {None, fix["batchId"]}:
+        if feature != fix["feature"] or task_id not in fix_task_ids(fix):
             raise FrontendRouteError("batch_fix_route_task_out_of_scope")
-        batch_id = fix["batchId"]
+        bound_batch = fix_task_binding(fix, task_id)["batchId"]
+        if batch_id not in {None, bound_batch}:
+            raise FrontendRouteError("batch_fix_route_task_out_of_scope")
+        batch_id = bound_batch
     ui_context = _ui_context_payload(workspace, feature)
     if ui_context is not None:
         return route_payload_from_ui_context(
@@ -1253,8 +1256,10 @@ def main(argv: list[str] | None = None) -> int:
         if not feature:
             raise ValueError("feature 不能为空")
         from hooks.batch_fix import bind_fix
+        from hooks.code_dialogue_ownership import fix_task_binding
+
         with bind_fix(workspace, feature, args.fix_id, args.task_id) if args.fix_id else nullcontext() as fix:
-            if fix and (not args.task_id or args.batch_id not in {None, fix["batchId"]}):
+            if fix and (not args.task_id or args.batch_id not in {None, fix_task_binding(fix, args.task_id)["batchId"]}):
                 raise ValueError("batch_fix_route_task_required")
             if args.mark or args.review_status:
                 payload = mark_evidence(

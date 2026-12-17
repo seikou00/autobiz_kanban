@@ -28,6 +28,7 @@ from board_core.state_store import check_or_fix_state_sync, state_rows_from_reco
 from board_core.workflow_compiler import (  # type: ignore[import-untyped]
     BASE_WORKFLOW_PROFILE,
     BASE_WORKFLOW_TEMPLATE,
+    LITE_WORKFLOW_TEMPLATE,
     load_effective_board_config,
     load_record_effective_board_config,
     normalize_workflow_decisions,
@@ -39,11 +40,13 @@ from board_core.state import (  # type: ignore[import-untyped]
     find_feature_dir,
 )
 from board_core.workflow import (  # type: ignore[import-untyped]
+    LITE_ARCHIVE_RECOVERY_ACTION,
     derive_current_node_status,
     derive_current_node_status_label,
     build_workflow_shell,
     derive_node_status,
     find_effective_current_node,
+    lite_archive_pending,
     node_status_label,
 )
 
@@ -253,6 +256,12 @@ def build_run_context(workspace: Path, feature: str, config: dict) -> tuple[dict
     )
 
     # Assemble output
+    if lite_archive_pending(workspace, feature, record):
+        nodes_config[-1]["states"].append({
+            "id": "in_progress", "nodeStatus": "in_progress", "label": "归档待完成",
+            "uiKind": "active", "nextAction": LITE_ARCHIVE_RECOVERY_ACTION,
+        })
+        run_nodes[-1].update(nodeStatus="in_progress", nodeStatusLabel="归档待完成")
     output = {
         "workflow": build_workflow_shell(config),
         "run": {
@@ -270,6 +279,8 @@ def build_run_context(workspace: Path, feature: str, config: dict) -> tuple[dict
     }
     if workflow_skipped:
         output["run"]["workflowSkippedNodes"] = list(workflow_skipped)
+    if workflow_template == LITE_WORKFLOW_TEMPLATE:
+        output["run"]["checkpoint"] = checkpoint
 
     return output, config
 
@@ -288,7 +299,7 @@ def build_run_payload(workspace: Path, feature: str, config: dict) -> dict:
                     for state in node["states"]:
                         state.pop("nextAction", None)
             return payload
-    if run["currentNodeId"] != "dev.code":
+    if run["workflowTemplate"] == LITE_WORKFLOW_TEMPLATE or run["currentNodeId"] != "dev.code":
         return payload
     code_run = next(node for node in run["nodes"] if node["id"] == "dev.code")
     if code_run["nodeStatus"] != "in_progress":
@@ -403,6 +414,8 @@ def _collect_project_runs(
             current_idx,
             current_node,
         )
+        if lite_archive_pending(project_workspace, feature, record):
+            current_node_status, current_node_status_label = "in_progress", "归档待完成"
 
         run_summary = {
             "featureName": feature,
@@ -432,8 +445,15 @@ def project_mode(workspace: Path, projects: list[str], config: dict) -> int:
         runs = _collect_project_runs(project_workspace, config)
         all_projects[project] = {"runs": runs}
 
+    workflow = build_workflow_shell(config)
+    if any(run.get("workflowTemplate") == LITE_WORKFLOW_TEMPLATE
+           for project in all_projects.values() for run in project["runs"]):
+        lite = _load_record_config(workspace, {"workflowTemplate": LITE_WORKFLOW_TEMPLATE})
+        baseline_ids = {node["id"] for node in workflow["nodes"]}
+        workflow["nodes"].extend(node for node in build_workflow_shell(lite)["nodes"]
+                                 if node["id"] not in baseline_ids)
     output = {
-        "workflow": build_workflow_shell(config),
+        "workflow": workflow,
         "projects": all_projects,
     }
 

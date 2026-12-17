@@ -75,6 +75,122 @@
         "kind": "profile",
         "label": "标准",
         "description": "完整主干流程（Biz→Dev→Ops）。"
+      },
+      "lite-v1": {
+        "kind": "fixed",
+        "label": "轻量版 · 4 节点",
+        "description": "两个技能完成规格与多仓实现，随后沿用 CI/CD 和归档。",
+        "nodes": [
+          "lite.plan",
+          "lite.code",
+          "ops.cicd",
+          "ops.archive"
+        ],
+        "additionalNodes": [
+          {
+            "id": "lite.plan",
+            "label": "轻量规格与计划",
+            "group": "Biz",
+            "skill": "autobizdevops-lite-plan",
+            "runtimePolicy": {
+              "agentMode": "solo",
+              "toolCustomConfig": {
+                "task": {
+                  "enabled": false
+                }
+              }
+            },
+            "checkpoints": [
+              "lite_plan_in_progress",
+              "lite_plan_done"
+            ],
+            "artifacts": {
+              "inputs": [],
+              "outputs": [
+                {
+                  "id": "lite_spec",
+                  "label": "轻量规格与计划",
+                  "artifactType": "markdown",
+                  "path": "LITE_SPEC.md",
+                  "required": true
+                }
+              ]
+            },
+            "validators": [
+              "lite_spec_contract"
+            ]
+          },
+          {
+            "id": "lite.code",
+            "label": "多仓实现与自验",
+            "group": "Dev",
+            "skill": "autobizdevops-lite-code",
+            "runtimePolicy": {
+              "agentMode": "solo",
+              "toolCustomConfig": {
+                "task": {
+                  "enabled": false
+                }
+              }
+            },
+            "checkpoints": [
+              "lite_code_in_progress",
+              "lite_code_done"
+            ],
+            "artifacts": {
+              "inputs": [
+                {
+                  "id": "lite_spec",
+                  "label": "轻量规格与计划",
+                  "artifactType": "markdown",
+                  "path": "LITE_SPEC.md",
+                  "required": true
+                }
+              ],
+              "outputs": [
+                {
+                  "id": "lite_delivery_summary",
+                  "label": "轻量交付摘要",
+                  "artifactType": "markdown",
+                  "path": "DELIVERY_SUMMARY.md",
+                  "required": true
+                }
+              ]
+            },
+            "validators": [
+              "lite_delivery_contract"
+            ],
+            "states": [
+              {
+                "nodeStatus": "done",
+                "label": "已完成",
+                "nextAction": {
+                  "slashSkill": "autoops-cicd",
+                  "userMessage": "请使用 /autoops-cicd，读取 DELIVERY_SUMMARY.md，按 Git 根处理实际改动。用户要求提交时，在每仓分别执行 git -C \"<repoRoot>\" status、git -C \"<repoRoot>\" --literal-pathspecs add -- <paths>、git -C \"<repoRoot>\" --literal-pathspecs commit -m \"<摘要>\" -- <paths>。仅使用摘要列出的 Git 根相对文件路径。提交也可在 DevClaw 已授权的仓库 cwd 内单独执行，沿用任务卡确认。",
+                  "dialogTips": "当前阶段：CI/CD。按交付摘要逐仓处理。"
+                }
+              }
+            ]
+          }
+        ],
+        "inputOverrides": {
+          "ops.cicd": [
+            {
+              "id": "lite_delivery_summary",
+              "label": "轻量交付摘要",
+              "artifactType": "markdown",
+              "path": "DELIVERY_SUMMARY.md",
+              "required": true
+            },
+            {
+              "id": "lite_spec",
+              "label": "轻量规格与计划",
+              "artifactType": "markdown",
+              "path": "LITE_SPEC.md",
+              "required": false
+            }
+          ]
+        }
       }
     },
     "profiles": {

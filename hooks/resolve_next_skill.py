@@ -87,7 +87,9 @@ def main(argv: list[str] | None = None) -> int:
 
     payload, exit_code = resolve_route(workspace, feature)
     fix = payload.get("batchFix")
-    if fix and fix["status"] != "completed":
+    from hooks.code_dialogue_ownership import FIX_BLOCKING_STATES
+
+    if fix and fix["status"] in FIX_BLOCKING_STATES:
         payload.update(ok=False, error="batch_fix_paused",
                        errors=[f'先在 /autobizdevops-batch-fix 处理 {fix["fixId"]}'])
         exit_code = 1

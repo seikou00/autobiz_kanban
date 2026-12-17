@@ -20,7 +20,7 @@ from urllib.parse import urlsplit
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
-from hooks.code_dialogue_ownership import batch_fix_binding
+from hooks.code_dialogue_ownership import batch_fix_binding, fix_repositories, fix_task_binding
 from hooks.json_writer_common import atomic_write_json, resolve_feature, resolve_workspace
 from hooks.repository_snapshot import capture_file_snapshot
 from hooks.resolve_frontend_html_route import FRONTEND_ROOT, feature_dir, resolve_frontend_route
@@ -210,10 +210,20 @@ def _module_snapshot(snapshot: dict, repo: Path, module: Path) -> dict:
 
 def _verification_snapshot(root: Path, repo: Path) -> dict:
     fix = batch_fix_binding.get()
-    if fix and fix['status'] == 'active' and repo == Path(fix['repo']) and root.is_relative_to(repo):
-        from hooks.batch_fix import live_source_snapshot
+    if fix and fix['status'] == 'active' and root.is_relative_to(repo):
+        for repo_id, entry in fix_repositories(fix).items():
+            if repo != Path(entry["root"]):
+                continue
+            if fix.get("schemaVersion") == 2:
+                from hooks.feature_fix_transaction import source_snapshot
 
-        return _module_snapshot(live_source_snapshot(fix), repo, root)
+                current = {name: value["sha256"] if value else None
+                           for name, value in source_snapshot(fix, repo_id).items()}
+            else:
+                from hooks.batch_fix import live_source_snapshot
+
+                current = live_source_snapshot(fix)
+            return _module_snapshot(current, repo, root)
     return capture_file_snapshot(root)
 
 
@@ -641,9 +651,10 @@ def main() -> int:
                 session = tr.bind_code_dialogue_task(args, workspace, feature, ledger)
         with session as binding:
             if args.fix_id:
-                if args.code_workspace.resolve() != Path(binding["checkout"]):
+                task_binding = fix_task_binding(binding, args.task_id)
+                if args.code_workspace.resolve() != Path(task_binding["checkout"]):
                     raise ValueError("batch_fix_checkout_mismatch")
-                args.workspace_ref = binding["workspaceRef"]
+                args.workspace_ref = task_binding["workspaceRef"]
             result = verify(args)
         # Large findings stay on disk; agent reads the report only when needed.
         summary = {k: v for k, v in result.items() if k not in {'static', 'capture', 'assets', 'projectCheck'}}

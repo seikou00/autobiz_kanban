@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -10,6 +11,7 @@ from typing import Any, Dict
 
 from board_core.contracts import (
     BoardConfigError,
+    fixed_template_checkpoints,
     load_board_config,
     load_record_workflow_contracts,
     load_workflow_contracts,
@@ -17,6 +19,7 @@ from board_core.contracts import (
 from board_core.workflow_compiler import (
     BASE_WORKFLOW_PROFILE,
     BASE_WORKFLOW_TEMPLATE,
+    LITE_WORKFLOW_TEMPLATE,
     WorkflowCompileError,
     normalize_workflow_decisions,
     normalize_workflow_profile,
@@ -45,6 +48,10 @@ LEGACY_WORKFLOW_NODE_ALIASES = {
 BOARD_CONFIG = load_board_config(BOARD_CONFIG_PATH)
 WORKFLOW_CONTRACTS = load_workflow_contracts(BOARD_CONFIG_PATH)
 KNOWN_CHECKPOINTS = WORKFLOW_CONTRACTS.known_checkpoints
+FIXED_TEMPLATE_CHECKPOINTS = fixed_template_checkpoints(BOARD_CONFIG)
+KNOWN_TABLE_CHECKPOINTS = KNOWN_CHECKPOINTS.union(*FIXED_TEMPLATE_CHECKPOINTS.values())
+LITE_ONLY_CHECKPOINTS = FIXED_TEMPLATE_CHECKPOINTS.get(LITE_WORKFLOW_TEMPLATE, frozenset()) - KNOWN_CHECKPOINTS
+LITE_STATE_RECOVERY_ERROR = "STATE.md 含 lite-v1 特性，无法恢复已批准范围。请从备份恢复 .autobizdevops/state.json。"
 DEFAULT_STAGE_BY_CHECKPOINT = WORKFLOW_CONTRACTS.stage_labels
 
 StateRecord = Dict[str, Any]
@@ -223,6 +230,12 @@ def _normalize_record(
         # whose producer is absent are dropped by the compiler instead.
     if workflow_skipped:
         record["workflowSkippedNodes"] = list(workflow_skipped)
+    if workflow_template == LITE_WORKFLOW_TEMPLATE and "litePlanSha256" in raw_record:
+        digest = raw_record["litePlanSha256"]
+        if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):
+            errors.append(f"{context}: Feature '{feature}' 的 litePlanSha256 无效")
+            return None
+        record["litePlanSha256"] = digest
     return record
 
 
@@ -262,6 +275,8 @@ def normalize_state_records_detailed(
 def parse_state_md_records(content: str) -> tuple[StateRecords, list[str]]:
     records: StateRecords = {}
     errors: list[str] = []
+    template_column = False
+    has_lite = False
 
     for lineno, raw_line in enumerate(content.splitlines(), start=1):
         line = raw_line.strip()
@@ -271,7 +286,10 @@ def parse_state_md_records(content: str) -> tuple[StateRecords, list[str]]:
         cells = _split_table_cells(line)
         if len(cells) < 3:
             continue
-        if cells[0] == "Feature" or _is_separator_row(cells):
+        if cells[0] == "Feature":
+            template_column = len(cells) > 6 and cells[6] == "workflowTemplate"
+            continue
+        if _is_separator_row(cells):
             continue
 
         feature = cells[0]
@@ -282,6 +300,10 @@ def parse_state_md_records(content: str) -> tuple[StateRecords, list[str]]:
             errors.append(f"line {lineno}: Feature '{feature}' 出现重复行")
             continue
 
+        template = cells[6] if template_column and len(cells) > 6 else ""
+        if not template and cells[2] in LITE_ONLY_CHECKPOINTS:
+            template = LITE_WORKFLOW_TEMPLATE
+        has_lite = has_lite or template == LITE_WORKFLOW_TEMPLATE or cells[2] in LITE_ONLY_CHECKPOINTS
         raw_record = {
             "feature": feature,
             "owner": cells[1] if len(cells) > 1 else EMPTY_CELL,
@@ -291,12 +313,14 @@ def parse_state_md_records(content: str) -> tuple[StateRecords, list[str]]:
             "updated_at": cells[5] if len(cells) > 5 else EMPTY_CELL,
             "workflowProfile": BASE_WORKFLOW_PROFILE,
             "workflowDecisions": {},
-            "workflowTemplate": BASE_WORKFLOW_TEMPLATE,
+            "workflowTemplate": template or BASE_WORKFLOW_TEMPLATE,
         }
         record = _normalize_record(feature, raw_record, errors, context=f"STATE.md line {lineno}")
         if record is not None:
             records[feature] = record
 
+    if has_lite:
+        errors.append(LITE_STATE_RECOVERY_ERROR)
     return records, errors
 
 
@@ -470,6 +494,7 @@ def render_state_md(records: StateRecords, *, workspace: Path | None = None) -> 
         if record.get("updated_at") and record["updated_at"] != EMPTY_CELL
     ]
     last_updated = max(updated_values) if updated_values else EMPTY_CELL
+    show_template = any(record["workflowTemplate"] == LITE_WORKFLOW_TEMPLATE for record in normalized.values())
     lines = [
         "# 工程状态",
         "",
@@ -483,6 +508,9 @@ def render_state_md(records: StateRecords, *, workspace: Path | None = None) -> 
         "| Feature | 负责人 | checkpoint | 阶段 | 迭代 | 最后更新 |",
         "|---------|--------|-----------|------|------|---------|",
     ]
+    if show_template:
+        lines[-2] += " workflowTemplate |"
+        lines[-1] += "------------------|"
     for feature in sorted(normalized):
         record = normalized[feature]
         lines.append(
@@ -495,6 +523,7 @@ def render_state_md(records: StateRecords, *, workspace: Path | None = None) -> 
                     record["stage"],
                     record["iteration"],
                     record["updated_at"],
+                    *([record["workflowTemplate"]] if show_template else []),
                 ]
             )
             + " |"
@@ -543,6 +572,23 @@ def write_state_records_preserving_raw(
         ),
     )
     _atomic_write_text(state_md, render_state_md(records, workspace=workspace))
+
+
+def publish_lite_fix_digest(workspace: Path, feature: str, before: dict, after: dict) -> None:
+    """Replay the reviewed Lite digest under the caller's state writer lock."""
+    state_path = get_state_json_path(workspace)
+    content = state_path.read_text(encoding="utf-8")
+    current = parse_state_json_records_result(content, workspace=workspace)
+    if current.records.get(feature) not in (before, after):
+        raise ValueError("batch_fix_publication_conflict:state.json")
+    if current.records[feature] != after:
+        payload = json.loads(content)
+        records = payload.get("features", payload)
+        records[feature]["litePlanSha256"] = after["litePlanSha256"]
+        _atomic_write_text(state_path, json.dumps(payload, ensure_ascii=False, indent=2) + "\n")
+    # Rebuild the view even if a previous attempt already replaced the JSON.
+    _atomic_write_text(get_state_path(workspace), render_state_md(
+        {**current.records, feature: after}, workspace=workspace))
 
 
 def check_or_fix_state_sync(workspace: Path, *, fix: bool = True) -> StateSyncResult:

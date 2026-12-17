@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Repair one delivered Code dialogue batch and publish a new receipt."""
+"""Discover, repair and publish a delivered Feature under one Fix ID."""
 from __future__ import annotations
 
 import argparse
@@ -26,12 +26,13 @@ from board_core.state_store import load_state_json_records_result
 from hooks.code_dialogue_ownership import (
     BASELINE_METADATA, BASELINE_PATH_LISTS, BASELINE_VERSION,
     active_batch_fix, batch_fix_artifacts, batch_fix_binding, batch_fix_dir, batch_fix_root, batch_fix_status,
-    code_dialogue_ledger, code_dialogue_run_matches, code_dialogue_threads, read_batch_fix, read_code_dialogues,
+    code_dialogue_ledger, code_dialogue_run_matches, code_dialogue_threads, fix_receipt_batch, fix_repositories,
+    read_batch_fix, read_code_dialogues,
 )
 from hooks.evidence_kernel import FileLock, _atomic_write_bytes
 from hooks.evidence_store import append_evidence, read_records, stream_path
 from hooks.git_runtime import git_command
-from hooks.json_writer_common import atomic_write_json, feature_dir, resolve_feature, resolve_workspace
+from hooks.json_writer_common import WriterError, atomic_write_json, feature_dir, resolve_feature, resolve_workspace
 from hooks.plan_json import (
     find_task, load_plan_bundle, normalize_repository_relative_path, task_contract_sha256, task_set_digest,
 )
@@ -171,7 +172,7 @@ def _task_source_paths(repo: Path, checkout: Path, task: dict,
     }
     expected = {_source_path(repo, path) for path in task.get("expectedFiles") or []}
     prefix = checkout.relative_to(repo).as_posix() if checkout != repo else ""
-    _, resolved = _resolved_scope_paths(task, [{"repository": repo.name, "workspacePrefix": prefix}])
+    _, resolved = _resolved_scope_paths(task, [{"repository": task.get("workspaceRef", repo.name), "workspacePrefix": prefix}])
     declared = {_source_path(repo, path) for path in resolved}
     owned = history | expected
     paths = sorted(owned | declared)
@@ -217,13 +218,17 @@ def _latest_delivered_writes(base: Path, repo: Path, bundle, ledger: dict,
     return latest
 
 
+def staged_source_paths(repo: Path) -> set[str]:
+    raw = _git(repo, "diff", "--cached", "--name-only", "-z", "--no-renames")
+    return set(raw.decode("utf-8", "surrogateescape").split("\0")) - {""}
+
+
 def _assert_scope_clean(base: Path, repo: Path, bundle, ledger: dict, records: dict,
                         scope: list[str], attributed: dict, snapshot: dict | None = None, *,
                         coarse_scope: list[str] | None = None, last_writes: dict | None = None) -> tuple[dict, list[str]]:
     exact = set(scope)
     coarse = coarse_scope or []
-    staged = set(_git(repo, "diff", "--cached", "--name-only", "-z", "--no-renames").decode(
-        "utf-8", "surrogateescape").split("\0"))
+    staged = staged_source_paths(repo)
     changed = {name for name in set(working_tree_changed_files(repo)) | staged if _under_scope(name, scope)}
     if snapshot is None:
         # HEAD changes without a staged delta are tracked or already came
@@ -346,8 +351,10 @@ def evidence_chain(base: Path, task_id: str, evidence_id: str, ledger: dict, bat
         fix_id = run.get("fixId")
         if fix_id:
             receipt = _read(batch_fix_dir(base, fix_id) / "receipt.json")
+            batch_receipt = fix_receipt_batch(receipt, batch_id)
             authorized = (fix_id in entry.get("fixHistory", [])
-                          and receipt.get("afterEvidenceIds", {}).get(task_id) == evidence_id
+                          and receipt.get("feature") == base.name and receipt.get("fixId") == fix_id
+                          and batch_receipt.get("afterEvidenceIds", {}).get(task_id) == evidence_id
                           and run.get("integritySha256") == task_run_integrity_sha256(run))
         else:
             authorized = code_dialogue_run_matches(run, ledger["id"], batch_id, code_dialogue_threads(entry))
@@ -403,6 +410,11 @@ def _save_baseline(base: Path, session: dict) -> None:
 
 
 def _save_session(base: Path, session: dict) -> None:
+    if session.get("schemaVersion") == 2:
+        from hooks.feature_fix_transaction import save_session
+
+        save_session(session)
+        return
     data = session
     if "baselineVersion" in session:
         sidecar_keys = {"sourceBaseline", *BASELINE_METADATA}
@@ -434,12 +446,27 @@ def _stage_inputs(base: Path, staged: Path) -> None:
 
 
 def _check_contention(workspace: Path, base: Path, session: dict) -> None:
+    roots = {repo["root"] for repo in fix_repositories(session).values()}
+    from hooks import lite_delivery
+
+    records = load_state_json_records_result(workspace).records
     for other in base.parent.iterdir():
         if not other.is_dir():
             continue
         active = active_batch_fix(other, hydrate=False)
-        if active and (other == base or active.get("repo") == session["repo"]):
+        if active and (other == base or any(repo["root"] in roots for repo in fix_repositories(active).values())):
             raise BatchFixError("batch_fix_checkout_busy", feature=other.name, fixId=active["fixId"])
+        other_record = records.get(other.name, {})
+        if other_record.get("workflowTemplate") == "lite-v1" and other_record.get("checkpoint") == "lite_code_in_progress":
+            lite = lite_delivery.read_runtime(other)
+            if roots.intersection(repo["repoRoot"] for repo in lite_delivery._selected(lite).values()):
+                raise BatchFixError("batch_fix_checkout_busy", feature=other.name)
+        for path in (other / ".parallel-runs").glob("*/manifest.json"):
+            manifest = _read(path)
+            if manifest.get("status") in {"cancelled", "rolled_back", "cleaned", "succeeded", "succeeded_with_issues"}:
+                continue
+            if roots.intersection(repo.get("gitRoot") for repo in manifest.get("repositories", {}).values()):
+                raise BatchFixError("batch_fix_checkout_busy", feature=other.name)
         dialogue = read_code_dialogues(other)
         active_dialogues = [batch for batch, entry in dialogue.get("batches", {}).items() if not entry.get("receiptId")]
         if active_dialogues:
@@ -448,10 +475,10 @@ def _check_contention(workspace: Path, base: Path, session: dict) -> None:
             other_plan = load_plan_bundle(other)
             entries = (entry for entry in other_plan.root["batches"] if entry["id"] in active_dialogues)
             checkout_paths = (other_plan.root["codeWorkspaces"].get(entry.get("workspaceRef")) for entry in entries)
-            if any(path and resolve_git_root(Path(path)) == Path(session["repo"]) for path in checkout_paths):
+            if any(path and str(resolve_git_root(Path(path))) in roots for path in checkout_paths):
                 raise BatchFixError("batch_fix_checkout_busy", feature=other.name)
         for run in _active_runs(other):
-            if other == base or session["repo"] in run.get("resolvedGitRoots", []):
+            if other == base or roots.intersection(run.get("resolvedGitRoots", [])):
                 raise BatchFixError("batch_fix_task_run_active", feature=other.name, runId=run.get("runId"))
     from hooks.rollback_stage import _rollback_root
     if any((_rollback_root(workspace) / "transactions").glob("*")):
@@ -519,16 +546,28 @@ def bind_fix(workspace: Path, feature: str, fix_id: str, task_id: str | None = N
         if not read_only:
             if session["status"] != "active":
                 raise BatchFixError("batch_fix_session_not_active", status=session["status"])
-            if _checkpoint(workspace, feature) != session["checkpoint"]:
-                raise BatchFixError("batch_fix_checkpoint_changed")
-            if session.get("pendingWrites"):
-                raise BatchFixError("batch_fix_source_write_pending", paths=session["pendingWrites"])
-            _, changed = check_source(session)
-            _assert_recordable_sources(session, changed)
+            if session.get("schemaVersion") == 2:
+                from hooks import feature_fix_transaction as transaction
+
+                if session["lite"]:
+                    raise BatchFixError("batch_fix_unsupported_delivery")
+                transaction.assert_checkpoint(workspace, session)
+                transaction.assert_artifacts(session)
+                transaction.checked_source(session)
+            else:
+                if _checkpoint(workspace, feature) != session["checkpoint"]:
+                    raise BatchFixError("batch_fix_checkpoint_changed")
+                if session.get("pendingWrites"):
+                    raise BatchFixError("batch_fix_source_write_pending", paths=session["pendingWrites"])
+                _, changed = check_source(session)
+                _assert_recordable_sources(session, changed)
         token = batch_fix_binding.set(session)
         try:
             if not read_only:
-                assert_candidate(session, batch_fix_artifacts(base))
+                if session.get("schemaVersion") == 2:
+                    transaction.assert_candidate(session)
+                else:
+                    assert_candidate(session, batch_fix_artifacts(base))
             yield session
         finally:
             batch_fix_binding.reset(token)
@@ -593,6 +632,11 @@ def _assert_recordable_sources(session: dict, paths: Collection[str]) -> None:
 
 
 def record_run_changes(session: dict, task_id: str, paths: list[str]) -> None:
+    if session.get("schemaVersion") == 2:
+        from hooks.feature_fix_transaction import assert_run_changes
+
+        assert_run_changes(session, task_id, paths)
+        return
     assert_run_paths(session, task_id, paths)
     if paths:
         live, changed = check_source(session)
@@ -686,7 +730,7 @@ def stage_docs(workspace: Path, feature: str, session: dict, patches: dict) -> N
         # Some existing validators infer the Feature ID from the artifact directory.
         validation_base = Path(work) / feature
         candidate_base.rename(validation_base)
-        issues = validate_batch_fix_candidate(workspace, feature, validation_base)
+        issues = validate_batch_fix_candidate(workspace, feature, validation_base, legacy=True)
         if issues:
             raise BatchFixError("batch_fix_candidate_artifact_invalid", issues=issues)
         _refresh_task_scope(base, session, load_plan_bundle(validation_base))
@@ -1070,20 +1114,32 @@ def abort(session: dict, *, keep_worktree: bool = False) -> dict:
 
 def related_batch_fixes(workspace: Path, paths: Collection[Path], *, feature: str | None = None,
                         cwd: Path | None = None, thread: str | None = None,
-                        call_id: str | None = None) -> dict[Path, list[Path]]:
+                        call_id: str | None = None, lexical_paths: Collection[Path] = ()) -> dict[Path, list[Path]]:
     """Find fixes for file targets, and the relevant checkout(s) for observation."""
+    from hooks.lite_delivery import _same_path
+
     root = workspace / ".autobizdevops" / "features"
     bases: Iterable[Path] = [root / feature] if feature else []
-    if root.is_dir() and (paths or cwd or call_id):
+    if root.is_dir() and (paths or lexical_paths or cwd or call_id):
         bases = root.iterdir()
     related = {}
     for base in bases:
         session = active_batch_fix(base, hydrate=False) if base.is_dir() else None
         if session is None:
             continue
-        repo = Path(session["repo"])
-        targets = [path for path in paths if path.is_relative_to(repo) and not path.is_relative_to(base)]
-        if (targets or base.name == feature or (cwd is not None and cwd.is_relative_to(repo))
+        roots = [Path(repo["root"]) for repo in fix_repositories(session).values()]
+        v2 = session.get("schemaVersion") == 2
+        exclude = base.parents[1] if v2 else base
+        targets = [path for path in paths if not path.is_relative_to(exclude)
+                   and any(path.is_relative_to(repo) for repo in roots)]
+        lexical_match = v2 and any(
+            not path.is_relative_to(exclude) and any(
+                path.is_relative_to(repo) or any(_same_path(parent, repo) for parent in path.parents)
+                for repo in roots
+            ) for path in lexical_paths
+        )
+        if (targets or lexical_match or base.name == feature
+                or (cwd is not None and any(cwd.is_relative_to(repo) for repo in roots))
                 or (call_id and call_id in session.get("pendingWriteCalls", {}))):
             related[base] = targets
     return related
@@ -1097,6 +1153,10 @@ def observe_fix_sources(
         session = active_batch_fix(base)
         if not session:
             return False
+        if session.get("schemaVersion") == 2:
+            from hooks.feature_fix_transaction import observe_sources
+
+            return observe_sources(session, paths, call_id)
         if session["status"] != "active":
             return True
         repo = Path(session["repo"])
@@ -1152,6 +1212,10 @@ def check_fix_source_writes(base: Path, targets: Collection[Path], thread: str |
         session = active_batch_fix(base)
         if not session:
             return False
+        if session.get("schemaVersion") == 2:
+            from hooks.feature_fix_transaction import authorize_sources
+
+            return authorize_sources(session, list(targets), call_id)
         repo = Path(session["repo"])
         by_relative = {target.relative_to(repo).as_posix(): target for target in targets
                        if target.is_relative_to(repo) and not target.is_relative_to(base)}
@@ -1203,33 +1267,95 @@ def check_fix_source_writes(base: Path, targets: Collection[Path], thread: str |
 
 
 def build_parser():
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = argparse.ArgumentParser(description=__doc__, allow_abbrev=False)
     commands = parser.add_subparsers(dest="command", required=True)
-    for name in ("list", "preview", "begin", "stage-docs", "review", "finish", "status", "resume", "abort"):
-        command = commands.add_parser(name)
+    for name in ("locate", "list", "preview", "begin", "stage-docs", "verify", "review", "finish", "status", "resume", "abort"):
+        command = commands.add_parser(name, allow_abbrev=False)
         command.add_argument("--workspace")
         command.add_argument("--feature")
+        if name == "locate":
+            command.add_argument("--query", default="")
+            command.add_argument("--file", action="append", default=[])
+            command.add_argument("--ref", action="append", default=[])
+            command.add_argument("--all-features", action="store_true")
         if name in {"preview", "begin"}:
-            command.add_argument("--batch-id", required=True)
+            selection = command.add_mutually_exclusive_group(required=True)
+            selection.add_argument("--batch-id")
+            selection.add_argument("--target", action="append", default=[])
+            selection.add_argument("--repo", action="append", default=[])
             command.add_argument("--task-id", action="append")
-        if name in {"stage-docs", "review", "finish", "status", "resume", "abort"}:
+            if name == "begin":
+                command.add_argument("--selection-digest")
+        if name in {"stage-docs", "verify", "review", "finish", "status", "resume", "abort"}:
             command.add_argument("--fix-id", required=name != "status")
         if name == "stage-docs":
             command.add_argument("--tasks-file", type=Path, help="JSON object keyed by selected TASK id")
+        if name == "verify":
+            command.add_argument("--repo", required=True)
+            command.add_argument("--subdir")
         if name == "finish":
             command.add_argument("--review-summary", required=True)
             command.add_argument("--review-status", choices=("passed", "failed"))
             command.add_argument("--review-digest")
+            command.add_argument("--expected-lite-plan-sha256")
+            command.add_argument("--dry-run", action="store_true")
         if name == "abort":
             command.add_argument("--keep-worktree", action="store_true", help="Abandon a conflicted fix and preserve source files")
     return parser
 
 
+def parse_verify_args(tokens: list[str]) -> argparse.Namespace:
+    """Parse the outer Fix binding and keep the verification argv opaque."""
+    if not tokens or tokens[0] != "verify" or "--" not in tokens:
+        raise BatchFixError("batch_fix_verify_argv_required")
+    split = tokens.index("--")
+    import io
+    from contextlib import redirect_stderr
+
+    try:
+        with redirect_stderr(io.StringIO()):
+            args = build_parser().parse_args(tokens[:split])
+    except SystemExit as exc:
+        raise BatchFixError("batch_fix_lite_verify_scope") from exc
+    args.verify_argv = tokens[split + 1:]
+    if not args.verify_argv:
+        raise BatchFixError("batch_fix_verify_argv_required")
+    return args
+
+
 def _dispatch(args) -> dict:
     from hooks.code_dialogue_ownership import require_batch_fix_owner
+    from hooks import feature_fix_transaction as transaction, feature_fix_lite
 
-    workspace, feature = resolve_workspace(args.workspace), resolve_feature(args.feature)
+    workspace = resolve_workspace(args.workspace)
+    if args.command == "locate":
+        from hooks.feature_fix_match import locate
+
+        return locate(workspace, args.feature, query=args.query, files=args.file, refs=args.ref,
+                      all_features=args.all_features)
+    feature = resolve_feature(args.feature)
     base = feature_dir(workspace, feature)
+    if args.command in {"preview", "begin"} and not args.batch_id:
+        if args.task_id:
+            raise BatchFixError("batch_fix_task_out_of_scope", requiredAction="use_target")
+        if args.command == "preview":
+            session = transaction.select(workspace, feature, args.target, args.repo)
+            return transaction.preview_view(session)
+        return transaction.begin(workspace, feature, args.target, args.repo, args.selection_digest)
+    if args.command == "list" and (record := feature_fix_lite.lite.lite_record(workspace, feature)):
+        if record["checkpoint"] not in feature_fix_lite.CHECKPOINTS:
+            raise BatchFixError("batch_fix_unsupported_checkpoint", checkpoint=record["checkpoint"])
+        return feature_fix_lite.list_targets(base, record)
+    if getattr(args, "fix_id", None):
+        session = require_batch_fix_owner(base, args.fix_id)
+        if session.get("schemaVersion") == 2:
+            return transaction.dispatch(workspace, feature, args, session)
+        if args.command == "verify":
+            raise BatchFixError("batch_fix_unsupported_delivery")
+        if args.command == "finish" and args.expected_lite_plan_sha256 is not None:
+            raise BatchFixError("batch_fix_unexpected_lite_plan_approval")
+        if args.command == "finish" and args.dry_run:
+            return _legacy_dry_run(workspace, feature, session, args)
     if args.command == "list":
         checkpoint = _checkpoint(workspace, feature)
         bundle, ledger = _delivery(base)
@@ -1283,11 +1409,30 @@ def _dispatch(args) -> dict:
         return session_view(session)
 
 
+def _legacy_dry_run(workspace: Path, feature: str, session: dict, args) -> dict:
+    if session["status"] != "active" or _checkpoint(workspace, feature) != session["checkpoint"]:
+        raise BatchFixError("batch_fix_session_not_finishable")
+    staged = batch_fix_dir(Path(session["featureDir"]), session["fixId"]) / "staged"
+    assert_candidate(session, staged)
+    live, changed = check_source(session)
+    result = _review_inputs(session, staged, live, changed)
+    if args.review_status != "passed" or not args.review_digest or not args.review_summary.strip():
+        raise BatchFixError("batch_fix_review_required")
+    if args.review_digest != result["reviewDigest"]:
+        raise BatchFixError("batch_fix_review_stale")
+    return {**session_view(session), "dryRun": True, "reviewDigest": result["reviewDigest"]}
+
+
 def main(argv: list[str] | None = None) -> int:
-    args = build_parser().parse_args(argv)
+    raw = list(sys.argv[1:] if argv is None else argv)
     try:
-        result = {"ok": True, **_dispatch(args)}
-    except (OSError, ValueError, subprocess.SubprocessError) as exc:
+        args = (parse_verify_args(raw) if raw[:1] == ["verify"] and any(arg not in {"-h", "--help"} for arg in raw[1:])
+                else build_parser().parse_args(raw))
+        if args.command == "verify" and not hasattr(args, "verify_argv"):
+            raise BatchFixError("batch_fix_verify_argv_required")
+        result = _dispatch(args)
+        result = {"ok": result.get("exitCode", 0) == 0, **result}
+    except (OSError, ValueError, KeyError, WriterError, subprocess.SubprocessError) as exc:
         result = {"ok": False, "error": str(exc), **getattr(exc, "details", {})}
     print(json.dumps(result, ensure_ascii=False))
     return 0 if result["ok"] else 1

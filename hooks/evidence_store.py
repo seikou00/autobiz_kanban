@@ -589,6 +589,17 @@ def _records_from_bytes(content: bytes) -> tuple[dict[str, Any], ...]:
     return tuple(records)
 
 
+def copy_fix_publication_input(source: Path, candidate: Path) -> None:
+    """Copy the locked evidence prefix for allocating final Fix IDs in staging."""
+    if any((evidence_dir(source) / ".pending").glob("ev_*.json")):
+        raise EvidenceStoreError("batch_fix_pending_evidence_append")
+    _ensure_index_matches(source)
+    for path in (stream_path(source), index_path(source)):
+        target = candidate / path.relative_to(source)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        target.write_bytes(path.read_bytes())
+
+
 def append_evidence(
     target_feature_dir: Path,
     record: dict[str, Any],
@@ -609,6 +620,15 @@ def append_evidence(
         raise EvidenceStoreError("evidence_id_must_be_allocated_by_store")
 
     with EvidenceLock(target_feature_dir):
+        if target_feature_dir.parent.parts[-2:] == (".autobizdevops", "features"):
+            try:
+                from hooks.code_dialogue_ownership import active_batch_fix
+            except ModuleNotFoundError:  # Direct CLI from outside the plugin root.
+                from code_dialogue_ownership import active_batch_fix
+
+            fix = active_batch_fix(target_feature_dir, hydrate=False)
+            if fix and (not fix_publication or record.get("fixId") != fix["fixId"]):
+                raise EvidenceStoreError("batch_fix_paused")
         _recover_pending_appends(target_feature_dir)
         _ensure_index_matches(target_feature_dir, allow_missing_for_empty_stream=True)
         records = read_records(stream_path(target_feature_dir))

@@ -11,11 +11,12 @@ from typing import Iterable
 BASE_WORKFLOW_PROFILE = "standard"
 LEGACY_BASE_WORKFLOW_PROFILE = "base"
 BASE_WORKFLOW_TEMPLATE = "standard"
+LITE_WORKFLOW_TEMPLATE = "lite-v1"
 LEGACY_CUSTOM_WORKFLOW_TEMPLATE = "custom"
 LEGACY_CUSTOM_REQUIRED_NODES = ("dev.code", "ops.archive")
 LEGACY_LEAN_WORKFLOW_TEMPLATE = "lean"
 LEGACY_LEAN_NODES = ("dev.specs", "dev.code", "ops.archive")
-ALLOWED_TEMPLATE_KINDS = frozenset({"profile", "nodeSubset", "custom"})
+ALLOWED_TEMPLATE_KINDS = frozenset({"profile", "nodeSubset", "custom", "fixed"})
 # 对外展示的模板类型名（内部 kind 保留编译语义，profile 对外呈现为 classical）。
 TEMPLATE_TYPE_BY_KIND = {"profile": "classical"}
 ALLOWED_GUARDS = frozenset({"code_compile"})
@@ -204,13 +205,13 @@ def configured_workflow_templates(base_config: dict) -> dict[str, dict]:
             allowed = ", ".join(sorted(ALLOWED_TEMPLATE_KINDS))
             raise WorkflowCompileError(f"workflow.templates.{template_id}.kind must be one of: {allowed}")
         nodes = spec.get("nodes")
-        if kind == "nodeSubset":
+        if kind in {"nodeSubset", "fixed"}:
             if not isinstance(nodes, list) or not nodes or any(not isinstance(item, str) or not item for item in nodes):
                 raise WorkflowCompileError(
                     f"workflow.templates.{template_id}.nodes must be a non-empty list of node ids"
                 )
         elif nodes is not None:
-            raise WorkflowCompileError(f"workflow.templates.{template_id}.nodes is only allowed for nodeSubset")
+            raise WorkflowCompileError(f"workflow.templates.{template_id}.nodes is only allowed for nodeSubset or fixed")
         required_nodes = spec.get("requiredNodes")
         if required_nodes is not None:
             if kind != "custom":
@@ -231,6 +232,11 @@ def configured_workflow_templates(base_config: dict) -> dict[str, dict]:
             "nodes": list(nodes) if isinstance(nodes, list) else [],
             "requiredNodes": list(required_nodes) if isinstance(required_nodes, list) else [],
         }
+        if kind == "fixed":
+            templates[template_id.strip()].update(
+                additionalNodes=spec.get("additionalNodes", []),
+                inputOverrides=spec.get("inputOverrides", {}),
+            )
 
     templates.setdefault(
         BASE_WORKFLOW_TEMPLATE,
@@ -257,6 +263,8 @@ def configured_template_options(base_config: dict) -> list[dict[str, object]]:
     ]
 
     def _display_nodes(template: dict) -> list[str]:
+        if template["kind"] == "fixed":
+            return [node["id"] for node in compile_fixed_template(base_config, template)["workflow"]["nodes"]]
         if template["kind"] == "nodeSubset":
             return list(template["nodes"])
         if template["kind"] == "profile":
@@ -303,7 +311,7 @@ def resolve_template_subset(
         known = ", ".join(sorted(registry))
         raise WorkflowCompileError(f"unknown workflow template: {template}; known: {known}")
 
-    if spec["kind"] == "profile":
+    if spec["kind"] in {"profile", "fixed"}:
         return None
     if spec["kind"] == "nodeSubset":
         return list(spec["nodes"])
@@ -1028,6 +1036,40 @@ def compile_node_subset(
     return effective
 
 
+def compile_fixed_template(base_config: dict, template: dict) -> dict:
+    """Compile a fixed chain with explicit definitions and input replacements."""
+    effective = copy.deepcopy(base_config)
+    workflow = effective["workflow"]
+    extra = copy.deepcopy(template["additionalNodes"])
+    overrides = template["inputOverrides"]
+    if not isinstance(extra, list) or not isinstance(overrides, dict):
+        raise WorkflowCompileError("invalid fixed template node definitions or inputOverrides")
+    catalog: dict[str, dict] = {}
+    for node in [*workflow["nodes"], *extra]:
+        if not isinstance(node, dict) or not isinstance(node.get("id"), str) or not node["id"]:
+            raise WorkflowCompileError("fixed template node requires an id")
+        if node["id"] in catalog:
+            raise WorkflowCompileError(f"duplicate fixed template node: {node['id']}")
+        catalog[node["id"]] = node
+    ids = template["nodes"]
+    if len(set(ids)) != len(ids) or set(ids) - catalog.keys():
+        raise WorkflowCompileError(f"invalid fixed template node chain: {ids}")
+    for node_id, inputs in overrides.items():
+        if node_id not in ids or not isinstance(inputs, list):
+            raise WorkflowCompileError(f"invalid fixed template input override: {node_id}")
+        catalog[node_id].setdefault("artifacts", {})["inputs"] = copy.deepcopy(inputs)
+    nodes = [catalog[node_id] for node_id in ids]
+    _filter_checkpoint_config(workflow, nodes)
+    first = _start_checkpoint(nodes[0])
+    if not first or first == "archived":
+        raise WorkflowCompileError("fixed template requires an initial in_progress checkpoint")
+    checkpoint_config = workflow["checkpoints"]
+    checkpoint_config["initial"] = [first]
+    checkpoint_config["transitions"]["needs_fix"] = []
+    checkpoint_config["stageLabels"].setdefault("needs_fix", "需要修复")
+    return _assemble_effective(effective, workflow, nodes, profile=BASE_WORKFLOW_PROFILE, decisions={})
+
+
 def load_effective_board_config(
     config_path: Path | None = None,
     *,
@@ -1068,6 +1110,11 @@ def load_record_effective_board_config(
     decisions = normalize_workflow_decisions(record.get("workflowDecisions", {}))
     template = normalize_workflow_template(record.get("workflowTemplate"))
     skipped = normalize_workflow_skipped_nodes(record.get("workflowSkippedNodes"))
+    fixed = configured_workflow_templates(base_config).get(template)
+    if fixed and fixed["kind"] == "fixed":
+        if profile != BASE_WORKFLOW_PROFILE or decisions or skipped or record.get("workflowNodes") not in (None, []):
+            raise WorkflowCompileError(f"fixed workflow template {template} cannot be customized or skipped")
+        return compile_fixed_template(base_config, fixed)
     subset = resolve_template_subset(
         base_config,
         template,

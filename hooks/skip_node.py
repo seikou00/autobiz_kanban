@@ -88,44 +88,51 @@ def main(argv: list[str] | None = None) -> int:
         print("skip 失败: --feature 不能为空", file=sys.stderr)
         return 0
 
-    result = prepare_skip_update(
-        workspace=workspace,
-        feature=feature,
-        skip_nodes=args.skip_node,
-    )
+    from hooks.evidence_kernel import FileLock
+    from hooks.state_checkpoint import batch_fix_checkpoint_pause
 
-    if args.json:
-        write_result_json(
-            result,
+    with FileLock(workspace / ".autobizdevops" / ".batch-fix-state.lock"):
+        if pause := batch_fix_checkpoint_pause(workspace, feature):
+            print(f'batch_fix_paused: {pause["fixId"]}', file=sys.stderr)
+            return 1
+        result = prepare_skip_update(
+            workspace=workspace,
             feature=feature,
-            checkpoint=result.new_checkpoint or "",
-            dry_run=args.dry_run,
             skip_nodes=args.skip_node,
-            errors_as_message=True,
-        )
-    elif not result.ok:
-        print("skip 失败:", file=sys.stderr)
-        for error in result.errors:
-            print(f"  - {error}", file=sys.stderr)
-    elif args.dry_run:
-        print(
-            f"DRY_RUN skip: feature={feature} nodes={','.join(args.skip_node)} "
-            f"checkpoint={result.new_checkpoint}"
-        )
-    else:
-        print(
-            f"workflow nodes skipped: feature={feature} nodes={','.join(args.skip_node)} "
-            f"checkpoint={result.new_checkpoint}"
         )
 
-    if not result.ok:
+        if args.json:
+            write_result_json(
+                result,
+                feature=feature,
+                checkpoint=result.new_checkpoint or "",
+                dry_run=args.dry_run,
+                skip_nodes=args.skip_node,
+                errors_as_message=True,
+            )
+        elif not result.ok:
+            print("skip 失败:", file=sys.stderr)
+            for error in result.errors:
+                print(f"  - {error}", file=sys.stderr)
+        elif args.dry_run:
+            print(
+                f"DRY_RUN skip: feature={feature} nodes={','.join(args.skip_node)} "
+                f"checkpoint={result.new_checkpoint}"
+            )
+        else:
+            print(
+                f"workflow nodes skipped: feature={feature} nodes={','.join(args.skip_node)} "
+                f"checkpoint={result.new_checkpoint}"
+            )
+
+        if not result.ok:
+            if not args.dry_run:
+                write_skip_hook_logs(result, workspace=workspace, feature=feature, skip_nodes=args.skip_node)
+            return 0
         if not args.dry_run:
+            write_state_records(workspace, result.records)
             write_skip_hook_logs(result, workspace=workspace, feature=feature, skip_nodes=args.skip_node)
         return 0
-    if not args.dry_run:
-        write_state_records(workspace, result.records)
-        write_skip_hook_logs(result, workspace=workspace, feature=feature, skip_nodes=args.skip_node)
-    return 0
 
 
 if __name__ == "__main__":

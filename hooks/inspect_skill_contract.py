@@ -27,6 +27,7 @@ from board_core.state_store import load_state_json_records_result  # noqa: E402
 from board_core.workflow_compiler import (  # noqa: E402
     BASE_WORKFLOW_PROFILE,
     BASE_WORKFLOW_TEMPLATE,
+    LITE_WORKFLOW_TEMPLATE,
     WorkflowCompileError,
     configured_profile_names,
     load_record_effective_board_config,
@@ -221,6 +222,10 @@ def _find_contract(
     workflow_profile: str,
     workflow_decisions: dict[str, str],
 ) -> SkillContract:
+    if skill in {"autobizdevops-lite-plan", "autobizdevops-lite-code"}:
+        return load_record_workflow_contracts(
+            repo_root, {"workflowTemplate": LITE_WORKFLOW_TEMPLATE}, workspace=workspace,
+        ).contract_for_skill(skill)
     profiles = (workflow_profile,)
     if workspace is None and workflow_profile == BASE_WORKFLOW_PROFILE and not workflow_decisions:
         profiles = _profile_names(repo_root)

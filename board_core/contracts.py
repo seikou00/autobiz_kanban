@@ -13,12 +13,11 @@ from board_core.workflow_compiler import (
     WorkflowCompileError,
     compile_node_subset,
     load_effective_board_config,
-    normalize_workflow_decisions,
+    compile_fixed_template,
+    configured_workflow_templates,
+    load_record_effective_board_config,
     normalize_workflow_profile,
-    normalize_workflow_skipped_nodes,
-    normalize_workflow_template,
     read_json,
-    resolve_template_subset,
 )
 
 
@@ -227,6 +226,10 @@ def load_workflow_contracts(
             )
     except WorkflowCompileError as exc:
         raise BoardConfigError(str(exc)) from exc
+    return _contracts_from_config(config, profile)
+
+
+def _contracts_from_config(config: dict, profile: str) -> WorkflowContracts:
     workflow = config.get("workflow")
     if not isinstance(workflow, dict):
         raise BoardConfigError("workflow must be an object")
@@ -399,40 +402,18 @@ def load_record_workflow_contracts(
     templates, workflowNodes. nodeSubset and custom templates reject
     non-standard profiles and workflow decisions.
     """
-    if not isinstance(record, dict):
-        raise BoardConfigError("workflow record must be an object")
-    profile = normalize_workflow_profile(record.get("workflowProfile"))
-    template = normalize_workflow_template(record.get("workflowTemplate"))
-    config_path = config_path_for_repo(repo_root)
     try:
-        decisions = normalize_workflow_decisions(record.get("workflowDecisions", {}))
-        skipped = normalize_workflow_skipped_nodes(record.get("workflowSkippedNodes"))
-        subset = resolve_template_subset(
-            load_board_config(config_path),
-            template,
-            workflow_nodes=record.get("workflowNodes"),
+        config = load_record_effective_board_config(
+            config_path_for_repo(repo_root), repo_root=repo_root, workspace=workspace, record=record,
         )
     except WorkflowCompileError as exc:
         raise BoardConfigError(str(exc)) from exc
+    return _contracts_from_config(config, config["workflowProfile"])
 
-    if subset is None:
-        return load_workflow_contracts(
-            config_path,
-            repo_root=repo_root,
-            workspace=workspace,
-            profile=profile,
-            workflow_decisions=decisions,
-            skipped_nodes=skipped,
-        )
 
-    if profile != BASE_WORKFLOW_PROFILE:
-        raise BoardConfigError(f"workflow template {template} 不支持 workflowProfile={profile}")
-    if decisions:
-        raise BoardConfigError(f"workflow template {template} 不支持 workflowDecisions")
-    return load_workflow_contracts(
-        config_path,
-        repo_root=repo_root,
-        workspace=workspace,
-        node_subset=subset,
-        skipped_nodes=skipped,
-    )
+def fixed_template_checkpoints(config: dict) -> dict[str, frozenset[str]]:
+    return {
+        name: _contracts_from_config(compile_fixed_template(config, template), BASE_WORKFLOW_PROFILE).known_checkpoints
+        for name, template in configured_workflow_templates(config).items()
+        if template["kind"] == "fixed"
+    }

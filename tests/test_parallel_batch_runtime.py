@@ -51,7 +51,7 @@ from hooks.plan_json import task_set_digest
 from hooks.worktree_manager import provision_parallel_worktree, remove_parallel_worktree, seal_parallel_batch
 from hooks.task_runner import _assert_parallel_context
 from tests.test_task_runner import (
-    _add_second_compile_only_batch,
+    _append_compile_only_batch,
     _configure_defer_to_test_stages,
     _refresh_parallel_pipeline,
     _configure_runtime_ignore,
@@ -382,7 +382,7 @@ class ParallelBatchRuntimeTest(unittest.TestCase):
             root = Path(tmp)
             workspace, feature_dir, repo = _workspace(root)
             _configure_defer_to_test_stages(feature_dir)
-            _add_second_compile_only_batch(feature_dir)
+            _append_compile_only_batch(feature_dir)
             created = create_run(
                 workspace,
                 "alpha",
@@ -459,7 +459,7 @@ class ParallelBatchRuntimeTest(unittest.TestCase):
             root = Path(tmp)
             workspace, feature_dir, repo = _workspace(root)
             _configure_defer_to_test_stages(feature_dir)
-            _add_second_compile_only_batch(feature_dir)
+            _append_compile_only_batch(feature_dir)
             second_path = feature_dir / "plans" / "B002" / "plan.json"
             second = json.loads(second_path.read_text(encoding="utf-8"))
             second["tasks"][0]["deps"] = []
@@ -1648,7 +1648,7 @@ class ParallelBatchRuntimeTest(unittest.TestCase):
             root = Path(tmp)
             workspace, feature_dir, repo = _workspace(root)
             _configure_defer_to_test_stages(feature_dir)
-            _add_second_compile_only_batch(feature_dir)
+            _append_compile_only_batch(feature_dir)
             (repo / "existing.txt").write_text("changed before Code\n", encoding="utf-8")
             (repo / "uncommitted.txt").write_text("preserve this baseline\n", encoding="utf-8")
             runtime = repo / ".cmbdevclaw" / "setup-state.json"
@@ -1675,7 +1675,7 @@ class ParallelBatchRuntimeTest(unittest.TestCase):
             root = Path(tmp)
             workspace, feature_dir, repo = _workspace(root)
             _configure_defer_to_test_stages(feature_dir)
-            _add_second_compile_only_batch(feature_dir)
+            _append_compile_only_batch(feature_dir)
             (repo / "existing.txt").write_text("changed before Code\n", encoding="utf-8")
             (repo / "uncommitted.txt").write_text("preserve this baseline\n", encoding="utf-8")
             runtime = repo / ".cmbdevclaw" / "setup-state.json"
@@ -1755,7 +1755,7 @@ class ParallelBatchRuntimeTest(unittest.TestCase):
             root = Path(tmp)
             workspace, feature_dir, _committed_repo = _workspace(root)
             _configure_defer_to_test_stages(feature_dir)
-            _add_second_compile_only_batch(feature_dir)
+            _append_compile_only_batch(feature_dir)
             repo = root / "uninitialized-code"
             repo.mkdir()
             (repo / "src.txt").write_text("initial source\n", encoding="utf-8")
@@ -1905,7 +1905,7 @@ class ParallelBatchRuntimeTest(unittest.TestCase):
             root = Path(tmp)
             workspace, feature_dir, api = _workspace(root)
             _configure_defer_to_test_stages(feature_dir)
-            _add_second_compile_only_batch(feature_dir)
+            _append_compile_only_batch(feature_dir)
             web = root / "web"
             web.mkdir()
             task_runner_git(web, "init", "-b", "main")
@@ -2197,7 +2197,7 @@ class ParallelBatchRuntimeTest(unittest.TestCase):
             root = Path(tmp)
             workspace, feature_dir, repo = _workspace(root)
             _configure_defer_to_test_stages(feature_dir)
-            _add_second_compile_only_batch(feature_dir)
+            _append_compile_only_batch(feature_dir)
             second_path = feature_dir / "plans" / "B002" / "plan.json"
             second = json.loads(second_path.read_text(encoding="utf-8"))
             second["tasks"][0]["deps"] = []
@@ -2337,7 +2337,7 @@ class ParallelBatchRuntimeTest(unittest.TestCase):
             root = Path(tmp)
             workspace, feature_dir, repo = _workspace(root)
             _configure_defer_to_test_stages(feature_dir)
-            _add_second_compile_only_batch(feature_dir)  # B002 remains dependent on B001.
+            _append_compile_only_batch(feature_dir)  # B002 remains dependent on B001.
 
             second_path = feature_dir / "plans" / "B002" / "plan.json"
             second = json.loads(second_path.read_text(encoding="utf-8"))

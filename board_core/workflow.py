@@ -3,8 +3,25 @@
 from __future__ import annotations
 
 import copy
+from pathlib import Path
 
 from board_core.contracts import BoardConfigError, artifact_dicts
+from board_core.workflow_compiler import LITE_WORKFLOW_TEMPLATE
+
+
+LITE_ARCHIVE_RECOVERY_ACTION = {
+    "slashSkill": "autoops-archive",
+    "userMessage": "请使用 /autoops-archive 按已保存的 iteration 继续移动 Feature 产物。",
+    "dialogTips": "归档待完成",
+}
+
+
+def lite_archive_pending(workspace: Path, feature: str, record: dict) -> bool:
+    return (
+        record.get("workflowTemplate") == LITE_WORKFLOW_TEMPLATE
+        and record.get("checkpoint") == "archived"
+        and (workspace / ".autobizdevops" / "features" / feature).is_dir()
+    )
 
 
 NEXT_ACTION_FIELDS = ("slashSkill", "userMessage", "dialogTips")

@@ -33,6 +33,7 @@ from board_core.workflow_compiler import (  # noqa: E402
     normalize_workflow_decisions,
 )
 from board_core.workflow import find_current_node  # noqa: E402
+from board_core.state_store import KNOWN_TABLE_CHECKPOINTS, load_state_json_records_result  # noqa: E402
 from artifact_check import run_postcheck, run_precheck, validate_batch_fix_candidate  # noqa: E402
 from paths import ensure_dir, get_feature_hook_log_path  # noqa: E402
 
@@ -44,7 +45,7 @@ LOG_PATH = Path(tempfile.gettempdir()) / "check_state_done_hook.log"
 BOARD_CONFIG_PATH = ROOT / "board_core" / "board_config.json"
 PLUGIN_ID = "AUTOBIZDEVOPS-PLUGIN"
 WORKFLOW_CONTRACTS = load_workflow_contracts(BOARD_CONFIG_PATH)
-KNOWN_CHECKPOINTS = WORKFLOW_CONTRACTS.known_checkpoints
+KNOWN_CHECKPOINTS = KNOWN_TABLE_CHECKPOINTS
 ALLOWED_NEXT = WORKFLOW_CONTRACTS.allowed_next
 INITIAL_CHECKPOINTS = WORKFLOW_CONTRACTS.initial_checkpoints
 DEFAULT_STAGE_BY_CHECKPOINT = WORKFLOW_CONTRACTS.stage_labels
@@ -166,17 +167,22 @@ def checkpoint_node_id(
     workspace_root: Path | None = None,
     workflow_profile: str = BASE_WORKFLOW_PROFILE,
     workflow_decisions: dict[str, str] | None = None,
+    workflow_record: dict | None = None,
 ) -> str:
     if not checkpoint:
         return ""
-    _, node_id = find_current_node(
-        load_workflow_nodes(
+    if workflow_record is not None:
+        try:
+            nodes = list(load_record_workflow_contracts(ROOT, workflow_record, workspace=workspace_root).nodes)
+        except BoardConfigError:
+            return ""
+    else:
+        nodes = load_workflow_nodes(
             workspace_root=workspace_root,
             workflow_profile=workflow_profile,
             workflow_decisions=workflow_decisions,
-        ),
-        checkpoint,
-    )
+        )
+    _, node_id = find_current_node(nodes, checkpoint)
     return node_id or ""
 
 
@@ -198,6 +204,10 @@ def append_feature_hook_log(
 ) -> None:
     if not safe_feature_slug(feature):
         return
+    try:
+        workflow_record = load_state_json_records_result(workspace_root).records.get(feature)
+    except (OSError, ValueError):
+        workflow_record = None
     record = {
         "ts": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
         "source": "hook",
@@ -212,6 +222,7 @@ def append_feature_hook_log(
             workspace_root=workspace_root,
             workflow_profile=workflow_profile,
             workflow_decisions=workflow_decisions,
+            workflow_record=workflow_record,
         ),
     }
     try:
@@ -618,7 +629,8 @@ def run_autodev_lifecycle(payload: dict) -> int:
     changes = changed_rows(old_rows, new_rows)
     errors = list(edit_errors)
     if not errors:
-        errors.extend(validate_lifecycle(workspace_root, old_rows, new_rows))
+        records = load_state_json_records_result(workspace_root).records
+        errors.extend(validate_lifecycle(workspace_root, old_rows, new_rows, old_records=records))
 
     if errors:
         try:

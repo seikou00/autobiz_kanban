@@ -9,6 +9,8 @@ import copy
 import json
 import re
 import sys
+from collections.abc import Collection
+from contextlib import nullcontext
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Any
@@ -1904,11 +1906,13 @@ def batch_fix_plan_projection(workspace: Path, feature: str, base: Path, live: P
     return data
 
 
-def apply_batch_fix_publication(workspace: Path, feature: str, publication: dict[str, Any]) -> WriterResult:
+def apply_batch_fix_publication(
+    workspace: Path, feature: str, publication: dict[str, Any], *, lock_held: bool = False
+) -> WriterResult:
     """Apply the frozen Plan projection with per-file compare-and-swap on replay."""
     from hooks.batch_fix import apply_publication_files
 
-    with _plan_lock(workspace, feature):
+    with nullcontext() if lock_held else _plan_lock(workspace, feature):
         return WriterResult(
             ok=True,
             path=_path(workspace, feature),
@@ -1917,8 +1921,20 @@ def apply_batch_fix_publication(workspace: Path, feature: str, publication: dict
 
 
 def prepare_batch_fix_plan(workspace: Path, feature: str, base: Path, live: PlanBundle,
-                           batch_id: str, fix_id: str, evidence_ids: dict[str, str]) -> dict[str, Any]:
+                           batch_id: str | None = None, fix_id: str | None = None,
+                           evidence_ids: dict[str, str] | None = None, *,
+                           batch_ids: Collection[str] | None = None) -> dict[str, Any]:
+    if (batch_id is None) == (batch_ids is None) or not fix_id or not evidence_ids:
+        raise ValueError("batch_fix_invalid_publication_selection")
+    selected = {batch_id} if batch_id is not None else set(batch_ids or ())
+    if (not selected <= live.batches.keys()
+            or {live.task_batches.get(task_id) for task_id in evidence_ids} != selected):
+        raise ValueError("batch_fix_invalid_publication_selection")
     data = batch_fix_plan_projection(workspace, feature, base, live)
+    if any(task["id"] not in evidence_ids
+           and task_contract_sha256(task) != task_contract_sha256(find_task(live, task["id"])[1])
+           for task in data["tasks"]):
+        raise ValueError("batch_fix_unselected_task_patch")
     for task_id, evidence_id in evidence_ids.items():
         task = _find_task(data, task_id)
         task.update(
@@ -1929,7 +1945,8 @@ def prepare_batch_fix_plan(workspace: Path, feature: str, base: Path, live: Plan
             completionEvidenceIds=[], latestPassEvidenceId=None,
         )
         task.pop("completedRevalidation", None)
-    data["_batchPlans"][batch_id]["latestFixReceiptId"] = fix_id
+    for selected_id in selected:
+        data["_batchPlans"][selected_id]["latestFixReceiptId"] = fix_id
     root, batches = _project_batches(data)
     errors = validate_plan_bundle_data(root, batches)
     if errors:

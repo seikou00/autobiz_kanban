@@ -263,7 +263,7 @@ def _check_completion(
 
 def check_batch_fix_history(feature_dir: Path, batch: dict, ledger: dict) -> list[str]:
     """Check the original dialogue receipt and every published repair successor."""
-    from hooks.code_dialogue_ownership import batch_fix_dir
+    from hooks.code_dialogue_ownership import batch_fix_dir, fix_receipt_batch
     from hooks.task_run_integrity import task_run_integrity_sha256
 
     batch_id = batch["batchId"]
@@ -291,17 +291,19 @@ def check_batch_fix_history(feature_dir: Path, batch: dict, ledger: dict) -> lis
         for fix_id in history:
             path = batch_fix_dir(feature_dir, fix_id) / "receipt.json"
             receipt = json.loads(path.read_text(encoding="utf-8"))
-            before = receipt["beforeEvidenceIds"]
-            after = receipt["afterEvidenceIds"]
+            batch_receipt = fix_receipt_batch(receipt, batch_id)
+            before = batch_receipt["beforeEvidenceIds"]
+            after = batch_receipt["afterEvidenceIds"]
             if (receipt["fixId"] != fix_id or receipt["feature"] != feature_dir.name
-                    or receipt["batchId"] != batch_id or receipt["prevFixReceiptId"] != previous
-                    or receipt["deliveryReceiptId"] != entry["receiptId"] or receipt["deliveryRunId"] != ledger["id"]
+                    or batch_receipt["prevFixReceiptId"] != previous
+                    or batch_receipt["deliveryReceiptId"] != entry["receiptId"]
+                    or batch_receipt["deliveryRunId"] != ledger["id"]
                     or not receipt["reviewSummary"] or not after or set(before) != set(after)
                     or any(prior.get(task_id) != ev_id for task_id, ev_id in before.items())):
                 return [reason]
             for task_id, ev_id in after.items():
                 record = by_id.get(ev_id, {})
-                run_id = receipt["runIds"][task_id]
+                run_id = batch_receipt["runIds"][task_id]
                 if not isinstance(run_id, str) or Path(run_id).name != run_id:
                     return [reason]
                 run = json.loads((feature_dir / ".task-runs" / task_id / (run_id + ".json")).read_text(encoding="utf-8"))
@@ -311,7 +313,7 @@ def check_batch_fix_history(feature_dir: Path, batch: dict, ledger: dict) -> lis
                         or run.get("fixId") != fix_id or run.get("taskId") != task_id or run.get("runId") != run_id
                         or run.get("status") != "implemented" or run.get("batchId") != batch_id
                         or run.get("featureId") != feature_dir.name
-                        or run.get("taskContractSha256") != receipt["taskContracts"][task_id]
+                        or run.get("taskContractSha256") != batch_receipt["taskContracts"][task_id]
                         or run.get("integritySha256") != task_run_integrity_sha256(run)):
                     return [reason]
             prior.update(after)

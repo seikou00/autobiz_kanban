@@ -95,6 +95,11 @@ def protected_path(raw_path):
         return True
     if ".engineering" in candidate_parts and ".autobizdevops" in candidate_parts:
         return True
+    if ".autobizdevops" in candidate_parts and (
+        candidate_parts[-2:] == (".runtime", "lite.json") or ".lite-locks" in candidate_parts
+        or ".fix-repo-locks" in candidate_parts
+    ):
+        return True
     if ".parallel-runs" in candidate_parts:
         index = candidate_parts.index(".parallel-runs")
         if len(candidate_parts) > index + 2 and candidate_parts[index + 2] in {"utest", "engineering", "dispatch", "recovery-archives", "diagnostics"}:
@@ -159,7 +164,7 @@ def _candidate_paths(tool_input, *, patch):
                 yield from re.findall(r"^\*\*\* (?:Add File|Update File|Delete File|Move to): ([^\r\n]+)\r?$", value, re.M)
 
 
-def _absolute_tool_path(raw: str, cwd: Path) -> Path:
+def _absolute_tool_path(raw: str, cwd: Path, *, preserve_lexical: bool = False) -> Path:
     if not isinstance(raw, str):
         raise ValueError("invalid_tool_path")
     if raw[:5].lower() == "file:":
@@ -176,21 +181,26 @@ def _absolute_tool_path(raw: str, cwd: Path) -> Path:
             path = path[1:]
         raw = path
     path = Path(raw).expanduser()
-    if path.drive and not path.is_absolute():
+    if (path.drive or (preserve_lexical and path.root)) and not path.is_absolute():
         raise ValueError("ambiguous_drive_relative_tool_path")
-    return (cwd / path).resolve(strict=False)
+    absolute = cwd / path
+    return absolute if preserve_lexical else absolute.resolve(strict=False)
 
 
-def tool_working_directory(payload: dict) -> Path:
+def tool_working_directory(payload: dict, *, preserve_lexical: bool = False) -> Path:
     tool_input = _tool_input(payload)
     cwd = payload.get("cwd") or tool_input.get("cwd")
     workspace = (payload.get("workspaceRoot") or payload.get("workspace_root")
                  or tool_input.get("workspaceRoot") or tool_input.get("workspace_root"))
-    root = _absolute_tool_path(workspace, Path.cwd()) if workspace else Path.cwd().resolve()
-    return _absolute_tool_path(cwd, root) if cwd else root
+    root = Path.cwd()
+    if workspace:
+        root = _absolute_tool_path(workspace, root, preserve_lexical=preserve_lexical)
+    elif not preserve_lexical:
+        root = root.resolve()
+    return _absolute_tool_path(cwd, root, preserve_lexical=preserve_lexical) if cwd else root
 
 
-def tool_write_paths(payload: dict) -> list[Path]:
+def tool_write_paths(payload: dict, *, preserve_lexical: bool = False) -> list[Path]:
     name = tool_name(payload)
     if name and name not in FILE_WRITE_TOOLS:
         return []
@@ -200,10 +210,10 @@ def tool_write_paths(payload: dict) -> list[Path]:
         return []
     if name == "apply_patch" and isinstance(raw_input, str):
         tool_input = {"patch": raw_input}
-    cwd = tool_working_directory(payload)
+    cwd = tool_working_directory(payload, preserve_lexical=preserve_lexical)
     paths = _candidate_paths(tool_input, patch=name in {"apply_patch", ""})
     # String keys retain distinct spellings in case-sensitive directories.
-    normalized = (_absolute_tool_path(raw, cwd) for raw in paths)
+    normalized = (_absolute_tool_path(raw, cwd, preserve_lexical=preserve_lexical) for raw in paths)
     return list({str(path): path for path in normalized}.values())
 
 
@@ -217,22 +227,29 @@ def _fix_target(candidate: Path) -> bool | None:
         return None
     relative = parts[index + 1:]
     draft = relative[2:]
-    is_doc = draft == ("design.md",) or (len(draft) > 1 and draft[0] == "specs" and draft[-1].endswith(".md"))
-    if len(relative) > 2 and relative[1] == "staged" and is_doc:
-        from hooks.code_dialogue_ownership import require_batch_fix_owner
-        try:
-            session = require_batch_fix_owner(Path(*parts[:index - 1]), relative[0])
-            return session.get("status") != "active"
-        except (OSError, ValueError):
+    if len(relative) <= 2 or relative[1] != "staged":
+        return True
+    from hooks.code_dialogue_ownership import require_batch_fix_owner
+    try:
+        session = require_batch_fix_owner(Path(*parts[:index - 1]), relative[0])
+        if session.get("status") != "active":
             return True
-    return True
+        if session.get("workflowTemplate") == "lite-v1":
+            return draft != ("LITE_SPEC.md",)
+        allowed = {("design.md",)}
+        if session.get("schemaVersion") == 2:
+            allowed.update({("PRD.md",), ("proposal.md",)})
+        return draft not in allowed and not (len(draft) > 1 and draft[0] == "specs" and draft[-1].endswith(".md"))
+    except (OSError, ValueError, KeyError):
+        return True
 
 
 def _fix_protects_formal_contract(candidate: Path) -> bool:
     for base in candidate.parents:
         if base.parent.parts[-2:] == (".autobizdevops", "features"):
             relative = candidate.relative_to(base)
-            if (relative.as_posix() in {"design.md", ".design-contract.lock.json", "FEATURE_API_DETAIL.md"}
+            if (relative.as_posix() in {"PRD.md", "proposal.md", "design.md", ".design-contract.lock.json",
+                                         "FEATURE_API_DETAIL.md", "LITE_SPEC.md", "DELIVERY_SUMMARY.md"}
                     or relative.parts[0] == "specs"):
                 from hooks.code_dialogue_ownership import active_batch_fix
 
@@ -261,6 +278,8 @@ def _words(command):
 def _mentions_protected_artifact(command):
     markers = PROTECTED_ROOT_FILES | PROTECTED_RUNTIME_FILES | PROTECTED_EVIDENCE_FILES | PROTECTED_STATE_FILES
     normalized = command.replace("\\", "/")
+    if ".runtime/lite.json" in normalized or ".lite-locks/" in normalized or ".batch-fix-" in normalized or ".fix-repo-locks/" in normalized:
+        return True
     return "/batch-fixes/" in normalized or "code-dialogues.json" in normalized or "code-dialogues.lock" in normalized or "/frontend-verification/" in normalized or "/frontend-route/" in normalized or "/.engineering/" in normalized or (".parallel-runs/" in normalized and any(
         marker in normalized for marker in ("/utest/", "/engineering/", "/dispatch/", "/recovery-archives/", "/diagnostics/"))) or PROTECTED_DRAFT_MARKER in normalized or any(
         marker in command for marker in markers

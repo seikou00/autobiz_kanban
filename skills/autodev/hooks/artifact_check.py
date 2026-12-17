@@ -2191,7 +2191,8 @@ def validate_plan_ui_projection(ctx: HookContext) -> int:
                     )
 
     implementation_scope, _ = load_scope(ctx.feature_dir)
-    selections, _ = resolve_plan_scope(ctx.feature_dir)
+    selections, _ = resolve_plan_scope(
+        ctx.feature_dir, feature=ctx.slug, require_design_lock=ctx.requires_design_lock)
     scenario_selection = selections["scenario"]
     in_scope_ui = feature_ui_required and implementation_scope != "backend_only"
     if scenario_selection.deferred or scenario_selection.unpartitioned:
@@ -2244,10 +2245,12 @@ def _validate_plan_json_traceability(ctx: HookContext, data: dict) -> int:
     spec_ids, spec_failures = collect_spec_definition_index(ctx)
     # dev.design already validated and locked design.md.  Plan consumes the
     # snapshot instead of reopening the upstream artifact.
-    design_contract, design_issues = load_confirmed_design_contract(ctx.feature_dir, ctx.slug)
+    design_contract = {}
+    if ctx.requires_design_lock:
+        design_contract, design_issues = load_confirmed_design_contract(ctx.feature_dir, ctx.slug)
+        for issue in design_issues:
+            failures += _emit_artifact_issue(ctx, issue, "design.md")
     failures += spec_failures
-    for issue in design_issues:
-        failures += _emit_artifact_issue(ctx, issue, "design.md")
 
     raw_tasks = data.get("tasks")
     if not isinstance(raw_tasks, list):
@@ -2262,9 +2265,9 @@ def _validate_plan_json_traceability(ctx: HookContext, data: dict) -> int:
         spec_refs = _string_list_value(task.get("specRefs")) or []
         req_refs = set(REQ_ID.findall(" ".join(spec_refs)))
         scn_refs = _scenario_refs_from_spec_refs(spec_refs)
-        if not req_refs:
+        if ctx.requires_specs_traceability and not req_refs:
             failures += fail_line(ctx, "missing_plan_json_requirement_ref", f" task={task_id}", target=task_id)
-        if not scn_refs:
+        if ctx.requires_specs_traceability and not scn_refs:
             failures += fail_line(ctx, "missing_plan_json_scenario_ref", f" task={task_id}", target=task_id)
         for req_id in sorted(req_refs):
             if req_id not in spec_ids["REQ"]:
@@ -2286,17 +2289,20 @@ def _validate_plan_json_traceability(ctx: HookContext, data: dict) -> int:
         for issue in validate_task_artifact_refs(
             ctx.feature_dir,
             task,
-            design_contract=design_contract,
+            design_contract=design_contract if ctx.requires_design_lock else None,
             check_design_artifact=False,
         ):
             failures += _emit_artifact_issue(ctx, issue, task_id)
-    selections, partition_errors = resolve_plan_scope(ctx.feature_dir)
+    selections, partition_errors = resolve_plan_scope(
+        ctx.feature_dir, feature=ctx.slug, require_design_lock=ctx.requires_design_lock)
     for issue in partition_errors:
         failures += _emit_artifact_issue(ctx, issue, "IMPLEMENTATION_SCOPE.json")
     report = scope_report(selections)
     if report:
         info(ctx, "plan_scope_report " + json.dumps(report, ensure_ascii=False))
-    for issue in validate_plan_design_coverage(design_contract, raw_tasks, included_ids=selections["design"].included):
+    coverage = (validate_plan_design_coverage(design_contract, raw_tasks, included_ids=selections["design"].included)
+                if ctx.requires_design_lock else ())
+    for issue in coverage:
         reason = str(issue.get("reason") or "")
         fallback = {
             "missing_design_api_id": "API Decisions",
@@ -2379,7 +2385,8 @@ def validate_plan_scenario_coverage(ctx: HookContext) -> int:
         return 0
 
     refs_by_id = _spec_scenario_refs_by_path(ctx)
-    selections, partition_errors = resolve_plan_scope(ctx.feature_dir)
+    selections, partition_errors = resolve_plan_scope(
+        ctx.feature_dir, feature=ctx.slug, require_design_lock=ctx.requires_design_lock)
     expected_refs = selections["scenario"].included
     if partition_errors:
         return sum(_emit_artifact_issue(ctx, issue, "IMPLEMENTATION_SCOPE.json") for issue in partition_errors)
@@ -2798,7 +2805,31 @@ def validate_e2e_cases_contract(ctx: HookContext) -> int:
     return failures
 
 
+def validate_lite_spec_contract(ctx: HookContext) -> int:
+    from hooks.lite_delivery import plan_digest
+
+    try:
+        plan_digest(ctx.feature_dir)
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        fail_line(ctx, "lite_spec_contract", f" detail={exc}", target="LITE_SPEC.md")
+        return 1
+    return 0
+
+
+def validate_lite_delivery_contract(ctx: HookContext) -> int:
+    from hooks.lite_delivery import lite_record, validate_delivery
+
+    try:
+        validate_delivery(ctx.feature_dir, lite_record(ctx.root, ctx.slug) or {})
+    except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+        fail_line(ctx, "lite_delivery_contract", f" detail={exc}", target="DELIVERY_SUMMARY.md")
+        return 1
+    return 0
+
+
 VALIDATORS = {
+    "lite_spec_contract": validate_lite_spec_contract,
+    "lite_delivery_contract": validate_lite_delivery_contract,
     "e2e_cases_contract": validate_e2e_cases_contract,
     "proposal_contract": validate_proposal_contract,
     "specs_contract": validate_specs_contract,
@@ -2891,15 +2922,44 @@ def validate_config_schema(
         raise HookCheckError("invalid_board_config", str(error)) from error
 
 
-def validate_batch_fix_candidate(workspace: Path, feature: str, base: Path) -> list[str]:
-    ctx = HookContext("autodev-code", feature, workspace, artifact_base=base)
+def validate_batch_fix_candidate(workspace: Path, feature: str, base: Path, *, legacy: bool = False) -> list[str]:
+    validators = [validate_plan_json_contract, validate_plan_ref_resolution]
+    errors = []
+    all_validators = {
+        "autodev-specs": (validate_specs_contract,),
+        "autodev-design": (validate_design_contract, validate_design_contract_lock),
+    }
+    contracts = {}
+    if legacy:
+        validators = [validate_specs_contract, validate_design_contract, validate_design_contract_lock,
+                      *validators, validate_plan_scenario_coverage]
+    else:
+        record = load_state_json_records_result(workspace).records.get(feature)
+        if record is None:
+            return ["batch_fix_feature_record_missing"]
+        contracts = load_record_workflow_contracts(Path(__file__).resolve().parents[3], record,
+                                                  workspace=workspace).skill_contracts
+        if "autobiz-requirement-discuss" in contracts:
+            from skills.autobiz.hooks.biz_validate import validate_prd_artifact
+
+            errors, _ = validate_prd_artifact(base)
+        for skill, checks in all_validators.items():
+            if skill in contracts:
+                validators.extend(checks)
+        if "autodev-specs" in contracts:
+            validators.extend((validate_proposal_contract, validate_capability_spec_correspondence,
+                               validate_plan_scenario_coverage))
+    contract = contracts.get("autodev-plan")
+    ctx = HookContext("autodev-code", feature, workspace,
+                      required_inputs=contract.required_inputs if contract else (), artifact_base=base,
+                      requires_specs_traceability=legacy or "autodev-specs" in contracts,
+                      requires_design_lock=legacy or "autodev-design" in contracts)
     output = io.StringIO()
     with contextlib.redirect_stdout(output):
-        errors = sum(validate(ctx) for validate in (
-            validate_specs_contract, validate_design_contract, validate_design_contract_lock,
-            validate_plan_json_contract, validate_plan_ref_resolution, validate_plan_scenario_coverage,
-        ))
-    return [line for line in output.getvalue().splitlines() if "FAIL" in line] if errors else []
+        count = sum(validate(ctx) for validate in validators)
+    if count:
+        errors.extend(line for line in output.getvalue().splitlines() if "FAIL" in line)
+    return errors
 
 
 def run_precheck(

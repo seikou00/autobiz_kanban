@@ -41,7 +41,7 @@ def invalidate_if_stale(workspace, feature, *, payload=None):
     for base, targets in related_batch_fixes(workspace, paths, feature=feature, cwd=cwd, call_id=call_id).items():
         if observe_fix_sources(base, targets, call_id=call_id):
             observed = True
-    if observed:
+    if observed or not feature:
         return None
     state = load_state_json_records_result(workspace)
     record = state.records.get(feature) if not state.fatal_errors else None
@@ -91,7 +91,7 @@ def main():
         workspace = workspace_from_payload(data)
         if workspace is None:
             raise ValueError("verified_digest_workspace_required")
-        feature = resolve_env_feature(None, required=True)
+        feature = resolve_env_feature(None, required=False)
         result = invalidate_if_stale(workspace, feature, payload=data)
     except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)

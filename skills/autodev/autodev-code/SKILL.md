@@ -34,4 +34,4 @@ python -X utf8 "<pluginPath>/hooks/task_runner.py" finish-code-batch --batch-id 
 
 进入 `code_done` 后，用户询问下一阶段时参考 `${pluginPath}/skills/references/ui-continuation-guide.md`。
 
-Batch 交付后，使用 [`/autobizdevops-batch-fix`](../../autobizdevops-batch-fix/SKILL.md) 针对该批次开启新的修复 Run。
+交付后的功能修复使用 [`/autobizdevops-batch-fix`](../../autobizdevops-batch-fix/SKILL.md) 定位相关批次，在同一修复中验证涉及的 TASK 和仓库。

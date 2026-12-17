@@ -5,6 +5,7 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
@@ -622,20 +623,40 @@ def main() -> int:
                 system_message=".task-runs 只能由 task_runner 原子写入，禁止手工创建或修改。",
             )
         feature = current_feature()
-        workspace = workspace_from_payload(payload) if feature else None
+        workspace = workspace_from_payload(payload)
         if workspace is None:
             return 0
         from hooks.batch_fix import check_fix_source_writes, related_batch_fixes
+        from hooks.lite_delivery import feature_base, lite_record, validate_write_targets
 
         missing_paths = not candidate_paths and tool_name(payload) in FILE_WRITE_TOOLS
         cwd = tool_working_directory(payload) if missing_paths else None
-        related = related_batch_fixes(workspace, candidate_paths, feature=feature if missing_paths else None, cwd=cwd)
+        lexical = tool_write_paths(payload, preserve_lexical=True) if candidate_paths else []
+        related = related_batch_fixes(workspace, candidate_paths, feature=feature if missing_paths else None,
+                                      cwd=cwd, lexical_paths=lexical)
         if len(related) > 1:
             return block("batch_fix_multiple_write_owners")
         base, targets = next(iter(related.items()), (None, []))
-        if base is not None and not targets:
-            return block("batch_fix_source_write_paths_required")
-        if current_checkpoint(workspace, feature) == "code_in_progress":
+        lite = lite_record(workspace, feature) if feature else None
+        if base is not None:
+            from hooks.code_dialogue_ownership import active_batch_fix
+            from hooks.runtime_artifact_guard import _fix_target
+
+            active_fix = active_batch_fix(base, hydrate=False)
+            if active_fix and active_fix.get("schemaVersion") == 2:
+                if [str(path) for path in lexical] != [str(path) for path in candidate_paths]:
+                    return block("batch_fix_unsafe_path")
+                if feature and feature != base.name:
+                    return block("batch_fix_feature_context_mismatch")
+                if any(path not in targets and _fix_target(path) is not False for path in candidate_paths):
+                    return block("batch_fix_source_write_unowned")
+                if len(targets) != len(candidate_paths):
+                    return block("batch_fix_separate_source_and_document_writes")
+            if not targets:
+                return block("batch_fix_source_write_paths_required")
+        if lite and base is None and lite["checkpoint"] in {"lite_plan_in_progress", "lite_code_in_progress"}:
+            validate_write_targets(feature_base(workspace, feature), lite, lexical)
+        if feature and current_checkpoint(workspace, feature) == "code_in_progress":
             fix_targets = {str(path) for path in targets}
             remaining = [path for path in candidate_paths if str(path) not in fix_targets]
             if result := _validate_code_writes(workspace, feature, remaining, payload):
@@ -644,7 +665,7 @@ def main() -> int:
             base, targets, call_id=tool_call_id(payload),
         ):
             return block("batch_fix_source_write_unowned")
-    except (OSError, RuntimeError, ValueError) as exc:
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         return block(str(exc))
     return 0
 

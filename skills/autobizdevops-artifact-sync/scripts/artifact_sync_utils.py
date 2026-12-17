@@ -511,6 +511,8 @@ class SyncSession:
         validate_employee_id(employee_id)
         self.config = load_config()
         record = current_feature_record(workspace, feature)
+        if record.get("workflowTemplate") == "lite-v1":
+            raise ValueError("lite-v1 不支持产物同步，请使用 Feature 本地归档。")
         self.checkpoint = record["checkpoint"]
         if self.checkpoint not in self.config["allowedCheckpoints"]:
             raise ValueError(f"当前 checkpoint {self.checkpoint} 不允许产物同步；允许值: "
@@ -530,31 +532,57 @@ class SyncSession:
         self._diagnostics_reported = False
 
     def _check_batch_fix(self, *, require_fresh_api: bool = False) -> dict[str, Any] | None:
-        """Read only the repair status protocol shipped with the Feature."""
+        """Read the shared Fix status protocol without loading source baselines."""
+        try:
+            from hooks.code_dialogue_ownership import fix_status_view
+        except ModuleNotFoundError as exc:
+            if exc.name not in {"hooks", "hooks.code_dialogue_ownership"}:
+                raise
+            # The artifact-sync skill is also shipped independently of the hooks.
+            def fix_status_view(item):
+                keys = ("fixId", "batchId", "status", "impact")
+                if item.get("schemaVersion") != 2:
+                    return {key: item[key] for key in keys if key in item}
+                batches = list(item["batches"])
+                return {**{key: item[key] for key in ("schemaVersion", "fixId", "feature", "workflowTemplate", "status")},
+                        "batchId": batches[0] if len(batches) == 1 else None, "batchIds": batches,
+                        "taskIds": list(item["tasks"]), "repoIds": list(item["repos"]),
+                        **({"impact": item["impact"]} if item["status"] == "completed" else {}),
+                        **({"conflict": item["conflict"]} if "conflict" in item else {})}
+
         root = self.feature_dir / ".runtime" / "batch-fixes"
-        completed = []
-        for path in sorted(root.glob("fix-*/session.json")):
-            fix_id = path.parent.name
-            if not re.fullmatch(r"fix-[a-f0-9]{32}", fix_id):
-                continue
-            if not path.resolve().is_relative_to(self.feature_dir.resolve()):
-                raise ValueError(f"BATCH_FIX_STATUS_INVALID: {fix_id}")
-            fix = json.loads(path.read_text(encoding="utf-8"))
-            if (not isinstance(fix, dict) or fix.get("fixId") != fix_id
-                    or fix.get("feature") != self.feature or not isinstance(fix.get("batchId"), str)):
-                raise ValueError(f"BATCH_FIX_STATUS_INVALID: {fix_id}")
-            status = fix.get("status")
-            if status in ("active", "publishing", "conflict", "aborting"):
-                raise ValueError(f"BATCH_FIX_PAUSED: {fix_id}")
-            if status == "completed":
-                if not isinstance(fix.get("completedAt"), str) or not isinstance(fix.get("impact"), dict):
-                    raise ValueError(f"BATCH_FIX_STATUS_INVALID: {fix_id}")
-                completed.append(fix)
-            elif status != "aborted":
-                raise ValueError(f"BATCH_FIX_STATUS_INVALID: {fix_id}")
-        if not completed:
+        blocking = {"active", "publishing", "conflict", "aborting"}
+        completed, active = [], []
+        try:
+            for path in sorted(root.glob("fix-*/session.json")):
+                fix_id = path.parent.name
+                if not re.fullmatch(r"fix-[a-f0-9]{32}", fix_id):
+                    continue
+                if not path.resolve().is_relative_to(self.feature_dir.resolve()):
+                    raise ValueError(fix_id)
+                item = json.loads(path.read_text(encoding="utf-8"))
+                if item["fixId"] != fix_id or item["feature"] != self.feature:
+                    raise ValueError(fix_id)
+                if item.get("schemaVersion") != 2 and not isinstance(item.get("batchId"), str):
+                    raise ValueError(fix_id)
+                if item["status"] in blocking:
+                    active.append(item)
+                elif item["status"] == "completed":
+                    if not isinstance(item.get("completedAt"), str) or not isinstance(item.get("impact"), dict):
+                        raise ValueError(fix_id)
+                    completed.append(item)
+                elif item["status"] != "aborted":
+                    raise ValueError(fix_id)
+            if len(active) > 1:
+                raise ValueError("batch_fix_multiple_active_sessions")
+            newest = active[0] if active else max(completed, key=lambda item: item["completedAt"], default=None)
+            fix = fix_status_view(newest) if newest else None
+        except (OSError, KeyError, ValueError, TypeError) as exc:
+            raise ValueError(f"BATCH_FIX_STATUS_INVALID: {exc}") from exc
+        if not fix:
             return None
-        fix = max(completed, key=lambda item: item["completedAt"])
+        if fix["status"] in blocking:
+            raise ValueError(f'BATCH_FIX_PAUSED: {fix["fixId"]}')
         regeneration_required = not (self.feature_dir / "FEATURE_API_DETAIL.md").is_file() and any(
             item["impact"].get("artifactSyncRequired")
             and "FEATURE_API_DETAIL.md" in item["impact"].get("staleArtifacts", [])
@@ -562,8 +590,7 @@ class SyncSession:
         )
         if require_fresh_api and regeneration_required:
             raise ValueError("BATCH_FIX_ARTIFACT_REGENERATION_REQUIRED: FEATURE_API_DETAIL.md")
-        return {**{key: fix[key] for key in ("fixId", "batchId", "status", "impact")},
-                "artifactRegenerationRequired": regeneration_required}
+        return {**fix, "artifactRegenerationRequired": regeneration_required}
 
     @property
     def status(self) -> dict[str, Any]:

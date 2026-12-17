@@ -84,6 +84,8 @@ def task_run_integrity_sha256(state: dict[str, Any]) -> str:
             "fixId", "taskContractSha256", "fixChangedFiles", "fixSourceChanges", "fixRecheckOnly",
             "finalSnapshot", "implementationEvidenceId",
         )})
+        if "fixCandidateDigest" in state:
+            payload["fixCandidateDigest"] = state["fixCandidateDigest"]
     content = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":")).encode("utf-8")
     return hashlib.sha256(content).hexdigest()
 
