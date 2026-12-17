@@ -165,7 +165,7 @@ def test_fixed_workflow_entrypoint():
         "record-test-failure",
         'testStatus:\\"source_repair_required\\"',
         "UTEST_STAGE_TIMEOUT_SECONDS",
-        "--stage-timeout",
+        "timeoutMs: utestStageTimeout * 1000",
         "executionOutcome=command_timeout/stage_deadline_exceeded",
         "--purpose review",
         "parallel_git_index_lock_busy",
@@ -186,9 +186,10 @@ def test_fixed_workflow_entrypoint():
         "const WORKFLOW_AUTONOMY_PREFIX",
         "const CODE_STAGE_EXECUTION_BOUNDARY",
         "禁止创建、修改或删除测试源码",
-        "禁止自行执行任何构建、编译、打包、typecheck、lint、测试、E2E",
+        "除这项后端 compile-only 门槛外，Code/修复阶段禁止自行执行构建、打包、typecheck、lint、测试、E2E",
         "不得以“验证实现”为由绕过该阶段",
-        "所有测试资产和所有可执行验证仅可在 Review 通过后的 UTest 阶段由 UTest 协议运行",
+        "所有测试资产和行为验证仅可在 Review 通过后的 UTest 阶段由 UTest 协议运行",
+        "CODE_STAGE_COMPILE_COMMAND_GUIDANCE",
         "function workflowAgent",
     ]
     missing = [check for check in checks if check not in content]
@@ -240,7 +241,7 @@ def test_fixed_workflow_entrypoint():
     if "repository_coordinator" in launcher or "coordinatorManaged" in content:
         print("✗ 多仓库路径仍会拆分为 coordinator 子 Workflow")
         return False
-    if "await parallel(lifecycleJobs)" not in content:
+    if "await parallel(Array.from({ length: poolSize }" not in content:
         print("✗ 固定 Workflow 未在内部并行启动 Batch agent")
         return False
     route_start = content.find("start-route-run")
@@ -306,6 +307,16 @@ for (const roots of [["backend", "frontend"], ["../outside"]]) {
     print("✓ Task Runner 使用 worktree 内的 Plan 组件根")
     print("✓ 组件根越界或一个 Batch 绑定多个根会被拒绝")
     print()
+    return True
+
+
+def test_workflow_background_command_results():
+    """后台命令包装不能跳过候选冲突恢复或掩盖执行失败。"""
+    result = run_command(["node", "--test", str(ROOT / "tests" / "test_workflow_command_results.mjs")])
+    print(result["stdout"])
+    if result["returncode"] != 0:
+        print(result["stderr"])
+        return False
     return True
 
 
@@ -751,6 +762,7 @@ const vm = require("vm");
 const source = fs.readFileSync(process.argv[1], "utf8");
 const context = {
   MAX_EMPTY_AGENT_RESPONSE_RETRIES: 2,
+  pluginPath: "/test/plugin",
   usableString: value => typeof value === "string" && value.trim().length > 0,
 };
 let calls = 0;
@@ -826,8 +838,11 @@ def test_skill_integration():
         ("前端 Route 闸门（按 Task 在 Agent 内执行）", "按 Task 执行 Route 闸门"),
         ("taskContract.uiRequired=true", "Task UI 机器事实"),
         ("固定 Code Workflow 启动后禁止调用 `request_user_input`", "Code 阶段无用户确认边界"),
-        ("首次启动固定 Workflow 前", "启动前看板 ID 询问边界"),
-        ("只应调用一次 `request_user_input` 向用户索取看板 ID", "启动前看板 ID 获取"),
+        ("拿到有效 ID 后再进行准入检查", "启动前看板 ID 询问边界"),
+        ("## Code 入口：先获取看板 ID", "Code 入口看板 ID 获取"),
+        ("请填写本次 Code 提交使用的看板 ID", "直接填写看板 ID"),
+        ("缺少 ID 时调用 `request_user_input`", "工具获取看板 ID"),
+        ("通过工具的自由文本输入收集 ID", "自由文本填写看板 ID"),
         ("Workflow 启动后以及恢复同一 Run 时", "启动后不再询问看板 ID"),
     ]
 
@@ -838,6 +853,15 @@ def test_skill_integration():
         else:
             print(f"✗ 缺少 {description}")
             all_passed = False
+
+    card_start = content.find("## Code 入口：先获取看板 ID")
+    route_start = content.find("## 前端 Route 闸门")
+    if not (0 <= card_start < route_start):
+        print("✗ 看板 ID 获取未处于 Code 第一项")
+        all_passed = False
+    if "工具不支持时直接在对话中等待回复" in content:
+        print("✗ 看板 ID 获取仍会退回普通对话")
+        all_passed = False
 
     forbidden_confirmation_rules = [
         "使用任何 `request_user_input` 前",
@@ -875,6 +899,7 @@ def main():
         ("Fixed Workflow Entrypoint", test_fixed_workflow_entrypoint),
         ("Task Workspace Component Root", test_workflow_component_root_binding),
         ("Structured Output Normalization", test_workflow_structured_output_normalization),
+        ("Background Command Results", test_workflow_background_command_results),
         ("Promotion Batch Attribution", test_workflow_promotion_batch_attribution),
         ("Eager Dependent Dispatch", test_workflow_eager_dependent_dispatch),
         ("Stage Recovery Priority", test_workflow_prioritizes_stage_recovery_dispatch),

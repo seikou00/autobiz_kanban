@@ -17,7 +17,7 @@ const MAX_SCHEDULER_CYCLES = 100;
 // another Batch lifecycle is still running. Completion-triggered refreshes
 // remain the fast path; this bounded poll closes the gap when readiness changes
 // outside the worker that currently owns the only active lifecycle.
-const DISPATCH_POLL_INTERVAL_MS = 5 * 60 * 1000;
+const DISPATCH_POLL_INTERVAL_MS = 30 * 60 * 1000;
 // A transport-level empty model response happens before the child can return
 // its command result.  It is neither a Batch verdict nor evidence that the
 // command failed, so give that same child a small, bounded retry budget.
@@ -25,13 +25,11 @@ const DISPATCH_POLL_INTERVAL_MS = 5 * 60 * 1000;
 // command failure after a state-changing operation.
 const MAX_EMPTY_AGENT_RESPONSE_RETRIES = 2;
 // The scheduler is the authority for the per-Batch retry budget (currently
-// two failure admissions).  Keep one extra pass to let the scheduler turn a
+// two failure admissions). Keep one extra pass to let the scheduler turn a
 // legacy retry marker with a zero counter into its explicit exhausted state.
-// The Workflow must keep draining until that budget is consumed or no retry
-// remains; otherwise a retry created by the first final-repair drain is
-// incorrectly left for a manual resume.
+// Final repair keeps draining until that budget is consumed or no retry remains.
 const MAX_FINAL_RETRY_DRAINS = 3;
-const UTEST_STAGE_TIMEOUT_SECONDS = 15 * 60;
+const UTEST_STAGE_TIMEOUT_SECONDS = 30 * 60;
 // Review findings and production defects proven by UTest each receive one
 // targeted repair. A deferred UTest remains explicit evidence and may proceed
 // through an unverified candidate to mandatory final B-E2E.
@@ -225,6 +223,7 @@ const SCHEDULER_RESULT_SCHEMA = {
     retryPendingBatches: { type: "array", items: { type: "string" } },
     blockedBatches: { type: "array", items: { type: "string" } },
     rescheduledRetryBatches: { type: "array", items: { type: "string" } },
+    manualRetryBatches: { type: "array", items: { type: "string" } },
     parallelGroups: { type: "array", items: { type: "array", items: { type: "string" } } },
     allParallelGroups: { type: "array", items: { type: "array", items: { type: "string" } } },
     maxParallel: { type: "number" },
@@ -433,7 +432,25 @@ function unwrap(value) {
   if (value && typeof value === "object" && typeof value.value === "string") return unwrap(value.value);
   if (typeof value === "string") {
     const parsed = parseStructuredOutput(value);
-    return parsed.parsed ? parsed.value : { raw: value, unparsedStructuredOutput: true };
+    return parsed.parsed ? unwrap(parsed.value) : { raw: value, unparsedStructuredOutput: true };
+  }
+  if (value && typeof value === "object" && (
+    Object.prototype.hasOwnProperty.call(value, "final_result")
+    || (value.run_in_background === true && Object.prototype.hasOwnProperty.call(value, "task_id"))
+  )) {
+    // Background-command agents sometimes return the task envelope rather
+    // than stdout itself. Expose the command's status and candidate metadata
+    // before branching, including when either layer is serialized JSON.
+    const result = unwrap(value.final_result);
+    if (!value.final_result || !result || typeof result !== "object" || Array.isArray(result) || Object.keys(result).length === 0) {
+      return { raw: value, unparsedStructuredOutput: true };
+    }
+    // Do not let a successful-looking payload erase an execution failure.
+    // candidate_conflicted may legitimately exit 1; its dedicated recovery
+    // branch runs before requireSuccess and consumes a fresh resolved result.
+    return hasDirectFailureSignal(value) || hasDirectFailureSignal(unwrap(value.failure))
+      ? { ...result, commandExecutionFailure: true, commandExitCode: value.exit_code }
+      : result;
   }
   return value || {};
 }
@@ -445,22 +462,25 @@ function isFailedVerdict(value) {
 
 function isFailedStatus(value) {
   return typeof value === "string"
-    && ["failed", "error", "timeout", "blocked", "needs_resolution"].includes(value.trim().toLowerCase());
+    && ["failed", "error", "timeout", "blocked", "needs_resolution", "candidate_conflicted"].includes(value.trim().toLowerCase());
+}
+
+function hasDirectFailureSignal(candidate) {
+  return Boolean(candidate && (
+    candidate.ok === false
+    || candidate.success === false
+    || candidate.passed === false
+    || candidate.commandExecutionFailure === true
+    || (candidate.exit_code != null && candidate.exit_code !== 0 && candidate.exit_code !== "0")
+    || isFailedVerdict(candidate.verdict)
+    || isFailedStatus(candidate.status)
+  ));
 }
 
 function hasFailureSignal(value) {
   const result = unwrap(value);
   const failure = unwrap(result.failure);
-  return [result, failure].some(candidate => (
-    candidate
-    && (
-      candidate.ok === false
-      || candidate.success === false
-      || candidate.passed === false
-      || isFailedVerdict(candidate.verdict)
-      || isFailedStatus(candidate.status)
-    )
-  ));
+  return [result, failure].some(hasDirectFailureSignal);
 }
 
 function requireSuccess(value, label) {
@@ -734,6 +754,8 @@ const codeWorkspaceArgs = Object.entries(codeWorkspaces)
 // Keep this exact boundary in both implementation prompts, including cowork.
 const CODE_STAGE_EXECUTION_BOUNDARY = "本 Code 执行规则适用于主 Agent、cowork/协作 Agent 以及实现修复 Agent。Code 阶段和修复阶段只允许生产源码、生产配置、迁移和公开接口的最小实现，以及本 Prompt 明确列出的 lease、scheduler、route resolver、task_runner、worktree seal/release 命令。可以只读既有测试理解契约，但在 task_runner.py finish-implementation 成功前，禁止创建、修改或删除测试源码（包括 src/test、test、tests、__tests__）、fixture/mock、测试环境或测试配置。后端 lane 的每个 TASK 在实现或修复生产代码后、finish-implementation 前，必须使用 Bash 在该 TASK 的业务 Worktree 执行项目文档/构建配置指定的 production-only compile 命令；只编译生产代码，不得连带运行测试、打包、typecheck 或 lint。记录精确命令和完整输出；失败时根据真实输出定位根因、修复生产代码并重编，直到通过；编译命令或环境无法使用时保留真实错误并返回失败，禁止假报通过或完成。前端 lane 不执行此新增编译门槛。除这项后端 compile-only 门槛外，Code/修复阶段禁止自行执行构建、打包、typecheck、lint、测试、E2E 或 TASK validation 命令，也禁止为此启动后台进程。包括但不限于 mvn/mvnw（package、verify、test）、Gradle/gradlew（build、assemble、check、test）、npm/pnpm/yarn（build、typecheck、lint、test）、npx/vite/webpack/tsc/vue-tsc/eslint、jest、vitest、pytest；Maven/Gradle 等只允许使用对应的生产 compile-only 目标，不得使用会触发测试或打包的复合目标。所有测试资产和行为验证仅可在 Review 通过后的 UTest 阶段由 UTest 协议运行；不得以“验证实现”为由绕过该阶段。\n";
 
+const CODE_STAGE_COMPILE_COMMAND_GUIDANCE = "编译和环境查询使用前台 Bash；优先将执行工具的 cwd/workdir 设置为当前 TASK 的业务模块目录，也可使用 cd \"<模块目录>\" && <纯编译命令>。guard 支持输出重定向及 head/tail/tee 管道；必须保留完整输出和真实编译退出码，推荐 set -o pipefail && <纯编译命令> 2>&1 | tee \"<编译日志>\"，不要仅凭 tail/head 的最后几行判断通过。允许 mvn -v/--version/--help 等环境查询；禁止附加 test/package/verify 等目标、其他验证命令或后台进程。若 guard 拦截，先用 task_runner.py inspect 核对真实 run 状态、parallelRunId、batchId 和 codeWorkspace；初始实现的 activeStage 可能尚未登记，不能仅凭 none 判定 Code 不在运行。不得切换中立目录绕过 guard，也不得直接修改运行状态 JSON。\n";
+
 function taskWorkspacePath(batchId, batchWorktree, componentRoots) {
   if (!usableString(batchWorktree)) {
     throw new Error(`batch_worktree_missing:${batchId}`);
@@ -817,16 +839,27 @@ try {
 
 const runId = prepared.runId;
 
-async function recoverPendingRetries(scheduler, label) {
+let retryRecoveryInFlight = null;
+async function recoverPendingRetries(scheduler, label, phaseName = "准备") {
   if (!retryPendingBatchesOf(scheduler).length) return scheduler;
+  if (retryRecoveryInFlight) return retryRecoveryInFlight;
   // A normal ensure/resume already performs this transition.  One immediate,
   // explicit retry makes the Workflow resilient to an interrupted lease
   // handoff while still letting the scheduler remain the sole state owner.
-  return requireSchedulerResult(await workflowAgent(
-    `执行 python -X utf8 "${schedulerPath}" resume --workspace "${artifactWorkspace}" --feature "${feature}" --run-id "${runId}"。` +
-    `恢复所有 retry_pending Batch，并在返回前清理其残留 lease；必须原样返回该命令 stdout 的完整 JSON，不得自行概括或重建 batchWorkspaces。`,
-    { label, phase: "准备", schema: SCHEDULER_RESULT_SCHEMA }
-  ), label);
+  const recovery = (async () => {
+    const result = await workflowAgent(
+      `执行 python -X utf8 "${schedulerPath}" resume --workspace "${artifactWorkspace}" --feature "${feature}" --run-id "${runId}"。` +
+      `恢复所有 retry_pending Batch，并在返回前清理其残留 lease；必须原样返回该命令 stdout 的完整 JSON，不得自行概括或重建 batchWorkspaces。`,
+      { label, phase: phaseName, schema: SCHEDULER_RESULT_SCHEMA }
+    );
+    return requireSchedulerResult(result, label);
+  })();
+  retryRecoveryInFlight = recovery;
+  try {
+    return await recovery;
+  } finally {
+    if (retryRecoveryInFlight === recovery) retryRecoveryInFlight = null;
+  }
 }
 
 let initialRetryRecoveryFailure = null;
@@ -844,6 +877,12 @@ let mergeableBatches = (prepared.mergeableBatches || []).filter(usableString);
 let implementationRecoveryBatches = (prepared.implementationRecoveryBatches || []).filter(result => result && usableString(result.batchId));
 let stageRecoveryBatches = (prepared.stageRecoveryBatches || []).filter(result => result && usableString(result.batchId));
 let retryPendingBatches = retryPendingBatchesOf(prepared);
+const retryPriorityBatchIds = new Set(
+  [
+    ...(Array.isArray(prepared.rescheduledRetryBatches) ? prepared.rescheduledRetryBatches : []),
+    ...(Array.isArray(prepared.manualRetryBatches) ? prepared.manualRetryBatches : []),
+  ].filter(isValidBatchId)
+);
 let batchTaskIds = prepared.batchTaskIds || {};
 let batchWorkspaces = prepared.batchWorkspaces || {};
 const batchResults = [];
@@ -1067,6 +1106,9 @@ function applySchedulerState(scheduler) {
   implementationRecoveryBatches = (scheduler.implementationRecoveryBatches || []).filter(result => result && isValidBatchId(result.batchId));
   stageRecoveryBatches = (scheduler.stageRecoveryBatches || []).filter(result => result && isValidBatchId(result.batchId));
   retryPendingBatches = retryPendingBatchesOf(scheduler);
+  for (const batchId of Array.isArray(scheduler.rescheduledRetryBatches) ? scheduler.rescheduledRetryBatches : []) {
+    if (isValidBatchId(batchId)) retryPriorityBatchIds.add(batchId);
+  }
   // Bindings are immutable within a run. Merge a validated snapshot so a
   // scoped future response cannot erase coordinates used by an in-flight
   // Review repair or a newly-unblocked Batch.
@@ -1547,6 +1589,7 @@ async function reworkDeliveryImplementation(recovery) {
   return requireSuccess(await workflowAgent(
     `恢复 Batch ${batchId} 的 implement 阶段；之前的 review/test 失败已使该阶段的旧 evidence 失效。只能在既有原生 worktree "${batchWorktree}"、分支 "${batchBranch}" 内操作。不得调用 request_user_input、要求用户确认或等待用户裁定；按既定契约自动完成最小兼容修复并继续。${repairBrief}` +
     CODE_STAGE_EXECUTION_BOUNDARY +
+    CODE_STAGE_COMPILE_COMMAND_GUIDANCE +
     `依次执行：1) 用 batch_lease_manager.py acquire 获取真实 lease token（workspace="${artifactWorkspace}"、feature="${feature}"、run-id="${runId}"、batch-id="${batchId}"、--ttl-seconds ${timeoutPerBatch}、--lease-guard）。插件在每个携带 token 的 task_runner/worktree_manager 命令边界续租；禁止自行启动后台 heartbeat；随后 mark-batch 为 running；` +
     `2) 先清理陈旧 run，再开始任何修复：对 ${JSON.stringify(taskIds)} 中每个真实 TASK 依次执行 task_runner.py inspect（携带 workspace、feature、task-id、code-workspace）；只要发现 parallelRunId="${runId}" 且状态为 started、in_progress 或 implementation_recording 的旧 run，就先用其 inspect 返回的真实 runId 执行 task_runner.py abort --force-with-changes --abort-why "implementation_rework_stale_run"，并携带 --workspace-ref "${batchWorkspaceRef}"。abort 必须保留 Worktree 未提交改动；每次 abort 后再次 inspect 确认该 TASK 已无活动 run。必须先完成全部陈旧 run 清理，禁止一边清理一边 start 新 TASK；其他 parallelRunId 的活动 run、无法 inspect 的 run 或 abort 失败均不得猜测，立即以 final-status pending 释放 lease 并返回 failed。` +
     `3) 严格按依赖拓扑逐个修复，绝不并行或预启动：每次只处理一个 TASK，先 inspect 当前状态并确认其所有 deps 已为 implemented/done；所有 task_runner.py 调用必须使用 --lease-token <真实 token>、--code-workspace "${taskWorkspace}" 和 --workspace-ref "${batchWorkspaceRef}"。前置 TASK 尚未完成时必须继续完成前置 TASK，禁止尝试 start 当前 TASK。当前 TASK 为 implemented/done 时，读取其真实 latestImplementationEvidenceId，执行 task_runner.py start-task-repair --prior-evidence-id <真实 ID> --parallel-run-id "${runId}" --lease-token <真实 token> --code-workspace "${taskWorkspace}" --workspace-ref "${batchWorkspaceRef}"，记下真实 runId；当前 TASK 为 todo 时执行普通 task_runner.py start（同样携带 parallel-run-id、lease-token、code-workspace、workspace-ref），记下真实 runId。状态仍为 in_progress 时禁止再次 start；应回到步骤 2 处理其陈旧 run。其他状态不得臆造命令，返回 failed。完成当前 TASK 的生产修复后，后端 lane 必须先按本 Prompt 的 Bash compile-only 规则编译通过，再用该真实 runId 执行 finish-implementation；只有 start-task-repair 启动的任务携带 --repair-mode，普通 start 启动的任务禁止携带 --repair-mode。确认 finish 成功且 TASK 已为 implemented/done 后，才可处理其下一个依赖任务。` +
@@ -1656,7 +1699,7 @@ async function validateAndPromoteBatch(batchId, candidateSequence) {
       const builtRaw = unwrap(await workflowAgent(
         `构建 Batch ${batchId} 的独立 Merge Train 候选（候选序号 ${wave}，第 ${attempt} 次）。执行 python -X utf8 "${mergeTrainPath}" build-candidate --workspace "${artifactWorkspace}" --feature "${feature}" --run-id "${runId}" --repository-ref "${repositoryRef}" --wave ${wave} ${batchArgs}。` +
         `这是可能超过 60 秒的 Git 候选构建：若当前 execute 支持 run_in_background，必须只启动一次 execute({command:<上述命令>,run_in_background:true})，保存 task_id 并在同一子 Agent 内反复 task_output（每次可 timeout:120000）直至获得最终退出结果；task_output 的等待超时不是构建失败，禁止重启该命令。若当前为托管前台会话，则只执行一次并等待其最终结果。子 Agent 在 task_output 得到终态前不得结束，否则平台会清理其后台进程。` +
-        `候选创建失败时保留 delivery Worktree 并停止，禁止 rebase 或直接合并主分支。build-candidate 在同一 wave 中只能真正启动一次；只能轮询同一 task_id，不得因本地终端超时或中断再次执行。只返回最终命令 JSON。`,
+        `候选创建失败时保留 delivery Worktree 并停止，禁止 rebase 或直接合并主分支。build-candidate 在同一 wave 中只能真正启动一次；只能轮询同一 task_id，不得因本地终端超时或中断再次执行。只返回最终命令 stdout 的完整 JSON；若工具返回后台任务包装对象，提取 final_result，不得把 command、task_id、exit_code 包装层当作命令结果。status=candidate_conflicted 是可恢复冲突，完整保留 conflictContext 交由本 Workflow 处理。`,
         { label: `build-candidate-${repositoryRef}-${batchId}-${wave}-${attempt}`, phase: "候选验证" }
       ));
 
@@ -1806,6 +1849,7 @@ function implementationPrompt(batchId, batchWorktree, batchBranch, taskIds, batc
   return `在插件创建的原生 Git worktree "${batchWorktree}" 中执行 Batch ${batchId}。Feature=${feature}，runId=${runId}，artifact workspace=${artifactWorkspace}。严格按以下固定顺序执行：\n` +
     `Code Workflow 已获自主执行授权：不得调用 request_user_input、要求用户确认或等待用户裁定。差异按既定 TASK/规格和现有工程模式作最小兼容实现，并作为非阻断 Evidence 记录；流程必须继续。\n` +
     CODE_STAGE_EXECUTION_BOUNDARY +
+    CODE_STAGE_COMPILE_COMMAND_GUIDANCE +
     `1. 执行 cd "${batchWorktree}"（Windows 使用 Set-Location），确认 git rev-parse --show-toplevel 等于该路径、git symbolic-ref --quiet --short HEAD 等于 "${batchBranch}"。禁止 git worktree add/remove、git switch、merge、rebase 或操作其他 checkout。\n` +
     `2. 执行 python -X utf8 "${leasePath}" acquire --workspace "${artifactWorkspace}" --feature "${feature}" --run-id "${runId}" --batch-id "${batchId}" --ttl-seconds ${timeoutPerBatch} --lease-guard；从 JSON 的 lease.ownerToken 保存本 Batch 的 lease token。\n` +
     `3. 将步骤 2 返回的非空 ownerToken 保存为变量，并在后续命令中展开为该真实字符串；命令行中不得出现空字符串、字面量 "LEASE_TOKEN" 或 "<lease-token>"。禁止自行运行 batch_lease_manager.py heartbeat、run_in_background、&、nohup、setsid 或 Start-Process。插件会在每个携带 token 的 task_runner/worktree_manager 命令开始时续租；独立 shell 子进程存活与否不再作为 Batch 失败条件。\n` +
@@ -1982,7 +2026,7 @@ function runnableMergeableBatchIds() {
   ));
 }
 
-function takeNextRunnableLifecycle(claimedBatchIds) {
+function takeNextRunnableLifecycle(claimedBatchIds, runningBatchIds = new Set()) {
   const claimed = claimedBatchIds || new Set();
   const scheduledBatchIds = runnableScheduledBatchIds();
   const fallbackBatchIds = runnableSchedulerFallbackBatchIds();
@@ -1999,57 +2043,65 @@ function takeNextRunnableLifecycle(claimedBatchIds) {
     claimed.add(job.batchId);
     return job;
   };
+  const candidates = [];
 
-  // A sealed delivery or verified dirty implementation worktree is an owned
-  // checkpoint, not a fresh implementation candidate. Resume it before
-  // dispatching newly-ready work so a continuing DAG wave cannot repeatedly
-  // starve interrupted Review/UTest or unsealed implementation recovery.
+  // Keep the established recovery/scheduled/mergeable order for ordinary work,
+  // then move every scheduler-rescheduled retry behind all non-retry candidates.
+  // A sealed delivery or verified dirty implementation worktree remains an
+  // owned checkpoint and is represented by the scheduler's recovery arrays.
   for (const recovery of recoveries) {
     if (mergeableBatchIds.has(recovery.batchId)) continue;
-    const job = claim({
+    candidates.push({
       batchId: recovery.batchId,
       source: "stage_recovery",
       execute: () => runRecoveredBatchLifecycle(recovery),
       fallback: recovery,
     });
-    if (job) return job;
   }
   for (const recovery of implementationRecoveries) {
     if (mergeableBatchIds.has(recovery.batchId)) continue;
-    const job = claim({
+    candidates.push({
       batchId: recovery.batchId,
       source: "implementation_recovery",
       execute: () => runImplementationRecoveryLifecycle(recovery),
       fallback: recovery,
     });
-    if (job) return job;
   }
   for (const batchId of scheduledBatchIds) {
-    const job = claim({
+    candidates.push({
       batchId,
       source: "initial",
       execute: () => runInitialBatchLifecycle(batchId),
     });
-    if (job) return job;
   }
   for (const batchId of fallbackBatchIds) {
-    const job = claim({
+    candidates.push({
       batchId,
       source: "scheduler_snapshot_fallback",
       execute: () => runInitialBatchLifecycle(batchId),
     });
-    if (job) return job;
   }
   for (const batchId of mergeable) {
     if (recoveredBatchIds.has(batchId)) continue;
-    const job = claim({
+    candidates.push({
       batchId,
       source: "merge_candidate",
       execute: () => runMergeableBatchLifecycle(batchId),
     });
-    if (job) return job;
   }
-  return null;
+  const retryPriorities = typeof retryPriorityBatchIds === "undefined" ? null : retryPriorityBatchIds;
+  if (retryPriorities) {
+    for (const job of candidates) {
+      if (retryPriorities.has(job.batchId) && !runningBatchIds.has(job.batchId)) {
+        // A retried Batch has already been claimed during this drain. Release
+        // that claim only after it is again runnable and no worker owns it.
+        claimed.delete(job.batchId);
+      }
+    }
+  }
+  const available = candidates.filter(job => !claimed.has(job.batchId));
+  return claim(available.find(job => !retryPriorities || !retryPriorities.has(job.batchId)))
+    || claim(available[0]);
 }
 
 function canStartLifecycle() {
@@ -2071,6 +2123,7 @@ function dispatchHasPotentialWork(state) {
     || (Array.isArray(state.mergeableBatches) && state.mergeableBatches.length)
     || (Array.isArray(state.implementationRecoveryBatches) && state.implementationRecoveryBatches.length)
     || (Array.isArray(state.stageRecoveryBatches) && state.stageRecoveryBatches.length)
+    || (Array.isArray(state.retryPendingBatches) && state.retryPendingBatches.length)
     || (Number.isInteger(state.activeWorkers) && state.activeWorkers > 0)
   );
 }
@@ -2088,10 +2141,67 @@ function dispatchOccupiedSlots(state, dispatcherState) {
   return Math.max(activeIds.size, reported);
 }
 
+async function refreshSchedulerForDispatch(label) {
+  let state = await readSchedulerState(label, "Batch 阶段");
+  if (!state) return null;
+  const pendingRetriesOf = scheduler => (
+    scheduler && Array.isArray(scheduler.retryPendingBatches)
+      ? scheduler.retryPendingBatches.filter(isValidBatchId)
+      : []
+  );
+
+  let resumePass = 0;
+  while (pendingRetriesOf(state).length) {
+    const pendingBefore = pendingRetriesOf(state);
+    let resumed;
+    try {
+      resumed = await recoverPendingRetries(state, `${label}-resume-retry-pending`, "Batch 阶段");
+    } catch (error) {
+      // A retry recovery error must not keep independent, already-scheduled
+      // work from using the dispatcher. The next scheduler refresh can retry
+      // the recovery while keeping these durable retry markers intact.
+      recordSchedulerFailure(`${label}-resume-retry-pending`, error);
+      return state;
+    }
+    applySchedulerState(resumed);
+    const rescheduled = new Set([
+      ...(Array.isArray(resumed.rescheduledRetryBatches) ? resumed.rescheduledRetryBatches : []),
+      ...normalizeScheduledGroups(resumed.scheduledGroups || []).flat(),
+      ...(resumed.mergeableBatches || []),
+      ...(resumed.implementationRecoveryBatches || []).map(item => item && item.batchId),
+      ...(resumed.stageRecoveryBatches || []).map(item => item && item.batchId),
+    ].filter(isValidBatchId));
+    for (const batchId of rescheduled) quarantinedBatchIds.delete(batchId);
+
+    // Re-read after resume so a retry marker written concurrently with that
+    // resume is picked up before the worker decides the queue is drained.
+    state = await readSchedulerState(`${label}-after-retry-resume-${++resumePass}`, "Batch 阶段");
+    if (!state) return null;
+    const stillPending = pendingRetriesOf(state);
+    const madeProgress = pendingBefore.some(batchId => !stillPending.includes(batchId))
+      || stillPending.some(batchId => !pendingBefore.includes(batchId));
+    if (!madeProgress) break;
+  }
+  return state;
+}
+
 async function runDispatchWorker(workerIndex, claimedBatchIds, drainLabel, dispatcherState) {
   let idlePolls = 0;
   const maxIdlePolls = Math.ceil(((timeoutPerBatch + 60) * 1000) / DISPATCH_POLL_INTERVAL_MS);
   for (;;) {
+    // Resume retry-pending work as soon as it is visible to the drain. The
+    // candidate selector keeps these retries behind every available non-retry
+    // lifecycle, so recovery does not delay independent work.
+    const pendingRetryIds = lastScheduler && Array.isArray(lastScheduler.retryPendingBatches)
+      ? lastScheduler.retryPendingBatches.filter(isValidBatchId)
+      : [];
+    if (pendingRetryIds.length) {
+      const refreshed = await refreshSchedulerForDispatch(
+        `${drainLabel}-retry-pending-${workerIndex}-${schedulerCycles}`
+      );
+      if (!refreshed && dispatcherState.active === 0) return;
+    }
+
     // Recovery and merge candidates share the same worker pool as fresh
     // implementation grants. Enforce the run-wide limit here as well, since
     // their arrays are recovery candidates rather than scheduler reservations.
@@ -2099,9 +2209,8 @@ async function runDispatchWorker(workerIndex, claimedBatchIds, drainLabel, dispa
       if (dispatcherState.active === 0 && lastScheduler && lastScheduler.activeWorkers === 0) return;
       await new Promise(resolve => setTimeout(resolve, DISPATCH_POLL_INTERVAL_MS));
       idlePolls += 1;
-      const refreshed = await readSchedulerState(
-        `${drainLabel}-capacity-poll-${workerIndex}-${schedulerCycles}`,
-        "Batch 阶段"
+      const refreshed = await refreshSchedulerForDispatch(
+        `${drainLabel}-capacity-poll-${workerIndex}-${schedulerCycles}`
       );
       if (!refreshed && dispatcherState.active === 0) return;
       if (idlePolls > maxIdlePolls) {
@@ -2117,7 +2226,7 @@ async function runDispatchWorker(workerIndex, claimedBatchIds, drainLabel, dispa
     }
     // Claim synchronously from the latest shared snapshot before awaiting any
     // tool call. Other worker callbacks therefore cannot take the same Batch.
-    const job = takeNextRunnableLifecycle(claimedBatchIds);
+    const job = takeNextRunnableLifecycle(claimedBatchIds, dispatcherState.runningBatchIds);
     if (job) {
       idlePolls = 0;
       if (!canStartLifecycle()) return;
@@ -2145,18 +2254,16 @@ async function runDispatchWorker(workerIndex, claimedBatchIds, drainLabel, dispa
       // Every outcome, including retry_pending, triggers an immediate refresh.
       // A null result from a real scheduler error blocks new dispatch until a
       // later successful poll; it never causes us to reuse stale grants.
-      const state = await readSchedulerState(
-        `${drainLabel}-after-batch-${job.batchId}-${schedulerCycles}-worker-${workerIndex}`,
-        "Batch 阶段"
+      const state = await refreshSchedulerForDispatch(
+        `${drainLabel}-after-batch-${job.batchId}-${schedulerCycles}-worker-${workerIndex}`
       );
       if (state && state.schedulerSnapshotFallback === true) {
         schedulerFallbackConsumed.add(job.batchId);
       }
       if (!state) {
         await new Promise(resolve => setTimeout(resolve, DISPATCH_POLL_INTERVAL_MS));
-        const recovered = await readSchedulerState(
-          `${drainLabel}-worker-${workerIndex}-scheduler-retry`,
-          "Batch 阶段"
+        const recovered = await refreshSchedulerForDispatch(
+          `${drainLabel}-worker-${workerIndex}-scheduler-retry`
         );
         if (!recovered && dispatcherState.active === 0) return;
       }
@@ -2165,16 +2272,20 @@ async function runDispatchWorker(workerIndex, claimedBatchIds, drainLabel, dispa
 
     // Other workers may still be running while this worker has no assignment.
     // Keep polling so newly eligible work is dispatched without a completion
-    // barrier. If no worker is active and the scheduler reports no candidate,
-    // the pool is drained and this worker can exit.
+    // barrier. A retry-pending marker also keeps the worker alive until the
+    // retry recovery path has had a chance to reschedule it.
     const snapshot = lastScheduler;
     if (dispatcherState.active === 0 && !dispatchHasPotentialWork(snapshot)) return;
-    if (dispatcherState.active === 0 && snapshot && snapshot.activeWorkers === 0) return;
+    if (
+      dispatcherState.active === 0
+      && snapshot
+      && snapshot.activeWorkers === 0
+      && (!Array.isArray(snapshot.retryPendingBatches) || snapshot.retryPendingBatches.length === 0)
+    ) return;
     await new Promise(resolve => setTimeout(resolve, DISPATCH_POLL_INTERVAL_MS));
     idlePolls += 1;
-    const state = await readSchedulerState(
-      `${drainLabel}-poll-${workerIndex}-${schedulerCycles}`,
-      "Batch 阶段"
+    const state = await refreshSchedulerForDispatch(
+      `${drainLabel}-poll-${workerIndex}-${schedulerCycles}`
     );
     if (!state && dispatcherState.active === 0) return;
     if (idlePolls > maxIdlePolls) {
@@ -2473,7 +2584,7 @@ async function attemptFinalCandidateRepair(record) {
       `只可处理该既有候选；不得创建新 Worktree、修改 main 或继续其他 Batch。无法自动解决时保留候选和冲突上下文。只返回 JSON。`,
       { label: `final-repair-candidate-${record.repositoryRef}-${record.wave}`, phase: "最终修复与报告" }
     ));
-    if (!resolved || resolved.status !== "built" || resolved.success === false) {
+    if (!resolved || resolved.status !== "built" || resolved.success === false || hasFailureSignal(resolved)) {
       finalRepairResults.push({
         kind: "resolve_candidate",
         repositoryRef: record.repositoryRef,
@@ -2611,9 +2722,9 @@ async function runFinalRepairAndReport() {
 await cleanupMergedWorktrees([], "recover-merged-worktree-cleanup");
 applySchedulerState(prepared);
 
-// First drain every currently runnable branch without automatically resuming
-// failed work.  This lets siblings and their downstream waves finish even when
-// one model call, worktree, or merge candidate is unhealthy.
+// Drain every currently runnable branch, including retry-pending Batches.
+// Retry candidates stay behind all available non-retry work so independent
+// branches and their newly-ready downstream waves get dispatched first.
 await drainRunnableLifecycles("drain");
 
 const finalScheduler = await runFinalRepairAndReport();
