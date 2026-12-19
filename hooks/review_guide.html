@@ -1,0 +1,361 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src 'unsafe-inline'; base-uri 'none'; form-action 'none'">
+<title>代码检视</title>
+<style>
+:root{color-scheme:light dark;--paper:#fff;--bg:#f3f6f6;--ink:#18292c;--muted:#56686e;--line:#d9e2e3;--a:#086a63;--wash:#e4f4ee;--hot:#a53e17;--warm:#fff0df;--plus:#dcf5e7;--minus:#ffe5df;--blue:#225b9c;--code:Consolas,"SFMono-Regular",monospace}
+@media(prefers-color-scheme:dark){:root{--paper:#1b252a;--bg:#12191c;--ink:#e7eff0;--muted:#a2b3b9;--line:#36444b;--a:#78dfc4;--wash:#153c36;--hot:#ffc185;--warm:#4b3020;--plus:#153c2e;--minus:#492729;--blue:#8fbeff}}
+*{box-sizing:border-box}
+body{background:var(--bg);color:var(--ink);font:14px/1.6 system-ui,"Microsoft YaHei",sans-serif;margin:0;overflow-wrap:anywhere}
+main{max-width:1420px;margin:auto;padding:20px clamp(12px,3vw,42px) 48px}
+button,textarea,input,select{font:inherit;color:inherit;accent-color:var(--a)}
+select{max-width:min(100%,320px);border:1px solid var(--line);border-radius:7px;padding:6px 8px;background:var(--paper)}
+button,summary,label{cursor:pointer}
+button{background:var(--paper);border:1px solid var(--line);border-radius:8px;padding:7px 13px;line-height:1.5;white-space:normal;overflow-wrap:anywhere}
+button:hover,button:focus-visible{border-color:var(--a)}
+button:disabled{opacity:.48;cursor:default}
+button[aria-pressed=true]{background:var(--wash);color:var(--a);border-color:var(--a);font-weight:600}
+h1,h2,h3,p{margin:0}
+h1{font-size:clamp(22px,3vw,30px);letter-spacing:-.5px;line-height:1.3}
+h2{font-size:19px;line-height:1.5}
+h3{font-size:15px}
+code,.mono{font:13px/1.6 var(--code)}
+a{color:var(--a)}
+.muted,small{color:var(--muted)}
+small{font-size:12px}
+.row,header,.bar,.split{display:flex;gap:9px;align-items:center;flex-wrap:wrap}
+header,.split{justify-content:space-between}
+header{padding:0 0 14px;margin-bottom:19px;border-bottom:1px solid var(--line)}
+.brand{display:inline-flex;gap:9px;align-items:center;font-weight:650;letter-spacing:.6px}
+.brand b{color:var(--paper);background:var(--a);border-radius:8px;width:29px;text-align:center;font:700 18px/29px var(--code)}
+.flag{display:inline-flex;align-items:center;gap:5px;color:var(--a);background:var(--wash);border-radius:5px;font-size:12px;padding:3px 8px;font-weight:600}
+.flag[data-level="0"],.warning{background:var(--warm);color:var(--hot)}
+.flag[data-level="2"]{background:var(--bg);color:var(--muted)}
+#goal{max-width:760px;margin-top:5px}
+.box{border:1px solid var(--line);border-radius:13px;background:var(--paper);min-width:0}
+#map{padding:16px 18px;margin-top:19px}
+#graph{display:flex;align-items:center;flex-wrap:wrap;gap:9px;margin-top:13px}
+#graph button{text-align:left;max-width:100%;flex:1 1 120px;min-width:min(120px,100%);padding:10px 12px}
+#graph button small{display:block;font-weight:400}
+#graph .step{color:var(--a);font:600 12px var(--code);margin-right:6px}
+#graph .edge{color:var(--muted)}
+#graph.relations{display:grid;grid-template-columns:1fr}
+#lanes{display:grid;gap:6px;margin-top:14px}
+#lanes span{border:1px solid var(--line);background:var(--bg);padding:5px 3px;text-align:center;border-radius:6px;font-weight:600}
+#graph.timeline{display:block;margin-top:0}
+#graph .message{display:grid;align-items:center;min-height:52px;width:100%;padding:0;position:relative;border:0}
+#graph .message:hover{background:var(--wash)}
+#graph .message[aria-pressed=true]{box-shadow:inset 3px 0 var(--a)}
+.lifeline{grid-row:1;height:100%;width:1px;border-left:1px dashed var(--muted);justify-self:center;opacity:.6}
+.message .arrow{grid-row:1;text-align:center;position:relative;z-index:1;border-bottom:1.5px solid var(--a);margin:6px 0 12px;padding:2px 6px;font-size:13px}
+.message .arrow:after{position:absolute;content:"";bottom:-4px;right:0;width:7px;height:7px;transform:rotate(45deg);border-right:1.5px solid var(--a);border-top:1.5px solid var(--a)}
+.message .back:after{left:0;right:auto;transform:rotate(-135deg)}
+.message .arrow span{background:var(--paper);padding-inline:3px}
+.message:hover .arrow span,.message[aria-pressed=true] .arrow span{background:var(--wash)}
+#graph .relation{display:grid;grid-template-columns:minmax(0,1fr) minmax(100px,1.3fr) minmax(0,1fr);align-items:center;text-align:center;gap:12px}
+.entity{font-weight:600;padding:4px}
+.relation .line{font-size:12px;border-bottom:1px dashed var(--a);position:relative;padding-bottom:4px}
+.relation .line:after{position:absolute;content:"";bottom:-4px;right:1px;width:7px;height:7px;transform:rotate(45deg);border-right:1px solid var(--a);border-top:1px solid var(--a)}
+.relation.state .entity{border:1px solid var(--line);border-radius:30px}
+.relation.class .entity,.relation.er .entity{border:1px solid var(--line);font:13px var(--code);padding:8px 3px}
+.bar{margin:17px 0 12px}
+.bar label{display:flex;align-items:center;gap:6px;padding:4px 0}
+input[type=checkbox]{height:16px;width:16px;margin:0}
+#progress{margin-left:auto}
+.layout{display:grid;grid-template-columns:minmax(250px,29%) minmax(0,1fr);gap:16px;align-items:start}
+nav{padding:8px;max-height:80vh;overflow:auto}
+nav button{width:100%;display:block;text-align:left;border-color:transparent;margin-bottom:4px;padding:10px 11px}
+nav button small{display:block;margin-top:6px;font-weight:400}
+nav button .title{margin-top:6px;display:block;font-size:14px}
+nav details{padding:7px}
+nav summary{padding:7px;color:var(--muted)}
+#detail{padding:19px}
+#detail h2{margin:12px 0 6px}
+#detail p{margin:6px 0}
+.pair{display:grid;gap:10px;grid-template-columns:1fr 1fr;margin:12px 0}
+.pair div{border-radius:7px;padding:10px 12px;background:var(--bg)}
+.pair div+div{background:var(--wash)}
+.pair b{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.diff{border:1px solid var(--line);border-radius:9px;overflow:hidden;margin:14px 0}
+.path{padding:9px 12px;background:var(--bg);border-bottom:1px solid var(--line);font:13px/1.6 var(--code)}
+.diffbody{max-height:450px;overflow:auto;font:13px/1.55 var(--code);tab-size:4}
+.code{display:grid;grid-template-columns:3.4em 3.4em 1.5em minmax(0,1fr);padding:1px 8px 1px 0}
+.code span{color:var(--muted);text-align:right;padding-right:8px;user-select:none}
+.code div{white-space:pre-wrap}
+.add{background:var(--plus)}.remove{background:var(--minus)}
+.hit{box-shadow:inset 4px 0 var(--a);font-weight:bold}
+.hunk{font-size:12px;color:var(--blue);background:var(--bg);padding:3px 11px}
+.warning{padding:8px 12px;border-radius:6px;margin:8px 0}
+.check{padding:12px 0;border-top:1px solid var(--line)}
+.check p{margin-top:5px}
+#proof{padding:13px 18px;margin-top:14px}
+#proof summary{font-weight:600}
+#proof>div{margin-top:11px}
+textarea{border:1px solid var(--line);background:var(--paper);border-radius:7px;padding:8px 10px;width:100%;resize:vertical;margin:8px 0}
+.primary{background:var(--a);color:var(--paper);border-color:var(--a)}
+#storage{font-size:12px;color:var(--hot)}
+#empty{margin:10px 0;padding:20px}
+[hidden]{display:none!important}
+@media(max-width:760px){
+.layout{grid-template-columns:minmax(0,1fr)}nav{max-height:235px}
+#detail,#map{padding:13px}.pair{grid-template-columns:1fr}
+#graph button{flex-basis:100%}#graph .edge{display:none}
+#graph .relation{gap:4px;padding-inline:4px;font-size:12px;grid-template-columns:1fr 1fr 1fr}
+.code{grid-template-columns:2.7em 2.7em 1em minmax(0,1fr);font-size:12px}
+#progress{margin-left:0}
+}
+</style>
+</head>
+<body>
+<main>
+<header><div class="brand"><b>↳</b>AutoBiz　/　代码检视</div>
+<div class="row"><span id="mode" class="muted"></span><span id="phase" class="flag"></span><a href="INDEX.md">Markdown</a></div></header>
+<div class="split"><h1 id="name"></h1><div class="muted" id="counts"></div></div>
+<p id="goal" class="muted"></p>
+<div id="messages" role="status"></div>
+<section class="box" id="map"><div class="split"><h3 id="scene"></h3><small id="legend"></small></div>
+<div id="lanes" hidden></div>
+<div id="graph" aria-label="可选择的检视节点"></div></section>
+<div class="bar" id="controls">
+<select id="unit" aria-label="按组件或任务筛选"><option value="">全部范围</option></select>
+<label><input id="fresh" type="checkbox">只看上次打开后的变化</label>
+<label><input id="unread" type="checkbox">只看未读</label>
+<span id="progress" class="muted"></span></div>
+<div id="storage" role="status"></div>
+<section class="layout" id="layout"><nav class="box" id="list" aria-label="检视清单"></nav>
+<article class="box" id="detail"></article></section>
+<div class="box" id="empty" hidden></div>
+<details class="box" id="proof"><summary>验收依据与验证记录</summary><div id="units"></div></details>
+</main>
+<script>
+"use strict";
+const report=/*REVIEW_DATA*/;
+const $=id=>document.getElementById(id);
+const node=(tag,value="",cls="")=>{
+ const el=document.createElement(tag);
+ if(cls)el.className=cls;
+ el.textContent=value;
+ return el;
+};
+const add=(parent,tag,value,cls)=>parent.appendChild(node(tag,value,cls));
+const button=(title,fn,cls="")=>{
+ const el=node("button",title,cls);
+ el.type="button";el.addEventListener("click",fn);return el;
+};
+const {items,files,units}=report;
+const labels=["优先检视","建议检视","其他改动"];
+const diagrams={flow:"流程图",state:"状态图",sequence:"时序图",class:"类图",er:"实体关系图"};
+const storeKey="autobiz.review."+report.scope;
+let session={};
+function memoryOnly(){$("storage").textContent="浏览器未开放本地存储，已看标记只在本页有效。"}
+try{session=JSON.parse(localStorage.getItem(storeKey))||{}}catch{memoryOnly()}
+const keys=items.map(i=>i.key);
+const previous=new Set(Array.isArray(session.current)?session.current:[]);
+const seen=new Set(Array.isArray(session.seen)?session.seen:[]);
+const fresh=new Set(keys.filter(k=>!previous.has(k)));
+function save(){
+ try{localStorage.setItem(storeKey,JSON.stringify({current:keys,seen:keys.filter(k=>seen.has(k))}))}catch{memoryOnly()}
+}
+if(report.scope)save();
+const drafts=new Map();
+let chosen=items[0];
+const file=i=>files[i.file];
+const position=i=>i.line?(i.side==="old"?"旧":"新")+" L"+i.line:"文件级";
+const locationOf=i=>file(i).repo+" / "+file(i).path+" · "+position(i);
+const priority=i=>{
+ const flag=node("span",labels[i.level],"flag");flag.dataset.level=i.level;return flag;
+};
+const visible=()=>items.filter(i=>(!$("fresh").checked||fresh.has(i.key))&&(!$("unread").checked||!seen.has(i.key))
+ &&(!$("unit").value||file(i).units.includes($("unit").value)));
+function evidence(box,u){
+ const block=add(box,"div","","check");
+ add(block,"h3",[u.batch,u.id,u.title===u.id?"":u.title,u.status].filter(Boolean).join(" · "));
+ add(block,"p",u.checks.join("　/　"));
+ for(const [k,title] of [["refs","依据"],["dependsOn","依赖"],["tests","计划验证"],["supporting","复用依据"],["review","复核"],["evidence","记录"],["receipt","回执"],["head","比较起点"]]){
+  const val=u[k];
+  if(val&&val.length)add(block,"p",title+"　"+(Array.isArray(val)?val.join(" / "):val),"muted");
+ }
+}
+function pick(i){chosen=i;render()}
+function timeline(box,group,names){
+ const lanes=$("lanes");
+ lanes.hidden=false;
+ lanes.style.gridTemplateColumns="repeat("+names.length+",minmax(0,1fr))";
+ for(const name of names)add(lanes,"span",name);
+ box.className="timeline";
+ group.forEach(i=>{
+  const b=button("",()=>pick(i),"message");
+  b.style.gridTemplateColumns="repeat("+2*names.length+",minmax(0,1fr))";
+  b.setAttribute("aria-pressed",String(i===chosen));
+  b.setAttribute("aria-label",i.from+" → "+i.to+" · "+(i.relation||i.label));
+  names.forEach((_,n)=>{add(b,"span","","lifeline").style.gridColumn=(2*n+1)+" / span 2"});
+  const a=names.indexOf(i.from)*2+2,z=names.indexOf(i.to)*2+2;
+  const arrow=add(b,"span","","arrow"+(a>z?" back":""));
+  arrow.style.gridColumn=Math.min(a,z)+" / "+Math.max(a,z);
+  add(arrow,"span",i.number+" · "+(i.relation||i.label));
+  box.append(b);
+ });
+}
+function graph(rows){
+ const box=$("graph");box.replaceChildren();
+ $("lanes").replaceChildren();$("lanes").hidden=true;
+ const members=rows.filter(i=>i.scene===chosen.scene&&i.diagram===chosen.diagram).sort((a,b)=>a.order-b.order);
+ const range=Math.floor(members.indexOf(chosen)/7)*7;
+ const group=members.slice(range,range+7);
+ const linked=group.some(i=>i.from);
+ $("scene").textContent=(chosen.scene||"业务变化")+" · "+(linked?diagrams[chosen.diagram]:"阅读顺序");
+ $("legend").textContent=linked?"AI 整理的关系 · 请对照实现确认":"按编号阅读 · 连线不代表调用";
+ if(chosen.diagram==="sequence"&&group.every(i=>i.from&&i.to&&i.from!==i.to)){
+  const names=[...new Set(group.flatMap(i=>[i.from,i.to]))];
+  if(box.clientWidth/names.length>=116){timeline(box,group,names);return}
+ }
+ box.className=linked?"relations":"";
+ group.forEach((i,n)=>{
+  if(n&&!linked)add(box,"span","→","edge");
+  const b=button("",()=>pick(i));
+  b.setAttribute("aria-pressed",String(i===chosen));
+  if(i.from){
+   b.className="relation "+i.diagram;
+   add(b,"span",i.from,"entity");
+   add(b,"span",i.number+" · "+(i.relation||i.label)+(i.cardinality?" "+i.cardinality:""),"line");
+   add(b,"span",i.to,"entity");
+  }else{
+   add(b,"span",String(i.number).padStart(2,"0"),"step");
+   add(b,"span",i.label);
+   add(b,"small",file(i).path.split("/").pop());
+  }
+  box.append(b);
+ });
+}
+function diff(parent,i){
+ const f=file(i),box=add(parent,"div","","diff");
+ add(box,"div",[f.kind,f.oldPath?f.oldPath+" →":"",locationOf(i)].filter(Boolean).join(" · "),"path");
+ if(f.reason)add(box,"div",f.reason,"warning");
+ const content=add(box,"div","","diffbody");
+ let focus;
+ for(const hunk of f.hunks){
+  const start=hunk[0];add(content,"div","@@ 旧 "+(start[0]||"—")+"　新 "+(start[1]||"—"),"hunk");
+  for(const [old,next,text] of hunk){
+   const row=add(content,"div","","code"+(!old?" add":!next?" remove":""));
+   add(row,"span",old||"");add(row,"span",next||"");
+   add(row,"span",!old?"+":!next?"−":" ");
+   add(row,"div",text);
+   if(i.line&&(i.side==="old"?old:next)===i.line){row.classList.add("hit");focus=row}
+  }
+ }
+ if(focus)content.scrollTop=focus.getBoundingClientRect().top-content.getBoundingClientRect().top-66;
+}
+function feedback(box,i){
+ const f=file(i);
+ const label=add(box,"label","复核意见");
+ const input=add(label,"textarea");input.rows=2;input.placeholder="可选，补充你希望 AI 核对的边界条件";
+ input.value=drafts.get(i.key)||"";
+ input.oninput=()=>drafts.set(i.key,input.value);
+ const controls=add(box,"div","","row");
+ const copy=button("复制复核请求",async()=>{
+  const text=["请先核实以下问题并给出证据，等待确认后再修改。",report.feature+" · "+report.mode,
+   locationOf(i),f.units.join(" / "),"版本 "+f.version,i.question,i.trigger,i.impact,input.value].filter(Boolean).join("\n");
+  try{await navigator.clipboard.writeText(text);status.textContent="已复制"}
+  catch{
+   fallback.hidden=false;fallback.value=text;fallback.focus();fallback.select();
+   status.textContent="请手动复制选中的文字";
+  }
+ },"primary");
+ controls.append(copy);
+ const status=add(controls,"small");status.setAttribute("role","status");
+ const fallback=add(box,"textarea");fallback.readOnly=true;fallback.hidden=true;fallback.rows=5;
+ fallback.setAttribute("aria-label","待复制的复核请求");
+}
+function detail(rows){
+ const i=chosen,f=file(i),box=$("detail");box.replaceChildren();
+ const bar=add(box,"div","","split"),meta=add(bar,"div","","row");
+ meta.append(priority(i));add(meta,"small",i.source+" · "+i.label);
+ const controls=add(bar,"div","","row");
+ const index=rows.indexOf(i);
+ const back=button("← 上一处",()=>pick(rows[index-1])),next=button("下一处 →",()=>pick(rows[index+1]));
+ back.disabled=!index;next.disabled=index===rows.length-1;
+ const read=button(seen.has(i.key)?"✓ 已看":"标为已看",()=>{
+  if(seen.has(i.key))seen.delete(i.key);else seen.add(i.key);
+  save();render();
+ });
+ read.setAttribute("aria-pressed",String(seen.has(i.key)));
+ controls.append(back,next,read);
+ add(box,"h2",i.question);
+ if(i.before){
+  const pair=add(box,"div","","pair");
+  for(const [key,label] of [["before","改前"],["after","改后"]]){
+   const part=add(pair,"div");add(part,"b",label);add(part,"span",i[key]);
+  }
+ }else add(box,"p","尚无业务说明，请核对实际差异和验收依据。","muted");
+ for(const [key,label] of [["trigger","触发"],["impact","影响"],["ref","依据"]]){
+  if(i[key])add(box,"p",label+"　"+i[key]);
+ }
+ if(f.fixChange)add(box,"p","本次修复涉及此文件。","muted");
+ diff(box,i);
+ for(const u of units.filter(u=>f.units.includes(u.id))){
+  const proof=add(box,"details","","check");
+  add(proof,"summary",[u.batch,u.id,...u.checks].filter(Boolean).join(" · "));
+  evidence(proof,u);
+ }
+ feedback(box,i);
+}
+function render(){
+ const rows=visible();
+ if(!rows.includes(chosen))chosen=rows[0];
+ $("progress").textContent=keys.filter(k=>seen.has(k)).length+" / "+keys.length+" 已看　·　"+fresh.size+" 处新增或变化";
+ $("map").hidden=!chosen;$("layout").hidden=!chosen;$("empty").hidden=!!chosen;
+ if(!chosen){
+  $("empty").textContent=items.length?"当前筛选下没有待看内容。":"暂无可展示的净变化。";
+  return;
+ }
+ graph(rows);
+ const list=$("list");list.replaceChildren();
+ let others;
+ for(const i of rows){
+  if(i.level===2&&!others){
+   others=add(list,"details");others.open=chosen.level===2;
+   add(others,"summary","其他改动 · "+rows.filter(r=>r.level===2).length);
+  }
+  const b=button("",()=>pick(i));
+  b.setAttribute("aria-pressed",String(i===chosen));
+  const mark=add(b,"div","","row");mark.append(priority(i));
+  add(mark,"small","#"+i.number+(seen.has(i.key)?"　✓ 已看":fresh.has(i.key)?"　新":""));
+  add(b,"span",i.question,"title");
+  add(b,"small",locationOf(i));
+  (i.level===2?others:list).append(b);
+ }
+ const active=list.querySelector('[aria-pressed="true"]');
+ if(active){
+  const top=active.getBoundingClientRect().top-list.getBoundingClientRect().top;
+  if(top<0||top+active.offsetHeight>list.clientHeight)list.scrollTop+=top-7;
+ }
+ detail(rows);
+}
+document.title=report.feature+" · 代码检视";
+$("name").textContent=report.feature;
+$("mode").textContent=report.mode==="lite-v1"?"精简版":report.mode==="standard"?"全流程版":"历史检视";
+$("phase").textContent=report.phase;
+$("counts").textContent=files.length+" 个文件　·　"+items.filter(i=>i.level===0).length+" 处优先检视";
+$("goal").textContent=report.goal||units[0]?.title||"";
+for(const message of report.warnings)add($("messages"),"div",message,"warning");
+if(report.fix)add($("units"),"p","修复记录　"+report.fix);
+if(report.review)add($("units"),"p","自审　"+report.review);
+for(const c of report.criteria)add($("units"),"p",c);
+for(const u of units){
+ evidence($("units"),u);
+ if(files.some(f=>f.units.includes(u.id))){
+  add($("unit"),"option",[u.batch,u.id,u.batch?u.title:""].filter(Boolean).join(" · ")).value=u.id;
+ }
+}
+$("unit").hidden=$("unit").options.length<3;
+add($("units"),"p","命令结果只说明对应检查的执行情况，业务行为需要匹配的验证证据。","muted");
+$("proof").open=!items.length;
+$("fresh").onchange=render;$("unread").onchange=render;$("unit").onchange=render;
+window.addEventListener("resize",()=>{if(chosen)graph(visible())});
+render();
+</script>
+</body>
+</html>

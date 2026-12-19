@@ -906,6 +906,7 @@ def main(argv: list[str] | None = None) -> int:
     if bool(command) != (args.action == "verify"):
         parser.error("verify requires -- <cmd ...>")
     args.argv = command
+    base = None
     try:
         workspace, feature = resolve_workspace(args.workspace), resolve_feature(args.feature)
         with runtime_lock(workspace, feature):
@@ -924,10 +925,17 @@ def main(argv: list[str] | None = None) -> int:
                     if active and any(repo["root"] in roots for repo in fix_repositories(active).values()):
                         raise LiteError("batch_fix_checkout_busy")
             result = _dispatch(args, base, record)
+        if args.action in {"begin", "verify", "summarize"}:
+            from hooks.review_events import update_guide
+            update_guide(workspace, feature)
         ok = result.get("exitCode", 0) == 0
         print(json.dumps({"ok": ok, **result}, ensure_ascii=True))
         return 0 if ok else 1
     except (ValueError, KeyError, OSError, WriterError, subprocess.SubprocessError) as exc:
+        if (args.action in {"begin", "verify", "summarize"} and base is not None
+                and (base / "review-guide").is_dir()):
+            from hooks.review_events import update_guide
+            update_guide(workspace, feature)
         print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=True))
         return 1
 

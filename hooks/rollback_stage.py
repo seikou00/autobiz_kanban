@@ -1660,7 +1660,11 @@ def execute_stage_rollback(plan: RollbackPlan) -> RollbackResult:
                 current = load_state_json_records_result(plan.workspace)
                 if current.records != plan.old_records or current.raw_records != plan.raw_records:
                     return RollbackResult(ok=False, plan=plan, errors=("Lite 状态已变化，请重新预览回退。",))
-            return _execute_stage_rollback_locked(plan)
+            result = _execute_stage_rollback_locked(plan)
+        if result.ok and (plan.code_in_scope or plan.target_node_id in {"lite.plan", "lite.code"}):
+            from hooks.review_events import update_guide
+            update_guide(plan.workspace, plan.feature, rollback=True)
+        return result
     except (OSError, ValueError) as exc:
         return RollbackResult(ok=False, plan=plan, errors=(str(exc),))
 

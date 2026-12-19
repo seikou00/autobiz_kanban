@@ -112,6 +112,8 @@ def protected_path(raw_path):
     if PROTECTED_DRAFT_MARKER in candidate.as_posix():
         return True
     if all(part in candidate_parts for part in (".autobizdevops", "features")):
+        if "review-guide" in candidate_parts:
+            return True
         if candidate.name in PROTECTED_ROOT_FILES | PROTECTED_EVIDENCE_FILES:
             return True
     if workspace is not None and candidate == workspace / ".autobizdevops" / "state.json":
@@ -278,6 +280,8 @@ def _words(command):
 def _mentions_protected_artifact(command):
     markers = PROTECTED_ROOT_FILES | PROTECTED_RUNTIME_FILES | PROTECTED_EVIDENCE_FILES | PROTECTED_STATE_FILES
     normalized = command.replace("\\", "/")
+    if "/review-guide/" in normalized.lower() and ".autobizdevops/" in normalized.lower():
+        return True
     if ".runtime/lite.json" in normalized or ".lite-locks/" in normalized or ".batch-fix-" in normalized or ".fix-repo-locks/" in normalized:
         return True
     return "/batch-fixes/" in normalized or "code-dialogues.json" in normalized or "code-dialogues.lock" in normalized or "/frontend-verification/" in normalized or "/frontend-route/" in normalized or "/.engineering/" in normalized or (".parallel-runs/" in normalized and any(

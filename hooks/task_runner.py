@@ -3066,6 +3066,17 @@ def _run_batch_fix_task(args: argparse.Namespace) -> int:
 
 def main(argv: list[str] | None = None) -> int:
     args = build_parser().parse_args(argv)
+    result = _dispatch_task_command(args)
+    if (result == 0 and args.command in {"next-code-batch", "start", "start-task-repair",
+                                         "finish-implementation", "finish-code-batch"}
+            and not getattr(args, "fix_id", None) and not getattr(args, "parallel_run_id", None)
+            and os.environ.get("SESSION_ID")):
+        from hooks.review_events import update_guide
+        update_guide(args.workspace, args.feature)
+    return result
+
+
+def _dispatch_task_command(args: argparse.Namespace) -> int:
     if getattr(args, "fix_id", None):
         return _run_batch_fix_task(args)
     if hasattr(args, "task_id"):

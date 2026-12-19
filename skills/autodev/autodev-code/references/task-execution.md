@@ -8,7 +8,8 @@
 2. 用 `task_runner.py start --task-id <TASK> --code-workspace <checkout>` 开工。已有活动 Run 时先用同一 Runner 的 `inspect`，恢复本 TASK 的真实 Run ID。源码使用普通文件工具修改。
 3. 后端根据 `productionCompileRequired` 判断：编译型后端在同一 checkout 的实际模块目录运行生产编译，按下文登记；纯 Python 等非编译型后端（`productionCompileRequired=false`）跳过编译直接调用 `finish-implementation`。前端按现有回检脚本验证当前源码。禁止补跑 UTest/E2E 或生成测试资产。
 4. 用 `task_runner.py finish-implementation --task-id <TASK> --code-workspace <checkout> --run-id <TASK runId>` 登记证据。现有代码已满足验收时同时提供 `--no-code-change-why` 和实际 `--supporting-file`，仍须完成要求的验证。
-5. 本批全部实现后检查实际差异和规格。发现问题时对相关 TASK 调用 `start-task-repair --prior-evidence-id <最新实现证据ID>`，修复后复验，并用新 Run ID 和 `--repair-mode` 执行 `finish-implementation`。
+5. 对本 TASK 按[代码检视导航](../../../references/code-review-guide.md)核对变更并提交说明。长任务在可读的业务分支完成时先更新草稿，正式登记后确认定位仍有效。
+6. 本批全部实现后检查实际差异和规格。发现问题时对相关 TASK 调用 `start-task-repair --prior-evidence-id <最新实现证据ID>`，修复后复验，并用新 Run ID 和 `--repair-mode` 执行 `finish-implementation`。按新版本更新相关检视点。
 
 所有命令使用 `python -X utf8` 和插件 `hooks/` 下现有入口。编译准备与结果登记从当前对话的 TASK `--run-id` 自动定位任务和工作区。其他 TASK 命令携带当前真实 TASK ID 与 `--code-workspace`，需要时再传真实 TASK Run ID。保留平台注入的 Feature 身份。
 

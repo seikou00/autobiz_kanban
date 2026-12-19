@@ -830,7 +830,11 @@ def main(argv: list[str] | None = None) -> int:
         except (OSError, ValueError) as exc:
             print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
             return 1
-    return _update(args, workspace, feature)
+    result = _update(args, workspace, feature)
+    if result == 0 and not args.dry_run and args.checkpoint == "lite_code_done":
+        from hooks.review_events import update_guide
+        update_guide(workspace, feature)
+    return result
 
 
 def _update(args: argparse.Namespace, workspace: Path, feature: str) -> int:

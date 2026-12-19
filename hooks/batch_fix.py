@@ -1432,6 +1432,9 @@ def main(argv: list[str] | None = None) -> int:
             raise BatchFixError("batch_fix_verify_argv_required")
         result = _dispatch(args)
         result = {"ok": result.get("exitCode", 0) == 0, **result}
+        if args.command in {"finish", "resume", "abort"} and result.get("status") in {"completed", "aborted"}:
+            from hooks.review_events import update_guide
+            update_guide(args.workspace, args.feature)
     except (OSError, ValueError, KeyError, WriterError, subprocess.SubprocessError) as exc:
         result = {"ok": False, "error": str(exc), **getattr(exc, "details", {})}
     print(json.dumps(result, ensure_ascii=False))

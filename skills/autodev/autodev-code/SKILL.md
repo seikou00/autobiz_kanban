@@ -24,13 +24,13 @@ python -X utf8 "<pluginPath>/hooks/task_runner.py" next-code-batch
 
 只修改本批涉及的生产代码，保留已有未提交改动。禁止切换分支、建 worktree、暂存、提交、合并或触发 Workflow。失败时报告具体编译、验证或权限问题。其他 Batch 保持等待。
 
-当前批次所有 TASK 实现通过后，在本对话 Review。发现问题直接启动对应 TASK 返修，用原分支编译或回检，再复核实际变更。全部问题解决后登记真实结论。
+每个 TASK 完成后按[代码检视导航](../../references/code-review-guide.md)补充关键变化、业务图和需要人工判断的地方，首次可读时给用户检视页入口。当前批次所有 TASK 实现通过后，在本对话 Review。发现问题直接启动对应 TASK 返修，用原分支编译或回检，再复核实际变更。全部问题解决后登记真实结论。
 
 ```bash
 python -X utf8 "<pluginPath>/hooks/task_runner.py" finish-code-batch --batch-id "<batchId>" --review-summary "<实际复核结论>"
 ```
 
-登记成功后报告本批结果，并显示返回的 `notice`。最后一批由 Runner 通过门禁后更新 `code_done`，直接告知用户 Code 已完成。
+登记成功后报告本批结果，并显示返回的 `notice`。最后一批由 Runner 通过门禁后更新 `code_done`，直接告知用户 Code 已完成。附当前检视页入口和最多三条重点，不粘贴完整差异。
 
 进入 `code_done` 后，用户询问下一阶段时参考 `${pluginPath}/skills/references/ui-continuation-guide.md`。
 

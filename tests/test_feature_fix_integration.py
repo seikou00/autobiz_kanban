@@ -180,6 +180,7 @@ class FeatureFixStandardTest(unittest.TestCase):
 
     def test_shared_git_root_keeps_workspace_ref_and_checkout_per_task(self):
         checkout = self.deliver(same_repo=True)
+        self.assertIn("frontend/a.py", (self.base / "review-guide/INDEX.md").read_text(encoding="utf-8"))
         result = self.open_fix()
         self.assertEqual(result["repoIds"], ["R01"])
         self.assertEqual(result["batches"]["B002"]["checkout"], str(checkout))
@@ -390,6 +391,9 @@ class FeatureFixLiteTest(unittest.TestCase):
                 self.assertEqual(batch_fix.main(list(approved_finish)), 1)
         self.assertEqual(json.loads(output.getvalue())["error"], "interrupted after state")
         self.assertEqual(self.cli("resume", *binding)["status"], "completed")
+        page = (self.base / "review-guide/index.html").read_text(encoding="utf-8")
+        self.assertIn(fix_id, page)
+        self.assertIn("ok repaired", page)
         runtime = lite_delivery.read_runtime(self.base)
         self.assertEqual(runtime["baselines"], initial["baselines"])
         self.assertEqual(runtime["receipts"], initial["receipts"])
