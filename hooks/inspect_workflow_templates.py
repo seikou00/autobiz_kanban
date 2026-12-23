@@ -21,6 +21,7 @@ from board_core.contracts import BoardConfigError, load_board_config  # noqa: E4
 from board_core.workflow_closure import solve_node_closure  # noqa: E402
 from board_core.workflow_compiler import (  # noqa: E402
     WorkflowCompileError,
+    compile_fixed_template,
     compile_node_subset,
     configured_template_options,
     configured_workflow_templates,
@@ -34,6 +35,12 @@ SCHEMA_VERSION = "autobizdevops.workflow.templates.v2"
 def _node_catalog(base_config: dict) -> list[dict]:
     workflow = base_config.get("workflow", {})
     nodes = workflow.get("nodes", []) if isinstance(workflow, dict) else []
+    nodes = list(nodes)
+    baseline_ids = {node["id"] for node in nodes}
+    for template in configured_workflow_templates(base_config).values():
+        if template["kind"] == "fixed":
+            nodes.extend(node for node in compile_fixed_template(base_config, template)["workflow"]["nodes"]
+                         if node["id"] not in baseline_ids)
     catalog: list[dict] = []
     for node in nodes:
         if not isinstance(node, dict) or not isinstance(node.get("id"), str):

@@ -20,9 +20,10 @@ from board_core.contracts import (  # noqa: E402
     SkillContract,
     WorkflowContracts,
     load_board_config,
+    load_record_workflow_contracts,
     load_repo_workflow_contracts,
 )
-from board_core.workflow_compiler import configured_profile_names  # noqa: E402
+from board_core.workflow_compiler import configured_profile_names, configured_workflow_templates  # noqa: E402
 
 
 CONTRACT_BEGIN_MARKER = "<!-- AUTOBIZDEVOPS_CONTRACT:BEGIN -->"
@@ -96,11 +97,15 @@ SKILL_GROUP_DIRS = {"Biz": "autobiz", "Dev": "autodev", "Ops": "autoops"}
 
 
 def skill_file_for_contract(repo_root: Path, contract: SkillContract) -> Path:
+    if contract.node_id in {"lite.plan", "lite.code"}:
+        return repo_root / "skills" / contract.skill / "SKILL.md"
     group_dir = SKILL_GROUP_DIRS.get(contract.group, "autodev")
     return repo_root / "skills" / group_dir / contract.skill / "SKILL.md"
 
 
 def is_managed_contract(contract: SkillContract) -> bool:
+    if contract.node_id in {"lite.plan", "lite.code"}:
+        return True
     group_dir = SKILL_GROUP_DIRS.get(contract.group)
     return group_dir is not None and contract.skill.startswith(f"{group_dir}-")
 
@@ -127,10 +132,15 @@ def profile_names(repo_root: Path, profile: str) -> list[str]:
 
 def profile_contracts(repo_root: Path, profile: str = "standard") -> list[WorkflowContracts]:
     profiles = profile_names(repo_root, profile)
-    return [
+    contracts = [
         load_repo_workflow_contracts(repo_root, profile=profile)
         for profile in profiles
     ]
+    config = load_board_config(repo_root / "board_core" / "board_config.json")
+    contracts.extend(load_record_workflow_contracts(repo_root, {"workflowTemplate": name})
+                     for name, template in configured_workflow_templates(config).items()
+                     if template["kind"] == "fixed")
+    return contracts
 
 
 def unique_contracts(contracts: list[SkillContract]) -> list[SkillContract]:
@@ -277,6 +287,8 @@ def check_contracts_for_drift(
     for contract in contracts:
         path = skill_file_for_contract(repo_root, contract)
         if not path.is_file():
+            if contract.node_id in {"lite.plan", "lite.code"}:
+                raise BoardConfigError(f"missing skill: {path}")
             continue
         content = path.read_text(encoding="utf-8")
         findings.extend(

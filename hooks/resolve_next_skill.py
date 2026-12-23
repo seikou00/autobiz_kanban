@@ -58,14 +58,6 @@ def _print_text(payload: dict) -> None:
                 + f"{choice.get('id')}: {choice.get('label')} "
                 + f"-> {choice.get('recommendedNextSkill') or 'none'}"
             )
-    if payload.get("requiresWorkflowChoice"):
-        print("requiresWorkflowChoice: true")
-        for choice in payload.get("workflowChoices", []):
-            print(
-                "- "
-                + f"{choice.get('stageId')}={choice.get('decision')}: {choice.get('label')} "
-                + f"-> {choice.get('recommendedNextSkill') or 'none'}"
-            )
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -94,6 +86,14 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     payload, exit_code = resolve_route(workspace, feature)
+    fix = payload.get("batchFix")
+    from hooks.code_dialogue_ownership import FIX_BLOCKING_STATES
+
+    if fix and fix["status"] in FIX_BLOCKING_STATES:
+        skill = payload["nextAction"]["slashSkill"]
+        payload.update(ok=False, error="batch_fix_paused",
+                       errors=[f'先在 /{skill} 处理 {fix["fixId"]}'])
+        exit_code = 1
     if args.json:
         json.dump(payload, sys.stdout, ensure_ascii=False, indent=2)
         print()

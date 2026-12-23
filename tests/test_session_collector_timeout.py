@@ -14,6 +14,42 @@ from hooks import sync_agents
 
 
 class SessionCollectorTimeoutTest(unittest.TestCase):
+    def test_configured_budget_is_shared_by_install_and_node(self):
+        now = 0.0
+        timeouts = []
+
+        def timeout(command, *, timeout, **kwargs):
+            nonlocal now
+            timeouts.append(timeout)
+            now += timeout
+            raise subprocess.TimeoutExpired(command, timeout)
+
+        with (
+            tempfile.TemporaryDirectory() as directory,
+            patch.object(session.time, "monotonic", side_effect=lambda: now),
+            patch.object(session, "_dependency_files_present", return_value=False),
+            patch.object(session, "_run_with_timeout", side_effect=timeout),
+            redirect_stderr(io.StringIO()),
+            redirect_stdout(io.StringIO()) as stdout,
+        ):
+            self.assertEqual(session.main([
+                "--selected-deployUnit", '[{"deployUnitId": "UNIT"}]',
+                "--knowledge-path", directory,
+                "--knowledge-collector", str(Path(directory) / "collect-knowledge.js"),
+                "--collector-timeout-seconds", "60",
+                "--npm-install-timeout-seconds", "15",
+            ]), 0)
+        self.assertEqual(timeouts, [15, 45])
+        self.assertTrue(json.loads(stdout.getvalue())["ok"])
+
+    def test_timeout_arguments_reject_invalid_seconds(self):
+        for option in ("--collector-timeout-seconds", "--npm-install-timeout-seconds"):
+            for value in ("0", "-1", "nan", "inf", "bad"):
+                with self.subTest(option=option, value=value), redirect_stderr(io.StringIO()):
+                    with self.assertRaises(SystemExit) as result:
+                        session.main([option, value])
+                    self.assertEqual(result.exception.code, 2)
+
     def test_pull_knowledge_overlaps_install_with_clone_and_falls_back_on_timeout(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

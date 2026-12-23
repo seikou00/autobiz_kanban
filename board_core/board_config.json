@@ -35,7 +35,7 @@
       "dynamic_workflow": "python3 -X utf8 ${pluginPath}/hooks/inspect_workflow_templates.py",
       "skip_node": "python3 -X utf8 ${pluginPath}/hooks/skip_node.py --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --skip-node ${nodeId}",
       "pull_knowledge": "python3 -X utf8 ${pluginPath}/hooks/sync_agents.py --prefer-manifest --write-board-config",
-      "session_context_inject": "python3 -X utf8 ${pluginPath}/hooks/render_collected_session_context.py --platform darwin --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --selected-deployUnit ${selectedDeployUnits} --session-workspace-path ${sessionWorkspacePath} --knowledge-collector ${pluginPath}/hooks/collect-knowledge.js --knowledge-path \"${pluginPath}/sys\" --knowledge-path-platform \"${knowledgePath}\""
+      "session_context_inject": "python3 -X utf8 ${pluginPath}/hooks/render_collected_session_context.py --platform darwin --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --selected-deployUnit ${selectedDeployUnits} --session-workspace-path ${sessionWorkspacePath} --knowledge-collector ${pluginPath}/hooks/collect-knowledge.js --knowledge-path \"${pluginPath}/sys\" --knowledge-path-platform \"${knowledgePath}\" --collector-timeout-seconds 60 --npm-install-timeout-seconds 15"
     },
     "linux": {
       "knowledge_path": "${pluginPath}/sys",
@@ -49,7 +49,7 @@
       "dynamic_workflow": "python -X utf8 ${pluginPath}/hooks/inspect_workflow_templates.py",
       "skip_node": "python -X utf8 ${pluginPath}/hooks/skip_node.py --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --skip-node ${nodeId}",
       "pull_knowledge": "python3 -X utf8 ${pluginPath}/hooks/sync_agents.py --prefer-manifest --write-board-config",
-      "session_context_inject": "python3 -X utf8 ${pluginPath}/hooks/render_collected_session_context.py --platform linux --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --selected-deployUnit ${selectedDeployUnits} --session-workspace-path ${sessionWorkspacePath} --knowledge-collector ${pluginPath}/hooks/collect-knowledge.js --knowledge-path \"${pluginPath}/sys\" --knowledge-path-platform \"${knowledgePath}\""
+      "session_context_inject": "python3 -X utf8 ${pluginPath}/hooks/render_collected_session_context.py --platform linux --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --selected-deployUnit ${selectedDeployUnits} --session-workspace-path ${sessionWorkspacePath} --knowledge-collector ${pluginPath}/hooks/collect-knowledge.js --knowledge-path \"${pluginPath}/sys\" --knowledge-path-platform \"${knowledgePath}\" --collector-timeout-seconds 60 --npm-install-timeout-seconds 15"
     },
     "win32": {
       "knowledge_path": "${pluginPath}\\sys",
@@ -63,7 +63,7 @@
       "dynamic_workflow": "python ${pluginPath}\\hooks\\inspect_workflow_templates.py",
       "skip_node": "python ${pluginPath}\\hooks\\skip_node.py --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --skip-node ${nodeId}",
       "pull_knowledge": "python ${pluginPath}\\hooks\\sync_agents.py --prefer-manifest --write-board-config",
-      "session_context_inject": "python ${pluginPath}\\hooks\\render_collected_session_context.py --platform win32 --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --selected-deployUnit ${selectedDeployUnits} --session-workspace-path ${sessionWorkspacePath} --knowledge-collector ${pluginPath}\\hooks\\collect-knowledge.js --knowledge-path \"${pluginPath}\\sys\" --knowledge-path-platform \"${knowledgePath}\""
+      "session_context_inject": "python ${pluginPath}\\hooks\\render_collected_session_context.py --platform win32 --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --selected-deployUnit ${selectedDeployUnits} --session-workspace-path ${sessionWorkspacePath} --knowledge-collector ${pluginPath}\\hooks\\collect-knowledge.js --knowledge-path \"${pluginPath}\\sys\" --knowledge-path-platform \"${knowledgePath}\" --collector-timeout-seconds 60 --npm-install-timeout-seconds 15"
     }
   },
   "workflow": {
@@ -74,7 +74,123 @@
       "standard": {
         "kind": "profile",
         "label": "标准",
-        "description": "完整主干流程（Biz→Dev→Ops），不含可选动态节点；动态节点可在流程中按需开启。"
+        "description": "完整主干流程（Biz→Dev→Ops）。"
+      },
+      "lite-v1": {
+        "kind": "fixed",
+        "label": "轻量版 · 4 节点",
+        "description": "两个技能完成规格与多仓实现，随后沿用 CI/CD 和归档。",
+        "nodes": [
+          "lite.plan",
+          "lite.code",
+          "ops.cicd",
+          "ops.archive"
+        ],
+        "additionalNodes": [
+          {
+            "id": "lite.plan",
+            "label": "轻量规格与计划",
+            "group": "Biz",
+            "skill": "autobizdevops-lite-plan",
+            "runtimePolicy": {
+              "agentMode": "solo",
+              "toolCustomConfig": {
+                "task": {
+                  "enabled": false
+                }
+              }
+            },
+            "checkpoints": [
+              "lite_plan_in_progress",
+              "lite_plan_done"
+            ],
+            "artifacts": {
+              "inputs": [],
+              "outputs": [
+                {
+                  "id": "lite_spec",
+                  "label": "轻量规格与计划",
+                  "artifactType": "markdown",
+                  "path": "LITE_SPEC.md",
+                  "required": true
+                }
+              ]
+            },
+            "validators": [
+              "lite_spec_contract"
+            ]
+          },
+          {
+            "id": "lite.code",
+            "label": "多仓实现与自验",
+            "group": "Dev",
+            "skill": "autobizdevops-lite-code",
+            "runtimePolicy": {
+              "agentMode": "solo",
+              "toolCustomConfig": {
+                "task": {
+                  "enabled": false
+                }
+              }
+            },
+            "checkpoints": [
+              "lite_code_in_progress",
+              "lite_code_done"
+            ],
+            "artifacts": {
+              "inputs": [
+                {
+                  "id": "lite_spec",
+                  "label": "轻量规格与计划",
+                  "artifactType": "markdown",
+                  "path": "LITE_SPEC.md",
+                  "required": true
+                }
+              ],
+              "outputs": [
+                {
+                  "id": "lite_delivery_summary",
+                  "label": "轻量交付摘要",
+                  "artifactType": "markdown",
+                  "path": "DELIVERY_SUMMARY.md",
+                  "required": true
+                }
+              ]
+            },
+            "validators": [
+              "lite_delivery_contract"
+            ],
+            "states": [
+              {
+                "nodeStatus": "done",
+                "label": "已完成",
+                "nextAction": {
+                  "slashSkill": "autoops-cicd",
+                  "userMessage": "请使用 /autoops-cicd，读取 DELIVERY_SUMMARY.md，按 Git 根处理实际改动。用户要求提交时，在每仓分别执行 git -C \"<repoRoot>\" status、git -C \"<repoRoot>\" --literal-pathspecs add -- <paths>、git -C \"<repoRoot>\" --literal-pathspecs commit -m \"<摘要>\" -- <paths>。仅使用摘要列出的 Git 根相对文件路径。提交也可在 DevClaw 已授权的仓库 cwd 内单独执行，沿用任务卡确认。",
+                  "dialogTips": "当前阶段：CI/CD。按交付摘要逐仓处理。"
+                }
+              }
+            ]
+          }
+        ],
+        "inputOverrides": {
+          "ops.cicd": [
+            {
+              "id": "lite_delivery_summary",
+              "label": "轻量交付摘要",
+              "artifactType": "markdown",
+              "path": "DELIVERY_SUMMARY.md",
+              "required": true
+            },
+            {
+              "id": "lite_spec",
+              "label": "轻量规格与计划",
+              "artifactType": "markdown",
+              "path": "LITE_SPEC.md",
+              "required": false
+            }
+          ]
+        }
       }
     },
     "profiles": {
@@ -83,88 +199,6 @@
         "description": "不先转换 HTML 设计稿，直接进入 autodev-specs。"
       }
     },
-    "dynamicStages": [
-      {
-        "id": "detail_design_before_code",
-        "phase": "Dev",
-        "label": "详细设计",
-        "description": "在进入代码实现前生成更细的文件级详细设计。",
-        "order": 100,
-        "choiceCheckpoint": "plan_done",
-        "defaultDecision": "pending",
-        "insertAfter": "dev.plan",
-        "enableTargetCheckpoint": "detail_design_in_progress",
-        "skipTargetCheckpoint": "code_in_progress",
-        "enableLabel": "需要，生成详细设计",
-        "skipLabel": "不需要，直接编码",
-        "enableDescription": "先进入 autodev-detail-design，生成 DETAIL_DESIGN.md 后再进入代码实现。",
-        "skipDescription": "不生成 DETAIL_DESIGN.md，直接进入 autodev-code。",
-        "nodes": [
-          {
-            "id": "dev.detail_design",
-            "phase": "Dev",
-            "label": "详细设计",
-            "skill": "autodev-detail-design",
-            "checkpointPrefix": "detail_design",
-            "description": "生成代码实现前的文件级详细设计 \n 产物：DETAIL_DESIGN.md（文件级详细设计：到文件的修改方案）",
-            "artifacts": {
-              "inputs": [
-                {
-                  "id": "proposal",
-                  "label": "变更提案",
-                  "artifactType": "file",
-                  "path": "proposal.md",
-                  "required": true,
-                  "extract": {
-                    "degrade": "无 proposal 时以 specs 与 design 界定范围"
-                  }
-                },
-                {
-                  "id": "specs",
-                  "label": "行为规格",
-                  "artifactType": "file",
-                  "path": "specs/**/*.md",
-                  "required": true,
-                  "extract": {
-                    "degrade": "无 specs 时与用户确认行为预期"
-                  }
-                },
-                {
-                  "id": "design",
-                  "label": "技术设计",
-                  "artifactType": "file",
-                  "path": "design.md",
-                  "required": true,
-                  "extract": {
-                    "degrade": "无 design 时基于现有代码模式细化方案，并记录设计基准缺失"
-                  }
-                },
-                {
-                  "id": "plan_json",
-                  "label": "计划机器事实源",
-                  "artifactType": "json",
-                  "path": "plan.json",
-                  "required": true,
-                  "extract": {
-                    "degrade": "无 plan.json 时回到 /autodev-plan 重新生成，不能只依赖 PLAN.md 推进详细设计"
-                  }
-                }
-              ],
-              "outputs": [
-                {
-                  "id": "detail_design",
-                  "label": "详细设计",
-                  "artifactType": "file",
-                  "path": "DETAIL_DESIGN.md",
-                  "required": true
-                }
-              ]
-            },
-            "validators": []
-          }
-        ]
-      }
-    ],
     "checkpoints": {
       "initial": [
         "prd_in_progress",
@@ -602,7 +636,7 @@
             "nextAction": {
               "slashSkill": "autodev-code",
               "userMessage": "请使用 /autodev-code 继续推进当前 Feature。",
-              "dialogTips": "当前阶段：代码实现。如果需要code前的详细设计，可以先使用/autodev-detail-design生成详细设计方案。"
+              "dialogTips": "当前阶段：代码实现。"
             }
           }
         ],
@@ -792,16 +826,6 @@
               "required": true,
               "extract": {
                 "degrade": "无 plan.json 或结构已过时时，回到 /autodev-plan 清理并按当前唯一结构重新生成；不得建立旁路任务队列"
-              }
-            },
-            {
-              "id": "detail_design_optional",
-              "label": "详细设计参考",
-              "artifactType": "file",
-              "path": "DETAIL_DESIGN.md",
-              "required": false,
-              "extract": {
-                "degrade": "无 DETAIL_DESIGN 时按 design.md 与 PLAN.md 的任务执行包直接实现"
               }
             },
             {

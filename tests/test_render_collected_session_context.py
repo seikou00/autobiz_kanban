@@ -17,6 +17,8 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from hooks.render_collected_session_context import _main, render  # noqa: E402
+from hooks.init_workspace import create_feature, init_workspace  # noqa: E402
+from hooks.lite_delivery import feature_base, write_runtime  # noqa: E402
 
 
 def _proc(payload, *, returncode=0, stderr=""):
@@ -54,6 +56,30 @@ def _legacy_plugin_root() -> Path:
 
 
 class CollectedSessionContextTest(unittest.TestCase):
+    def test_collector_keeps_component_path_and_injects_lite_approval(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            workspace = root / "project"
+            workspace.mkdir()
+            init_workspace(workspace)
+            create_feature(workspace, "alpha", workflow_template="lite-v1")
+            repo = root / "mono"
+            component = "后台服务/A"
+            write_runtime(feature_base(workspace, "alpha"), {
+                "version": 2, "bindingMode": "bound",
+                "candidateRepos": [{"repoId": "R01", "repoRoot": str(repo), "deployUnitIds": ["A"],
+                                    "components": {component: ["A"]}}],
+                "scope": {"R01": {component: "edit"}},
+            })
+            selected = [{"deployUnitId": "A", "localRepoPath": str(repo / component)}]
+            with patch("hooks.render_collected_session_context._run_with_timeout",
+                       side_effect=[_proc(""), _proc(["A"]), _proc({"systemPrompt": "# 单元约束\n"})]):
+                context = render(selected, collector_script=str(root / "collect-knowledge.js"),
+                                 plugin_workspace=str(root), project="project", feature="alpha")["sessionContext"]
+            self.assertIn(str(repo / component), context)
+            self.assertIn(f'"{component}": "edit"', context)
+            self.assertIn("--subdir <Git 根相对目录>", context)
+
     def test_installs_missing_dependency_once_then_reuses_files(self):
         calls = []
         with tempfile.TemporaryDirectory() as directory:
@@ -430,6 +456,8 @@ class CollectedSessionContextTest(unittest.TestCase):
             command = config["inspectCommands"][platform]["session_context_inject"]
             separator = "\\" if platform == "win32" else "/"
             self.assertIn("render_collected_session_context.py", command)
+            self.assertIn("--collector-timeout-seconds 60", command)
+            self.assertIn("--npm-install-timeout-seconds 15", command)
             self.assertIn('--knowledge-path-platform "${knowledgePath}"', command)
             self.assertIn(
                 "--knowledge-collector ${{pluginPath}}{0}hooks{0}collect-knowledge.js".format(

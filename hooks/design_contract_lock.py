@@ -148,7 +148,18 @@ def validate_design_contract_lock(base: Path, feature: str) -> list[dict[str, An
 
 
 def sync_design_contract_lock(workspace: Path, feature: str) -> WriterResult:
-    base = feature_dir(workspace, feature)
+    return _sync_design_contract_lock(feature_dir(workspace, feature), feature)
+
+
+def sync_batch_fix_design_contract(base: Path, feature: str, fix_id: str) -> WriterResult:
+    from hooks.code_dialogue_ownership import FIX_ID
+
+    if not FIX_ID.fullmatch(fix_id) or base.name != "staged" or base.parent.name != fix_id:
+        raise ValueError("batch_fix_invalid_design_staging")
+    return _sync_design_contract_lock(base, feature, fix_id=fix_id)
+
+
+def _sync_design_contract_lock(base: Path, feature: str, *, fix_id: str | None = None) -> WriterResult:
     contract, errors = load_design_contract(base)
     if errors:
         return WriterResult(ok=False, path=base / "design.md", errors=errors)
@@ -169,6 +180,8 @@ def sync_design_contract_lock(workspace: Path, feature: str) -> WriterResult:
     }
     if current is not None and current.get("designContract") == snapshot and current.get("featureId") == feature:
         payload["lockedAt"] = current.get("lockedAt", payload["lockedAt"])
+    if fix_id is not None:
+        payload["lastSyncedByFixId"] = fix_id
     changed = atomic_write_json(path, payload)
     return WriterResult(
         ok=True,

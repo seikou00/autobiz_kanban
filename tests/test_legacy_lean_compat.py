@@ -27,10 +27,10 @@ class LegacyLeanCompatibilityTest(unittest.TestCase):
     def tearDown(self) -> None:
         self.tmp.cleanup()
 
-    def test_template_catalog_only_offers_the_current_default(self) -> None:
+    def test_template_catalog_keeps_the_retired_lean_route_hidden(self) -> None:
         options = configured_template_options(load_board_config(BOARD_CONFIG_PATH))
 
-        self.assertEqual([option["id"] for option in options], ["standard"])
+        self.assertEqual([option["id"] for option in options], ["standard", "lite-v1"])
 
     def test_new_feature_rejects_the_retired_lean_route(self) -> None:
         output = io.StringIO()

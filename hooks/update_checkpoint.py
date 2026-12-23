@@ -6,7 +6,9 @@ from __future__ import annotations
 
 import argparse
 import json
+import subprocess
 import sys
+from contextlib import nullcontext
 from dataclasses import dataclass, field, replace
 from datetime import datetime
 from pathlib import Path
@@ -48,9 +50,8 @@ from board_core.workflow import (  # noqa: E402
 from board_core.workflow_compiler import (  # noqa: E402
     BASE_WORKFLOW_PROFILE,
     BASE_WORKFLOW_TEMPLATE,
-    SKIPPED_WORKFLOW_DECISION,
+    LITE_WORKFLOW_TEMPLATE,
     WorkflowCompileError,
-    configured_dynamic_stages,
     configured_skip_policy,
     normalize_workflow_decisions,
     normalize_workflow_profile,
@@ -180,36 +181,7 @@ def validate_workflow_decision_updates(
 ) -> tuple[str, ...]:
     if not updates:
         return ()
-    stage_by_id = {stage["id"]: stage for stage in configured_dynamic_stages(load_board_config(ROOT / "board_core" / "board_config.json"))}
-    errors: list[str] = []
-    for stage_id in sorted(updates):
-        stage = stage_by_id.get(stage_id)
-        if stage is None:
-            errors.append(f"未知 workflow dynamic stage: {stage_id}")
-            continue
-        choice_checkpoint = stage["choiceCheckpoint"]
-        if old_checkpoint != choice_checkpoint:
-            errors.append(
-                f"workflow decision '{stage_id}' 只能在 {choice_checkpoint} 设置，当前 checkpoint 为 {old_checkpoint or 'empty'}"
-            )
-    return tuple(errors)
-
-
-def apply_implicit_skip_decisions(
-    *,
-    target_checkpoint: str,
-    decisions: dict[str, str],
-) -> dict[str, str]:
-    resolved = dict(decisions)
-    for stage in configured_dynamic_stages(
-        load_board_config(ROOT / "board_core" / "board_config.json")
-    ):
-        stage_id = stage["id"]
-        if stage_id in resolved:
-            continue
-        if target_checkpoint == stage["skipTargetCheckpoint"]:
-            resolved[stage_id] = SKIPPED_WORKFLOW_DECISION
-    return resolved
+    return ("dynamic workflow decisions are no longer supported",)
 
 
 def prepare_checkpoint_update(
@@ -225,6 +197,7 @@ def prepare_checkpoint_update(
     workflow_profile: str | None = None,
     workflow_decision_updates: dict[str, str] | None = None,
     needs_fix_from_checkpoint: str | None = None,
+    expected_lite_plan_sha256: str | None = None,
 ) -> CheckpointUpdate:
     workspace = workspace.resolve()
     state_path = workspace / STATE_RELATIVE_PATH
@@ -268,7 +241,7 @@ def prepare_checkpoint_update(
             state_json_path=state_json_path,
             content="",
             state_json_content="",
-            transition_errors=(f"STATE.md 不存在: {state_path}",),
+            transition_errors=tuple(sync_result.errors),
             lifecycle_errors=(),
             records=sync_result.records,
             old_checkpoint=None,
@@ -340,29 +313,7 @@ def prepare_checkpoint_update(
             workflow_profile=resolved_profile,
             workflow_decisions=old_decisions,
         )
-    try:
-        resolved_decisions = apply_implicit_skip_decisions(
-            target_checkpoint=checkpoint,
-            decisions={**old_decisions, **decision_updates},
-        )
-    except (BoardConfigError, WorkflowCompileError, ValueError) as exc:
-        return CheckpointUpdate(
-            ok=False,
-            state_path=state_path,
-            state_json_path=state_json_path,
-            content="",
-            state_json_content="",
-            transition_errors=(
-                "workflow dynamic stage 配置无效: "
-                f"{exc}；修复：检查 board_core/board_config.json 的 workflow.dynamicStages",
-            ),
-            lifecycle_errors=(),
-            records={},
-            old_checkpoint=old_map.get(feature),
-            new_checkpoint=None,
-            workflow_profile=resolved_profile,
-            workflow_decisions=old_decisions,
-        )
+    resolved_decisions = dict(old_decisions)
     workflow_record = {
         "workflowProfile": resolved_profile,
         "workflowDecisions": resolved_decisions,
@@ -416,6 +367,17 @@ def prepare_checkpoint_update(
         stage_labels=contracts.stage_labels,
         initial_checkpoints=contracts.initial_checkpoints,
     )
+    if checkpoint == "lite_plan_done" and not update_errors:
+        from hooks.lite_delivery import feature_base, plan_digest
+
+        try:
+            calculated = plan_digest(feature_base(workspace, feature))
+            if calculated != expected_lite_plan_sha256:
+                update_errors.append("轻量规格或仓库范围已变化或未确认，请重新取得 --expected-lite-plan-sha256 并审批")
+            else:
+                new_records[feature]["litePlanSha256"] = calculated
+        except (OSError, ValueError, KeyError, subprocess.SubprocessError) as exc:
+            update_errors.append(f"轻量规格校验失败: {exc}")
     if needs_fix_from_checkpoint is not None and not update_errors:
         source_checkpoint = needs_fix_from_checkpoint.strip()
         old_checkpoint = old_map.get(feature)
@@ -557,6 +519,8 @@ def prepare_skip_update(
         return failed(f"Feature '{feature}' 不存在，无法跳过节点")
 
     old_checkpoint = old_record.get("checkpoint", "")
+    if old_record.get("workflowTemplate") == LITE_WORKFLOW_TEMPLATE:
+        return failed("lite-v1 固定工作流不支持跳过节点", old_checkpoint=old_checkpoint)
     profile = normalize_workflow_profile(old_record.get("workflowProfile", BASE_WORKFLOW_PROFILE))
     decisions = normalize_workflow_decisions(old_record.get("workflowDecisions", {}))
 
@@ -784,6 +748,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--feature", "-f", help="feature slug; defaults to FEATURE_ID")
     parser.add_argument("--checkpoint", "-c", help="target checkpoint")
     parser.add_argument("--code-run-id", help="bind code_done to the Code Workflow run")
+    parser.add_argument("--expected-lite-plan-sha256", help="批准的 Lite 规格和仓库范围摘要")
     parser.add_argument(
         "--skip-node",
         action="append",
@@ -810,6 +775,8 @@ def main(argv: list[str] | None = None) -> int:
     args = parser.parse_args(raw_args)
     if args.code_run_id and args.checkpoint != "code_done":
         parser.error("--code-run-id requires --checkpoint code_done")
+    if args.expected_lite_plan_sha256 is not None and args.checkpoint != "lite_plan_done":
+        parser.error("--expected-lite-plan-sha256 requires --checkpoint lite_plan_done")
 
     if bool(args.skip_node) == bool(args.checkpoint):
         print("checkpoint 更新失败: 必须且只能提供 --checkpoint 或 --skip-node 之一", file=sys.stderr)
@@ -867,6 +834,25 @@ def main(argv: list[str] | None = None) -> int:
 
 
 def _update(args: argparse.Namespace, workspace: Path, feature: str) -> int:
+    from hooks.evidence_kernel import FileLock
+    from hooks.lite_delivery import lite_record, runtime_lock
+    from hooks.state_checkpoint import batch_fix_checkpoint_pause
+
+    with FileLock(workspace / ".autobizdevops" / ".batch-fix-state.lock"):
+        pause = batch_fix_checkpoint_pause(workspace, feature)
+        if pause:
+            print(json.dumps({"ok": False, "error": "batch_fix_paused", "batchFix": pause}, ensure_ascii=False))
+            return 1
+        try:
+            lock = runtime_lock(workspace, feature) if lite_record(workspace, feature) else nullcontext()
+            with lock:
+                return _update_checkpoint_unlocked(args, workspace, feature)
+        except (OSError, ValueError) as exc:
+            print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
+            return 1
+
+
+def _update_checkpoint_unlocked(args: argparse.Namespace, workspace: Path, feature: str) -> int:
     if args.skip_node:
         result = prepare_skip_update(
             workspace=workspace,
@@ -902,6 +888,7 @@ def _update(args: argparse.Namespace, workspace: Path, feature: str) -> int:
                 workflow_profile=args.workflow_profile,
                 workflow_decision_updates=workflow_decision_updates,
                 needs_fix_from_checkpoint=args.needs_fix_from_checkpoint,
+                expected_lite_plan_sha256=args.expected_lite_plan_sha256,
             )
 
     if (

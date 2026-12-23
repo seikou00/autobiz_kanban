@@ -27,6 +27,7 @@ from hooks.render_session_context import (  # noqa: E402
 )
 from hooks.agents_repo import display_path_join  # noqa: E402
 from hooks.init_workspace import create_feature, init_workspace  # noqa: E402
+from hooks.lite_delivery import feature_base, write_runtime  # noqa: E402
 from board_core.state_store import load_state_json_records, write_state_records  # noqa: E402
 
 
@@ -214,6 +215,25 @@ class RenderShapeTest(unittest.TestCase):
 
 
 class RuntimePolicyTest(unittest.TestCase):
+    def test_lite_component_scope_from_runtime_is_injected(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory).resolve()
+            workspace = root / "project"
+            workspace.mkdir()
+            init_workspace(workspace)
+            create_feature(workspace, "alpha", workflow_template="lite-v1")
+            repo = root / "mono"
+            write_runtime(feature_base(workspace, "alpha"), {
+                "version": 2, "bindingMode": "bound",
+                "candidateRepos": [{"repoId": "R01", "repoRoot": str(repo), "deployUnitIds": ["A", "B"],
+                                    "components": {"后台服务/A": ["A"], "后台服务/B": ["B"]}}],
+                "scope": {"R01": {"后台服务/A": "edit", "后台服务/B": "verify"}},
+            })
+            context = render([], plugin_workspace=str(root), project="project", feature="alpha")["sessionContext"]
+            self.assertIn('"后台服务/A": "edit"', context)
+            self.assertIn('"后台服务/B": "verify"', context)
+            self.assertIn("--subdir <Git 根相对目录>", context)
+
     @staticmethod
     def _feature_arguments(checkpoint="prd_in_progress"):
         root = Path(tempfile.mkdtemp()).resolve()
@@ -591,7 +611,7 @@ class RuntimePolicyTest(unittest.TestCase):
             [display_path_join(plugin_root.resolve(), "agents/explore.md", platform="win32")],
         )
 
-    def test_finds_runtime_policy_on_dynamic_node(self):
+    def test_ignores_removed_dynamic_node_policy(self):
         config_path = _board_config(
             {
                 "nodes": [],
@@ -612,7 +632,7 @@ class RuntimePolicyTest(unittest.TestCase):
             }
         )
         policy = _runtime_policy("dev.detail_design", board_config_path=config_path)
-        self.assertFalse(policy["toolCustomConfig"]["task"]["enabled"])
+        self.assertTrue(policy["toolCustomConfig"]["task"]["enabled"])
 
     def test_invalid_fields_fall_back_independently(self):
         config_path = _board_config(

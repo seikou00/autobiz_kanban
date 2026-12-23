@@ -34,6 +34,8 @@ version: v1.1.08311
 
 产物同步使用独立技能 [`/autobizdevops-artifact-sync`](autobizdevops-artifact-sync/SKILL.md)，统一负责 `FEATURE_API_DETAIL.md` 生成、产物上传、增量同步与失败重试。同步脚本位于该技能的 `scripts/`，不作为 Board 节点，不推进 checkpoint；checkpoint 更新后不再自动上传。
 
+已交付功能出现缺陷或行为需要调整时，使用 [`/autobizdevops-feature-fix`](autobizdevops-feature-fix/SKILL.md) 定位 Feature 和相关产物，发起标准流程多 Batch 或 Lite 多仓组件修复。
+
 ### 技能映射
 | 阶段                  | 调用 Skill   | 本工程文件                               |
 |---------------------|------------|-------------------------------------|
@@ -44,7 +46,7 @@ version: v1.1.08311
 
 ### Checkpoint 路由映射
 
-完成前置准入后，根入口必须先通过脚本读取当前 State 快照，并调用动态路由脚本解析当前 workflow profile 下的下一步。根入口只负责选择 `/autobiz` / `/autodev` / `/autoops`，不得直接跳入阶段内部子技能；阶段入口会继续按 `resolve_next_skill.py` 的返回结果路由到具体子技能。
+完成前置准入后，根入口必须先读取 State 快照，再调用 `resolve_next_skill.py --json`。完整版由 `/autobiz`、`/autodev`、`/autoops` 继续路由。`lite-v1` 直接按 `nextAction.slashSkill` 调用两个 Lite 技能及原有 Ops 技能。
 
 ### State 快照读取
 
@@ -70,7 +72,8 @@ python -X utf8 "${pluginPath}/read_state_json.py"
 python -X utf8 "${pluginPath}/hooks/resolve_next_skill.py" --json
 ```
 
-- `currentNodeId` 所属 group 为 `Biz` 时，进入 `/autobiz`。
+- `workflowTemplate` 为 `lite-v1` 时，以 `nextAction.slashSkill` 为准。完成归档后只汇报状态。若提示归档待完成，调用 `/autoops-archive` 按原迭代继续移动产物。
+- 其他模板的 `currentNodeId` 所属 group 为 `Biz` 时，进入 `/autobiz`。
 - `currentNodeId` 所属 group 为 `Dev`，或 `checkpoint` 为 `prd_done` 且脚本返回 Dev profile 选择时，进入 `/autodev`。
 - `currentNodeId` 所属 group 为 `Ops`，或 `checkpoint` 为 `code_done` / `cicd_done` 时，进入 `/autoops`。
 - `ok: false`、checkpoint 为空/未知，或无法唯一确定当前 Feature 时，必须停止并提示用户选择或修复状态。

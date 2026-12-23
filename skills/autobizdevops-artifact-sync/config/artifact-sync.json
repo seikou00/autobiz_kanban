@@ -19,9 +19,6 @@
       "dev.plan": {
         "PLAN.md": "开发执行计划。"
       },
-      "dev.detail_design": {
-        "DETAIL_DESIGN.md": "文件级详细设计文档。"
-      },
       "dev.code": {
         "FEATURE_API_DETAIL.md": "当前 Feature 涉及接口的详细说明。"
       }

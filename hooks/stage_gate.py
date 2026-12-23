@@ -55,6 +55,10 @@ def _stage_skill(workspace: Path, record: dict[str, Any], stage: str) -> str:
 
 
 def validate_stage(*, workspace: Path, feature: str, stage: str, phase: str = "final") -> WriterResult:
+    from hooks.state_checkpoint import batch_fix_checkpoint_pause
+
+    if pause := batch_fix_checkpoint_pause(workspace, feature):
+        return fail("batch_fix_paused", pause["fixId"])
     state = load_state_json_records_result(workspace)
     if not state.exists:
         return fail("missing_state_json", str(workspace / ".autobizdevops" / "state.json"))
@@ -157,7 +161,7 @@ def main(argv: list[str] | None = None) -> int:
     subparsers = parser.add_subparsers(dest="command", required=True)
 
     validate = subparsers.add_parser("validate")
-    validate.add_argument("--stage", required=True, help="Workflow node id, e.g. dev.plan")
+    validate.add_argument("--stage", required=True, help="Effective workflow node id, e.g. dev.plan or lite.plan")
     validate.add_argument("--phase", choices=("structure", "final"), default="final")
     validate.add_argument("--feature")
     validate.add_argument("--workspace")

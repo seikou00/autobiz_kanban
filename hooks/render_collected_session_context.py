@@ -11,6 +11,11 @@
 5. 列表接口不可用时，整次调用委托给旧 ``render_session_context.render``；
 6. 单元未在 collector 列表中或正文接口失败时，先按清单映射加载，再回退本地文件。
 
+会话命令可通过 --collector-timeout-seconds 设置全部单元共享的收集预算，
+通过 --npm-install-timeout-seconds 设置依赖安装上限（同样受总预算限制）。
+在 board_config.json 的各平台 session_context_inject 命令中调整这两个秒数；
+宿主执行命令的外层超时需大于收集预算，并留出本地兜底和输出时间。
+
 查询支持的部署单元 ID 列表见独立脚本 ``list_supported_deploy_ids.py``。
 
 清单映射也不可用时仍可回退到 ``<localRepoPath>/AGENTS.md``。除入参 JSON
@@ -26,6 +31,7 @@ from __future__ import annotations
 import argparse
 import difflib
 import json
+import math
 import os
 import re
 import shutil
@@ -57,6 +63,7 @@ from hooks.render_session_context import (  # noqa: E402
     _compose_prompt,
     _fill_plugin_root,
     _heading_slug,
+    _lite_session_note,
     _load_domain_context,
     _norm_path,
     _parse_selected,
@@ -73,7 +80,8 @@ from hooks.render_session_context import (  # noqa: E402
 DEFAULT_KNOWLEDGE_COLLECTOR = "collect-knowledge.js"
 KNOWLEDGE_COLLECT_TIMEOUT_SECONDS = 30
 NPM_INSTALL_TIMEOUT_SECONDS = 15
-# DevClaw gives the whole session adapter 15 seconds. Leave time for local fallback.
+# Conservative defaults for callers without explicit timeout arguments.
+# board_config.json configures the session command for slower cloud desktops.
 SESSION_COLLECTOR_BUDGET_SECONDS = 6
 SESSION_NPM_INSTALL_TIMEOUT_SECONDS = 3
 DIAGNOSTIC_LOG_LIMIT = 2000
@@ -266,7 +274,7 @@ def _run_collector(
                 limit=DIAGNOSTIC_LOG_LIMIT)
     timeout = KNOWLEDGE_COLLECT_TIMEOUT_SECONDS
     if deadline is not None:
-        timeout = min(timeout, deadline - time.monotonic())
+        timeout = deadline - time.monotonic()
         if timeout <= 0:
             raise KnowledgeCollectorError("知识收集已超时")
     try:
@@ -574,6 +582,8 @@ def render(
     knowledge_path: Optional[str] = None,
     node_command: str = "node",
     npm_command: str = "npm",
+    collector_timeout_seconds: float = SESSION_COLLECTOR_BUDGET_SECONDS,
+    npm_install_timeout_seconds: float = SESSION_NPM_INSTALL_TIMEOUT_SECONDS,
 ) -> dict:
     """collector 优先；未命中的单元按清单映射加载，最后回退本地。"""
     if not selected:
@@ -605,7 +615,7 @@ def render(
             ensure_ascii=False,
         ),
     ), limit=DIAGNOSTIC_LOG_LIMIT)
-    deadline = time.monotonic() + SESSION_COLLECTOR_BUDGET_SECONDS
+    deadline = time.monotonic() + collector_timeout_seconds
     try:
         supported_units = set(
             list_supported_deploy_units(
@@ -614,7 +624,7 @@ def render(
                 node_command=node_command,
                 npm_command=npm_command,
                 deadline=deadline,
-                npm_install_timeout=SESSION_NPM_INSTALL_TIMEOUT_SECONDS,
+                npm_install_timeout=npm_install_timeout_seconds,
             )
         )
     except KnowledgeCollectorError as exc:
@@ -768,6 +778,9 @@ def render(
         unit_sections,
         domain_context,
     )
+    lite_note = _lite_session_note(plugin_workspace, project, feature, session_workspace_path)
+    if lite_note:
+        prompt += "\n\n" + lite_note
     units_by_source = {"remote": [], "local": [], "miss": []}
     for status in load_status:
         key = status["source"] if status["loaded"] else "miss"
@@ -807,6 +820,13 @@ def render(
 
 
 UNEXPANDED_PLACEHOLDER_RE = re.compile(r"\$\{[^}]*\}")
+
+
+def _positive_seconds(raw: str) -> float:
+    value = float(raw)
+    if not math.isfinite(value) or value <= 0:
+        raise argparse.ArgumentTypeError("超时时间必须是大于 0 的有限秒数")
+    return value
 
 
 def _expand_knowledge_option(option: str, raw: str) -> List[str]:
@@ -907,6 +927,16 @@ def _main(argv: Optional[List[str]] = None) -> int:
     )
     parser.add_argument("--node-command", dest="node_command", default="node")
     parser.add_argument("--npm-command", dest="npm_command", default="npm")
+    parser.add_argument(
+        "--collector-timeout-seconds", type=_positive_seconds,
+        default=SESSION_COLLECTOR_BUDGET_SECONDS,
+        help="知识收集总预算（秒），包含依赖安装、列表查询和所有选中单元",
+    )
+    parser.add_argument(
+        "--npm-install-timeout-seconds", type=_positive_seconds,
+        default=SESSION_NPM_INSTALL_TIMEOUT_SECONDS,
+        help="npm 安装超时（秒），同时受知识收集总预算限制",
+    )
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
 
     try:
@@ -945,6 +975,8 @@ def _main(argv: Optional[List[str]] = None) -> int:
             ),
             node_command=args.node_command,
             npm_command=args.npm_command,
+            collector_timeout_seconds=args.collector_timeout_seconds,
+            npm_install_timeout_seconds=args.npm_install_timeout_seconds,
         )
 
     elapsed = time.perf_counter() - started

@@ -31,8 +31,8 @@ board_config.json 注册（样例，附件约定）::
 ``done`` 指向下一个节点。它修掉的是「会话策略滞后一个节点」——例如 ``prd_done`` 时宿主已经拉起
 ``/autodev-specs``（需要 multi + 子代理）；策略必须始终跟随实际拉起的下一个节点。
 
-策略解析必须用该 Feature **编译后**的 workflow（``build_run_context`` 的第二个返回值），基线
-``board_config.json`` 里查不到 profile 与动态阶段插入的节点。反查落空时按三级阶梯降级：
+策略解析必须用该 Feature **编译后**的 workflow（``build_run_context`` 的第二个返回值），
+节点跳过情况由编译后的节点表反映。反查落空时按三级阶梯降级：
 nextAction 目标节点 → ``currentNodeId`` 自身节点 → 全局默认（``multi`` + task 开启）。
 ``needs_fix`` 走第二级：它映射的 ``blocked`` 状态没有任何节点定义，退回 ``needsFixFromCheckpoint``
 定位到的回流目标节点，拿到的正是修复所需能力。
@@ -137,46 +137,25 @@ DEFAULT_TASK_ENABLED = True
 
 
 def _find_workflow_node(value: object, node_id: str) -> Optional[dict]:
-    """在 workflow 的主节点、profile 节点和 dynamic stage 节点中查找 id。"""
-    if isinstance(value, dict):
-        nodes = value.get("nodes")
-        if isinstance(nodes, list):
-            for item in nodes:
-                if isinstance(item, dict) and item.get("id") == node_id:
-                    return item
-        for nested in value.values():
-            found = _find_workflow_node(nested, node_id)
-            if found is not None:
-                return found
-    elif isinstance(value, list):
-        for nested in value:
-            found = _find_workflow_node(nested, node_id)
-            if found is not None:
-                return found
-    return None
+    """在有效 workflow 的固定节点表中查找 id。"""
+    nodes = value.get("nodes", []) if isinstance(value, dict) else []
+    if not isinstance(nodes, list):
+        return None
+    return next(
+        (node for node in nodes if isinstance(node, dict) and node.get("id") == node_id),
+        None,
+    )
 
 
 def _find_node_by_skill(value: object, skill: str) -> Optional[dict]:
-    """按 ``skill`` 反查节点，查找范围与 :func:`_find_workflow_node` 一致。
-
-    每层先扫本层 ``nodes`` 再下钻，故主节点表优先于 profile / dynamic stage 里的原始声明。
-    """
-    if isinstance(value, dict):
-        nodes = value.get("nodes")
-        if isinstance(nodes, list):
-            for item in nodes:
-                if isinstance(item, dict) and item.get("skill") == skill:
-                    return item
-        for nested in value.values():
-            found = _find_node_by_skill(nested, skill)
-            if found is not None:
-                return found
-    elif isinstance(value, list):
-        for nested in value:
-            found = _find_node_by_skill(nested, skill)
-            if found is not None:
-                return found
-    return None
+    """在有效 workflow 的固定节点表中按 skill 反查节点。"""
+    nodes = value.get("nodes", []) if isinstance(value, dict) else []
+    if not isinstance(nodes, list):
+        return None
+    return next(
+        (node for node in nodes if isinstance(node, dict) and node.get("skill") == skill),
+        None,
+    )
 
 
 def _state_next_skill(node: dict, node_status: str) -> str:
@@ -229,8 +208,8 @@ def _runtime_policy(
 ) -> dict:
     """读取指定 workflow 节点的 ``runtimePolicy``，并补齐稳定默认值。
 
-    ``config`` 传入已编译的有效配置时直接使用（session context 走这条路，基线配置里查不到
-    profile 与动态阶段插入的节点）；未传入时按 ``board_config_path`` 读基线配置。
+    ``config`` 传入已编译的有效配置时直接使用（session context 走这条路）；
+    未传入时按 ``board_config_path`` 读基线配置。
 
     session context 是会话启动链路；节点 id 缺失、配置文件不可用或字段类型错误时
     都不应阻断会话，而是逐字段回退到 ``multi`` / ``task.enabled=true``。
@@ -878,6 +857,45 @@ skill 的工作步骤不构成跳过本协议的理由。冲突时按此顺序�
     return "\n".join(lines)
 
 
+def _lite_session_note(plugin_workspace, project, feature, session_workspace_path) -> str:
+    from hooks.lite_delivery import feature_base, lite_record, read_runtime
+
+    try:
+        workspace = get_plugin_output_workspace_from_args(plugin_workspace, project)
+        record = lite_record(workspace, feature or "")
+        if not record:
+            return ""
+        checkpoint = record["checkpoint"]
+        if checkpoint in {"lite_code_done", "cicd_in_progress"}:
+            return (
+                "## Lite CI/CD 交接\n"
+                "读取 DELIVERY_SUMMARY.md，按每个有实际改动的 repoId 和 Git 根分别处理，仅提交摘要列出的 Git 根相对路径。"
+                "使用 `git -C \"<repoRoot>\" status` 检查。用户要求提交时，逐仓单独调用 "
+                "`git -C \"<repoRoot>\" --literal-pathspecs add -- <paths>` 和 "
+                "`git -C \"<repoRoot>\" --literal-pathspecs commit -m \"<摘要>\" -- <paths>`。"
+                "提交可在 DevClaw 已授权的仓库 cwd 内单独执行，并按现有任务卡确认。已完成的仓库不重复提交。"
+            )
+        if not checkpoint.startswith("lite_"):
+            return ""
+        runtime = read_runtime(feature_base(workspace, feature))
+    except (OSError, ValueError):
+        return ""
+    if runtime["bindingMode"] == "deferred":
+        return ("## Lite 仓库绑定\n使用 `lite_delivery.py bind` 绑定当前工作区的组件目录或完整 Git 根。"
+                f"会话工作区为 {json.dumps(session_workspace_path or '', ensure_ascii=False)}。")
+    lines = ["## Lite 仓库绑定", "以 `lite_delivery.py inspect` 返回的绑定和批准范围为准。"]
+    if runtime["version"] == 2:
+        scope = runtime.get("scope", {})
+        for repo in runtime["candidateRepos"]:
+            repo_id = repo["repoId"]
+            lines.append(f"- {repo_id} Git 根 {json.dumps(repo['repoRoot'], ensure_ascii=False)}，"
+                         f"候选组件 {json.dumps(repo['components'], ensure_ascii=False)}，"
+                         f"批准范围 {json.dumps(scope.get(repo_id, {}), ensure_ascii=False)}")
+    lines.append("在默认会话目录调用 `lite_delivery.py verify --repo <repoId> -- <命令>`。"
+                 "同仓有多个批准组件时，以 `--subdir <Git 根相对目录>` 逐个验证。只有一个批准目录时可省略。")
+    return "\n".join(lines)
+
+
 def render(
     selected: List[dict],
     *,
@@ -903,6 +921,7 @@ def render(
         plugin_root=plugin_root,
         platform=platform,
     )
+    lite_note = _lite_session_note(plugin_workspace, project, feature, session_workspace_path)
     # 「会话工作区指令」独立于部署单元选择：先行构建，未选单元也可单独注入。
     workspace_content, workspace_error = _build_workspace_content(session_workspace_path, platform=platform)
     if not selected:
@@ -914,7 +933,7 @@ def render(
             return {
                 "ok": True,
                 "message": "；".join(filter(None, details)),
-                "sessionContext": "",
+                "sessionContext": lite_note,
                 "agentmdLoadStatus": [],
                 "agentConfig": agent_config,
             }
@@ -923,6 +942,8 @@ def render(
             [_workspace_binding(session_workspace_path)] if workspace_content is not None else []
         )
         prompt = _compose_prompt(bindings, [], workspace_content, [], domain_context)
+        if lite_note:
+            prompt += "\n\n" + lite_note
         parts: List[str] = []
         session_status: List[dict] = []
         if workspace_content is not None:
@@ -1103,6 +1124,8 @@ def render(
             plugin_workspace, project, platform=platform,
         )
     prompt = _compose_prompt(bindings, system_sections, workspace_content, unit_sections, domain_context)
+    if lite_note:
+        prompt += "\n\n" + lite_note
     remote_n = sum(1 for s in load_status if s["loaded"] and s["source"] == "remote")
     local_n = sum(1 for s in load_status if s["loaded"] and s["source"] == "local")
     miss_n = sum(1 for s in load_status if not s["loaded"])

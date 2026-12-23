@@ -24,7 +24,7 @@ from hooks.parallel_runtime import acquire_lease, get_active_run, load_manifest,
 from hooks.worktree_manager import provision_parallel_worktree, seal_parallel_batch
 from hooks.workflow_launcher import analyze_batches
 from tests.test_parallel_staged_pipeline import _enable_pipeline
-from tests.test_task_runner import _workspace, _add_second_compile_only_batch
+from tests.test_task_runner import _workspace, _append_compile_only_batch
 
 
 class ParallelIntegrationTest(unittest.TestCase):
@@ -684,7 +684,7 @@ class ParallelIntegrationTest(unittest.TestCase):
             assert_batch_worktree_isolated(self.manifest(), "B001", self.integration)
 
     def test_dependent_batch_starts_from_the_integrated_delivery(self):
-        _add_second_compile_only_batch(self.feature_dir)
+        _append_compile_only_batch(self.feature_dir)
         _enable_pipeline(self.feature_dir)
         self.create()
         candidate = self.deliver()
@@ -697,7 +697,7 @@ class ParallelIntegrationTest(unittest.TestCase):
         self.assertTrue(self.integration.exists())
 
     def test_in_progress_batch_keeps_its_start_sha_after_another_delivery(self):
-        _add_second_compile_only_batch(self.feature_dir)
+        _append_compile_only_batch(self.feature_dir)
         root_path = self.feature_dir / "plan.json"
         root = json.loads(root_path.read_text())
         root["batches"][1]["deps"] = []
@@ -726,7 +726,7 @@ class ParallelIntegrationTest(unittest.TestCase):
         self.assertEqual((worktree / "unfinished.txt").read_text(), "unfinished work\n")
 
     def test_shared_physical_repository_has_one_integration_and_one_promotion(self):
-        _add_second_compile_only_batch(self.feature_dir)
+        _append_compile_only_batch(self.feature_dir)
         root_path = self.feature_dir / "plan.json"
         root = json.loads(root_path.read_text())
         root["codeWorkspaces"] = {"default": str(self.source), "web": str(self.source)}
@@ -757,7 +757,7 @@ class ParallelIntegrationTest(unittest.TestCase):
         self.assertEqual(len(self.manifest()["mainPromotion"]["repositories"]), 1)
 
     def test_parallel_promotions_preserve_both_deliveries_and_rebuild_stale_candidate(self):
-        _add_second_compile_only_batch(self.feature_dir)
+        _append_compile_only_batch(self.feature_dir)
         root_path = self.feature_dir / "plan.json"
         root = json.loads(root_path.read_text())
         root["batches"][1]["deps"] = []
@@ -819,7 +819,7 @@ class ParallelIntegrationTest(unittest.TestCase):
         git(other, "config", "user.email", "test@example.com")
         git(other, "config", "user.name", "Test")
         git(other, "branch", "-m", "develop")
-        _add_second_compile_only_batch(self.feature_dir)
+        _append_compile_only_batch(self.feature_dir)
         root_path = self.feature_dir / "plan.json"
         root = json.loads(root_path.read_text())
         root["codeWorkspaces"] = {"default": str(self.source), "web": str(other)}

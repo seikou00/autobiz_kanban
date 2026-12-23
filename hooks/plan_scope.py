@@ -182,7 +182,9 @@ def scope_report(selections: dict[str, ScopeSelection]) -> dict[str, Any]:
     return report
 
 
-def resolve_plan_scope(feature_dir: Path) -> tuple[dict[str, ScopeSelection], list[dict[str, Any]]]:
+def resolve_plan_scope(
+    feature_dir: Path, *, feature: str | None = None, require_design_lock: bool = True
+) -> tuple[dict[str, ScopeSelection], list[dict[str, Any]]]:
     """Use the same coverage universe in publishing and stage validation."""
     scope, errors = load_plan_scope(feature_dir)
     scenarios: set[str] = set()
@@ -194,8 +196,10 @@ def resolve_plan_scope(feature_dir: Path) -> tuple[dict[str, ScopeSelection], li
     # Plan must use the Design snapshot already accepted by dev.design.  Reading
     # design.md here would let an unvalidated edit silently narrow Plan
     # coverage after the lock was produced.
-    design_contract, design_errors = load_confirmed_design_contract(feature_dir, feature_dir.name)
-    errors.extend(design_errors)
+    design_contract = {}
+    if require_design_lock:
+        design_contract, design_errors = load_confirmed_design_contract(feature_dir, feature or feature_dir.name)
+        errors.extend(design_errors)
     design_ids = {
         value
         for kind in ("API", "DATA", "D")

@@ -17,7 +17,9 @@ import json
 import os
 import posixpath
 import re
+import subprocess
 import sys
+import tempfile
 from pathlib import Path
 from typing import Any
 
@@ -30,7 +32,7 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
-from hooks.code_dialogue_ownership import code_dialogue_threads, read_code_dialogues
+from hooks.code_dialogue_ownership import FIX_ID, code_dialogue_threads, read_code_dialogues
 
 try:
     from hooks.code_shell_analysis import analyze_script, normalize_path, absolute_path, executable, Invocation
@@ -412,6 +414,190 @@ def _block_reason(prefix: str, failures: list[dict[str, Any]], directory: str,
     return f"{prefix}: {explanations}\nGUARD_DIAGNOSTICS: " + json.dumps(details, ensure_ascii=False)
 
 
+FIX_BOUND_SCRIPTS = {"task_runner.py", "code_task_context.py", "frontend_verification.py",
+                     "resolve_frontend_html_route.py"}
+
+
+def _python_script(invocation: Invocation) -> tuple[Path | None, list[str]]:
+    if not _executable(invocation.argv[0]).startswith("python"):
+        return None, []
+    args = invocation.argv[1:]
+    while args:
+        if args[:2] == ["-X", "utf8"]:
+            args = args[2:]
+        elif args[0] == "-B":
+            args = args[1:]
+        else:
+            try:
+                return (Path(invocation.cwd) / args[0]).resolve(), args[1:]
+            except (OSError, RuntimeError):
+                break
+    return None, []
+
+
+def _explicit_batch_fix_command(invocation: Invocation) -> bool:
+    if not re.fullmatch(r"python(?:3(?:\.\d+)?)?(?:\.exe)?", _executable(invocation.argv[0])):
+        return False
+    script, args = _python_script(invocation)
+    if invocation.output_files or not args or script is None or script.parent != ROOT / "hooks":
+        return False
+    if script.name == "batch_fix.py":
+        if args[0] == "verify":
+            from hooks.batch_fix import parse_verify_args
+            from hooks.lite_delivery import verification_argv
+
+            try:
+                parsed = parse_verify_args(args)
+                return FIX_ID.fullmatch(parsed.fix_id) is not None and verification_argv(parsed.verify_argv)
+            except ValueError:
+                return False
+        return args[0] in {"locate", "list", "preview", "begin", "status", "stage-docs",
+                           "review", "finish", "resume", "abort"}
+    if script.name not in FIX_BOUND_SCRIPTS:
+        return False
+    if script.name == "task_runner.py":
+        command, *args = args
+        if command in {"next-code-batch", "finish-code-batch"}:
+            return False
+        if command == "prepare-compile":
+            # The runner consumes the remaining tokens once the compiler argv starts.
+            end = 0
+            while end < len(args) and args[end].startswith("--") and args[end] != "--":
+                end += 1 if "=" in args[end] else 2
+            args = args[:end]
+    for index, arg in enumerate(args):
+        if arg == "--":
+            break
+        option, separator, value = arg.partition("=")
+        if option == "--fix-id":
+            fix_id = args[index + 1] if not separator and index + 1 < len(args) else value
+            return FIX_ID.fullmatch(fix_id) is not None
+    return False
+
+
+def _repair_command_reason(analysis, fix: dict) -> str | None:
+    from hooks.batch_fix import _active_runs
+    from hooks.task_run_integrity import strict_task_run_integrity_error
+
+    from hooks.code_dialogue_ownership import fix_repositories, fix_task_binding
+
+    repos = [Path(repo["root"]) for repo in fix_repositories(fix).values()]
+    base = Path(fix["featureDir"])
+    lite_fix = fix.get("workflowTemplate") == "lite-v1"
+    runs = [] if lite_fix else [
+        run for run in _active_runs(base) if run.get("fixId") == fix["fixId"]
+        and run.get("status") == "started" and strict_task_run_integrity_error(run) is None
+    ]
+    inspection = {"cat", "head", "tail", "rg", "grep", "wc", "diff", "stat", "tree"}
+    git_queries = {"status", "diff", "log", "show", "rev-parse", "ls-files", "branch"}
+    trusted = FIX_BOUND_SCRIPTS | {"batch_fix.py", "resolve_next_skill.py"}
+    if analysis.issues:
+        return "BATCH_FIX_UNSUPPORTED_SHELL_FORM"
+    for invocation in analysis.invocations:
+        argv = invocation.argv
+        name = _executable(argv[0])
+        args = argv[1:]
+        if any(not Path(path).resolve().is_relative_to(Path(tempfile.gettempdir()).resolve())
+               or any(Path(path).resolve().is_relative_to(repo) for repo in repos)
+               or Path(path).resolve().is_relative_to(base)
+               for path in invocation.output_files):
+            return "BATCH_FIX_SHELL_OUTPUT_OUT_OF_SCOPE"
+        script, options = _python_script(invocation)
+        if script and script.parent == ROOT / "hooks" and script.name in trusted and not invocation.output_files:
+            if script.name == "resolve_next_skill.py":
+                continue
+            if not _explicit_batch_fix_command(invocation):
+                return "BATCH_FIX_COMMAND_NOT_AUTHORIZED"
+            if script.name == "batch_fix.py" and options[:1] == ["verify"]:
+                from hooks.batch_fix import parse_verify_args
+                from hooks.feature_fix_lite import verify_target
+                from hooks.json_writer_common import resolve_feature, resolve_workspace
+
+                try:
+                    parsed = parse_verify_args(options)
+                    feature = resolve_feature(parsed.feature)
+                    workspace = resolve_workspace(parsed.workspace)
+                    if (parsed.fix_id != fix["fixId"] or feature != fix["feature"]
+                            or workspace != base.parents[2] or not lite_fix):
+                        return "BATCH_FIX_LITE_VERIFY_SCOPE"
+                    verify_target(fix, parsed.repo, parsed.subdir, parsed.verify_argv)
+                except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                    return "BATCH_FIX_LITE_VERIFY_SCOPE"
+            continue
+        if script in {ROOT / "read_state_json.py", ROOT / "inspect_state.py"} and not invocation.output_files:
+            continue
+        if not invocation.output_files and (_is_environment_query(argv) or name in inspection):
+            continue
+        while name == "git" and len(args) >= 2 and args[0] == "-C":
+            args = args[2:]
+        if (name == "git" and args and args[0] in git_queries and not invocation.output_files
+                and not any(value in {"-d", "-D", "-m", "-M", "-c", "-C", "--edit-description", "--set-upstream-to"}
+                            or value.startswith(("--output", "--ext-diff", "--textconv", "--exec"))
+                            for value in args[1:])
+                and (args[0] != "branch" or args[1:] in ([], ["--show-current"], ["--list"]))):
+            continue
+        if fix["status"] == "active" and len(runs) == 1 and _production_compile_argv(argv):
+            binding = fix_task_binding(fix, runs[0]["taskId"])
+            if not _within(invocation.cwd, binding["repo"]):
+                return "BATCH_FIX_COMPILE_NOT_PREPARED"
+            for attempt in runs[0].get("compileAttempts", []):
+                if (attempt.get("status") == "prepared" and attempt.get("argv") == argv
+                        and _normalize_path(attempt.get("executionCwd")) == _normalize_path(invocation.cwd)):
+                    break
+            else:
+                return "BATCH_FIX_COMPILE_NOT_PREPARED"
+            continue
+        return "BATCH_FIX_COMMAND_NOT_AUTHORIZED"
+    return None
+
+
+def _lite_execution_issue(fd: Path, analysis, command: str) -> str | None:
+    from hooks.lite_delivery import lite_record, read_runtime, verification_argv, verification_target
+
+    record = lite_record(fd.parent.parent.parent, fd.name)
+    if not record or record["checkpoint"] not in {"lite_plan_in_progress", "lite_code_in_progress"}:
+        return None
+    for invocation in analysis.invocations:
+        argv = invocation.argv
+        tool = _executable(argv[0]).removesuffix(".exe")
+        script_index = 3 if argv[1:3] == ["-X", "utf8"] else 1
+        if (re.fullmatch(r"py|python(?:3(?:\.\d+)?)?", tool) and len(argv) > script_index + 1
+                and _executable(argv[script_index]) == "lite_delivery.py" and argv[script_index + 1] == "verify"):
+            if record["checkpoint"] != "lite_code_in_progress" or "--" not in argv:
+                return "LITE_VERIFY_REQUIRES_CODE：请先进入 Lite 实现阶段，再运行仓库验证。"
+            split = argv.index("--")
+            options = argv[script_index + 2:split]
+            values = {}
+            while options:
+                flag, equals, value = options.pop(0).partition("=")
+                if flag not in {"--repo", "--subdir", "--feature"} or (not equals and not options):
+                    return "LITE_VERIFY_INVALID_SCOPE：请在当前 Feature 会话按 repoId 调用验证。"
+                values[flag] = value if equals else options.pop(0)
+            if values.get("--feature", fd.name) != fd.name:
+                return "LITE_VERIFY_INVALID_SCOPE：验证目标须属于当前 Feature。"
+            verification_target(read_runtime(fd), values.get("--repo", ""), values.get("--subdir"), argv[split + 1:])
+            continue
+        if tool == "git":
+            args = iter(argv[1:])
+            action = next(args, "")
+            while action == "-C":
+                next(args, "")
+                action = next(args, "")
+            if action not in {"status", "diff", "log", "show", "rev-parse", "ls-files", "branch", "--version"}:
+                return "LITE_DEV_GIT_WRITE_FORBIDDEN：提交及发布由 CI/CD 阶段处理。"
+            if action == "branch" and any(option not in {"--show-current", "--list", "-a", "-r", "-v", "-vv"} for option in args):
+                return "LITE_DEV_GIT_WRITE_FORBIDDEN：开发期间保留原有分支。"
+        if not _is_environment_query(argv) and (verification_argv(argv) or _is_validation_invocation(argv)):
+            return "LITE_VERIFY_REQUIRES_BOUND_REPO：请使用 lite_delivery.py verify --repo <repoId> -- <命令>。"
+    if re.search(r"\bgit(?:\.exe)?\b[^\r\n;&|]*\b(?:commit|push)\b", command, re.IGNORECASE):
+        if analysis.issues or not any(_executable(inv.argv[0]).removesuffix(".exe") == "git"
+                                      for inv in analysis.invocations):
+            return "LITE_DEV_GIT_WRITE_FORBIDDEN：提交及发布由 CI/CD 阶段处理。"
+    if analysis.issues and FORBIDDEN_COMMAND_RE.search(command):
+        return "LITE_VERIFY_REQUIRES_BOUND_REPO：请使用 lite_delivery.py verify 绑定验证仓库。"
+    return None
+
+
 def guard(payload: dict[str, Any]) -> str | None:
     """Authorize every executable statement, with a concrete reason on rejection."""
     tool_name = str(payload.get("tool_name") or payload.get("toolName") or "").lower()
@@ -423,11 +609,67 @@ def guard(payload: dict[str, Any]) -> str | None:
         return None
     base = _execution_directory(payload, tool_input)
     superseded_batch = _superseded_dialogue_batch(payload)
+    analysis = analyze_script(command, base)
+    if (superseded_batch and not analysis.issues and analysis.invocations
+            and all(_explicit_batch_fix_command(invocation) for invocation in analysis.invocations)):
+        superseded_batch = None
+    fd = _feature_dir()
+    from hooks.code_dialogue_ownership import active_batch_fix, fix_repositories
+    from hooks.frontend_route_write_guard import workspace_from_payload
+
+    workspace = fd.parents[2] if fd else workspace_from_payload(payload)
+    features = workspace / ".autobizdevops" / "features" if workspace else None
+    if features is not None:
+        invocation_paths = [base, *(inv.cwd for inv in analysis.invocations)]
+        for inv in analysis.invocations:
+            for index, arg in enumerate(inv.argv[:-1]):
+                if arg == "-C":
+                    invocation_paths.append(str((Path(inv.cwd) / inv.argv[index + 1]).resolve()))
+        matching = []
+        for feature_dir in features.glob("*"):
+            try:
+                fix = active_batch_fix(feature_dir, hydrate=False)
+                if not fix:
+                    continue
+                repos = [item["root"] for item in fix_repositories(fix).values()]
+                if (feature_dir != fd and not any(repo in command or any(_within(directory, repo)
+                        for directory in invocation_paths) for repo in repos)):
+                    continue
+                matching.append(fix)
+            except (OSError, ValueError, KeyError):
+                if feature_dir == fd:
+                    return _block_reason("CODE_EXECUTION_FORBIDDEN",
+                                         [{"code": "BATCH_FIX_GUARD_STATE_INVALID",
+                                           "reason": "BATCH_FIX_GUARD_STATE_INVALID"}],
+                                         base, None, [], "batch_fix", tool_input, payload)
+        for fix in matching:
+            try:
+                reason = _repair_command_reason(analysis, fix)
+            except (OSError, ValueError, KeyError, subprocess.SubprocessError):
+                reason = "BATCH_FIX_GUARD_STATE_INVALID"
+            if superseded_batch and (reason or not analysis.invocations or not all(
+                _explicit_batch_fix_command(invocation) or _production_compile_argv(invocation.argv)
+                for invocation in analysis.invocations
+            )):
+                break
+            if reason:
+                return _block_reason("CODE_EXECUTION_FORBIDDEN", [{"code": reason, "reason": reason}],
+                                     base, None, [], "batch_fix", tool_input, payload)
+        else:
+            if matching:
+                return None
     if superseded_batch:
         failure = {"code": "CODE_DIALOGUE_SUPERSEDED",
                    "reason": f"Batch {superseded_batch} 的执行权已交给新对话，请结束本回合"}
         return _block_reason("CODE_EXECUTION_FORBIDDEN", [failure], base, None, [], "shell", tool_input, payload)
-    analysis = analyze_script(command, base)
+    if fd is not None:
+        try:
+            issue = _lite_execution_issue(fd, analysis, command)
+        except (OSError, ValueError, subprocess.SubprocessError) as exc:
+            issue = f"LITE_STATE_INVALID：{exc}"
+        if issue:
+            return _block_reason("CODE_EXECUTION_FORBIDDEN", [{"code": issue.split("：", 1)[0], "reason": issue}],
+                                 base, None, [], "shell", tool_input, payload)
     has_validation = any(_is_validation_invocation(inv.argv) for inv in analysis.invocations)
     if not has_validation and not (analysis.issues and FORBIDDEN_COMMAND_RE.search(command)):
         return None

@@ -15,6 +15,7 @@ import subprocess
 import sys
 import tempfile
 import uuid
+from contextlib import nullcontext
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
@@ -40,6 +41,8 @@ from board_core.state_store import (  # noqa: E402
     write_state_records_preserving_raw,
 )
 from board_core.workflow import find_effective_current_node  # noqa: E402
+from board_core.workflow_compiler import LITE_WORKFLOW_TEMPLATE  # noqa: E402
+from hooks import lite_delivery  # noqa: E402
 from hooks.evidence_kernel import FileLock  # noqa: E402
 from hooks.json_writer_common import atomic_write_json  # noqa: E402
 from hooks.git_runtime import git_command  # noqa: E402
@@ -1011,6 +1014,11 @@ def prepare_stage_rollback(
             stage=stage,
             errors=[f"feature 不是安全的相对路径: {feature}"],
         )
+    from hooks.code_dialogue_ownership import active_batch_fix
+    active_fix = active_batch_fix(workspace / ".autobizdevops" / "features" / feature)
+    if active_fix:
+        return _failed_plan(workspace=workspace, feature=feature, stage=stage,
+                            errors=[f'BATCH_FIX_PAUSED: {active_fix["fixId"]}'])
     if not stage:
         return _failed_plan(workspace=workspace, feature=feature, stage=stage, errors=["stage 不能为空"])
     if code_source not in {"keep", "restore"}:
@@ -1067,6 +1075,11 @@ def prepare_stage_rollback(
             raw_records=state_result.raw_records,
         )
 
+    is_lite = record.get("workflowTemplate") == LITE_WORKFLOW_TEMPLATE
+    if is_lite and code_source == "restore":
+        return _failed_plan(workspace=workspace, feature=feature, stage=stage,
+                            errors=["lite-v1 不支持自动恢复多仓源码，请使用 --code-source keep"],
+                            old_checkpoint=record.get("checkpoint"), raw_records=state_result.raw_records)
     try:
         contracts = load_record_workflow_contracts(ROOT, record, workspace=workspace)
     except BoardConfigError as exc:
@@ -1201,6 +1214,14 @@ def prepare_stage_rollback(
             feature_dir=feature_dir,
             raw_records=state_result.raw_records,
         )
+    if is_lite and target_node_id in {"lite.plan", "lite.code"}:
+        runtime_path = feature_dir / lite_delivery.RUNTIME
+        try:
+            lite_delivery.read_runtime(feature_dir)
+        except (OSError, ValueError) as exc:
+            return _failed_plan(workspace=workspace, feature=feature, stage=stage,
+                                errors=[f"Lite 仓库绑定记录不可用: {exc}"], feature_dir=feature_dir)
+        artifact_paths = (*artifact_paths, runtime_path)
 
     code_in_scope = any(
         str(node.get("id", "")) == "dev.code"
@@ -1279,6 +1300,8 @@ def prepare_stage_rollback(
     new_record["stage"] = contracts.stage_labels.get(new_checkpoint, "")
     new_record["updated_at"] = updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     new_record.pop("needsFixFromCheckpoint", None)
+    if is_lite and target_node_id == "lite.plan":
+        new_record.pop("litePlanSha256", None)
     new_records = {
         slug: dict(existing)
         for slug, existing in state_result.records.items()
@@ -1623,9 +1646,23 @@ def _mark_code_session_rolled_back(workspace: Path, feature: str, rollback_id: s
 def execute_stage_rollback(plan: RollbackPlan) -> RollbackResult:
     if not plan.ok:
         return RollbackResult(ok=False, plan=plan, errors=plan.errors)
-    with _rollback_feature_lock(plan.workspace, plan.feature):
-        with _rollback_history_lock(plan.workspace):
+    lite = plan.old_records.get(plan.feature, {}).get("workflowTemplate") == LITE_WORKFLOW_TEMPLATE
+    lock = lite_delivery.runtime_lock(plan.workspace, plan.feature) if lite else nullcontext()
+    state_lock = FileLock(plan.workspace / ".autobizdevops/.batch-fix-state.lock", timeout=5)
+    try:
+        with state_lock, _rollback_feature_lock(plan.workspace, plan.feature), lock, _rollback_history_lock(plan.workspace):
+            from hooks.code_dialogue_ownership import active_batch_fix
+
+            fix = active_batch_fix(plan.workspace / ".autobizdevops" / "features" / plan.feature, hydrate=False)
+            if fix:
+                return RollbackResult(ok=False, plan=plan, errors=(f'BATCH_FIX_PAUSED: {fix["fixId"]}',))
+            if lite:
+                current = load_state_json_records_result(plan.workspace)
+                if current.records != plan.old_records or current.raw_records != plan.raw_records:
+                    return RollbackResult(ok=False, plan=plan, errors=("Lite 状态已变化，请重新预览回退。",))
             return _execute_stage_rollback_locked(plan)
+    except (OSError, ValueError) as exc:
+        return RollbackResult(ok=False, plan=plan, errors=(str(exc),))
 
 
 def _execute_stage_rollback_locked(plan: RollbackPlan) -> RollbackResult:
@@ -1721,6 +1758,10 @@ def _execute_stage_rollback_locked(plan: RollbackPlan) -> RollbackResult:
             _remove_path(get_feature_active_dir(plan.workspace, plan.feature) / ".plan.lock")
             if plan.code_source == "restore":
                 restored_source_files = _execute_source_restore(plan.workspace, plan.feature, source_plan)
+
+        if plan.target_node_id in {"lite.plan", "lite.code"}:
+            lite_delivery.reset_runtime(active_feature_dir, reset_scope=plan.target_node_id == "lite.plan",
+                                        backup=artifact_backup_dir)
 
         write_state_records_preserving_raw(
             plan.workspace,

@@ -5,6 +5,7 @@
 from __future__ import print_function
 
 import json
+import subprocess
 import sys
 from pathlib import Path
 
@@ -15,7 +16,7 @@ if str(ROOT) not in sys.path:
 
 from board_core.state_store import load_state_json_records_result  # noqa: E402
 from hooks.candidate_digest import compute  # noqa: E402
-from hooks.paths import get_plugin_output_workspace, resolve_env_feature  # noqa: E402
+from hooks.paths import resolve_env_feature  # noqa: E402
 from hooks.rollback_stage import execute_stage_rollback, prepare_stage_rollback  # noqa: E402
 
 
@@ -24,8 +25,24 @@ from hooks.rollback_stage import execute_stage_rollback, prepare_stage_rollback 
 VERIFIED_CHECKPOINTS = {"code_done", "cicd_in_progress", "cicd_done"}
 
 
-def invalidate_if_stale(workspace, feature):
+def invalidate_if_stale(workspace, feature, *, payload=None):
     workspace = Path(workspace).resolve()
+    from hooks.batch_fix import observe_fix_sources, related_batch_fixes
+    from hooks.runtime_artifact_guard import (
+        FILE_WRITE_TOOLS, tool_call_id, tool_name, tool_working_directory, tool_write_paths,
+    )
+
+    data = payload or {}
+    name = tool_name(data)
+    paths = tool_write_paths(data)
+    call_id = tool_call_id(data) if paths or name in FILE_WRITE_TOOLS else None
+    cwd = tool_working_directory(data) if name.lower() in {"execute", "bash", "shell"} else None
+    observed = False
+    for base, targets in related_batch_fixes(workspace, paths, feature=feature, cwd=cwd, call_id=call_id).items():
+        if observe_fix_sources(base, targets, call_id=call_id):
+            observed = True
+    if observed or not feature:
+        return None
     state = load_state_json_records_result(workspace)
     record = state.records.get(feature) if not state.fatal_errors else None
     checkpoint = record.get("checkpoint") if isinstance(record, dict) else None
@@ -61,16 +78,22 @@ def invalidate_if_stale(workspace, feature):
 
 def main():
     raw = sys.stdin.read()
+    payload = {}
     if raw.strip():
         try:
-            json.loads(raw)
+            payload = json.loads(raw)
         except ValueError:
             return 0
     try:
-        workspace = get_plugin_output_workspace()
-        feature = resolve_env_feature(None, required=True)
-        result = invalidate_if_stale(workspace, feature)
-    except ValueError as exc:
+        from hooks.frontend_route_write_guard import workspace_from_payload
+
+        data = payload if isinstance(payload, dict) else {}
+        workspace = workspace_from_payload(data)
+        if workspace is None:
+            raise ValueError("verified_digest_workspace_required")
+        feature = resolve_env_feature(None, required=False)
+        result = invalidate_if_stale(workspace, feature, payload=data)
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
         print(str(exc), file=sys.stderr)
         return 2
     if result is not None:

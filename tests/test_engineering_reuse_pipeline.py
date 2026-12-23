@@ -23,7 +23,7 @@ from hooks.utest_policy import POLICY, policy_snapshot, stage_budget, deadline_r
 from hooks.worktree_manager import seal_parallel_batch, provision_parallel_worktree
 from tests import test_code_stage_authority as authority
 from tests import test_engineering_context as engineering
-from tests.test_task_runner import _add_second_compile_only_batch
+from tests.test_task_runner import _append_compile_only_batch
 
 
 class DurablePolicyTest(unittest.TestCase):
@@ -157,7 +157,7 @@ class BoundReusePipelineTest(unittest.TestCase):
             (repo / "SharedApi.java").write_text("package example;\npublic class SharedApi {\n public static int value() { return 1; }\n}\n")
             subprocess.run(["git", "add", "SharedApi.java"], cwd=repo, check=True, capture_output=True)
             subprocess.run(["git", "commit", "-qm", "shared API"], cwd=repo, check=True, capture_output=True)
-            _add_second_compile_only_batch(feature)
+            _append_compile_only_batch(feature)
             return workspace, feature, repo
         with patch.object(authority, "_workspace", side_effect=with_shared_source):
             self.a.setUp()

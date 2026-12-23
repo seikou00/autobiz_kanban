@@ -60,6 +60,7 @@ from board_core.contracts import (  # noqa: E402
 )
 from board_core.state_store import (  # noqa: E402
     EMPTY_CELL,
+    LITE_STATE_RECOVERY_ERROR,
     check_or_fix_state_sync,
     parse_state_md_records,
     render_state_md,
@@ -70,6 +71,7 @@ from board_core.workflow_closure import solve_node_closure  # noqa: E402
 from board_core.workflow_compiler import (  # noqa: E402
     BASE_WORKFLOW_PROFILE,
     BASE_WORKFLOW_TEMPLATE,
+    LITE_WORKFLOW_TEMPLATE,
     WorkflowCompileError,
     configured_workflow_templates,
     normalize_workflow_profile,
@@ -112,6 +114,8 @@ def _generate_state_json_from_state_md(state_md: Path) -> str:
         return _generate_state_json()
 
     records, errors = parse_state_md_records(state_md.read_text(encoding="utf-8", errors="ignore"))
+    if LITE_STATE_RECOVERY_ERROR in errors:
+        raise ValueError(LITE_STATE_RECOVERY_ERROR)
     if errors:
         return _generate_state_json()
     return state_json_content_from_records(records)
@@ -171,7 +175,8 @@ def init_workspace(workspace: Path, force: bool = False) -> Dict[str, object]:
 
     state_json = get_state_json_path(workspace)
     state_md = get_state_md_path(workspace)
-    _write_if_missing(state_json, _generate_state_json_from_state_md(state_md), result["created"])
+    if not state_json.exists():
+        _write_if_missing(state_json, _generate_state_json_from_state_md(state_md), result["created"])
     _write_if_missing(state_md, _generate_state_md(), result["created"])
     check_or_fix_state_sync(workspace, fix=True)
 
@@ -251,6 +256,8 @@ def create_feature(
     *,
     workflow_template: str = BASE_WORKFLOW_TEMPLATE,
     workflow_nodes: list[str] | None = None,
+    selected_deploy_units: str = "",
+    session_workspace_path: str = "",
 ) -> Dict[str, object]:
     workspace = workspace.resolve()
     workflow_profile = normalize_workflow_profile(workflow_profile)
@@ -283,6 +290,8 @@ def create_feature(
         for required_id in template_spec.get("requiredNodes", []):
             if required_id not in effective_nodes:
                 effective_nodes.append(required_id)
+        if effective_nodes and template_spec["kind"] == "fixed":
+            raise WorkflowCompileError(f"fixed workflow template {workflow_template} does not accept workflowNodes")
         if effective_nodes:
             closure = solve_node_closure(base_config, effective_nodes)
             record["workflowNodes"] = list(closure.nodes)
@@ -306,25 +315,38 @@ def create_feature(
     record["checkpoint"] = initial_checkpoint
     record["stage"] = contracts.stage_labels.get(initial_checkpoint, "")
 
-    sync_result = check_or_fix_state_sync(workspace, fix=True)
-    if not sync_result.state_exists:
-        print(f"ERROR: Workspace 未初始化，缺少 state.json: {get_state_json_path(workspace)}", file=sys.stderr)
-        sys.exit(1)
-    if sync_result.errors:
-        print("ERROR: 状态文件异常:", file=sys.stderr)
-        for error in sync_result.errors:
-            print(f"  - {error}", file=sys.stderr)
-        sys.exit(1)
-    if feature in sync_result.records or feature in sync_result.raw_records:
-        print(f"ERROR: Feature 已存在于 state.json: {feature}", file=sys.stderr)
-        sys.exit(1)
+    binding = None
+    if workflow_template == LITE_WORKFLOW_TEMPLATE:
+        from hooks.lite_delivery import initial_binding, write_runtime
 
-    ensure_dir(feature_dir)
+        binding = initial_binding(selected_deploy_units, session_workspace_path)
 
-    record["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
-    records = {slug: dict(existing) for slug, existing in sync_result.records.items()}
-    records[feature] = record
-    write_state_records_preserving_raw(workspace, records, raw_records=sync_result.raw_records)
+    from hooks.evidence_kernel import FileLock
+
+    with FileLock(workspace / ".autobizdevops" / ".batch-fix-state.lock"):
+        sync_result = check_or_fix_state_sync(workspace, fix=True)
+        if not sync_result.state_exists:
+            print(f"ERROR: Workspace 未初始化，缺少 state.json: {get_state_json_path(workspace)}", file=sys.stderr)
+            sys.exit(1)
+        if sync_result.errors:
+            print("ERROR: 状态文件异常:", file=sys.stderr)
+            for error in sync_result.errors:
+                print(f"  - {error}", file=sys.stderr)
+            sys.exit(1)
+        if feature in sync_result.records or feature in sync_result.raw_records:
+            print(f"ERROR: Feature 已存在于 state.json: {feature}", file=sys.stderr)
+            sys.exit(1)
+
+        if binding is not None:
+            feature_dir.mkdir()
+            write_runtime(feature_dir, binding)
+        else:
+            ensure_dir(feature_dir)
+
+        record["updated_at"] = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        records = {slug: dict(existing) for slug, existing in sync_result.records.items()}
+        records[feature] = record
+        write_state_records_preserving_raw(workspace, records, raw_records=sync_result.raw_records)
 
     return {
         "initialized": feature_dir.is_dir(),
@@ -344,7 +366,7 @@ def main() -> None:
     parser.add_argument(
         "--workflow-template",
         default=BASE_WORKFLOW_TEMPLATE,
-        help="Workflow template for createFeature: standard",
+        help="Workflow template for createFeature: standard or lite-v1",
     )
     parser.add_argument(
         "--workflow-nodes",
@@ -356,12 +378,9 @@ def main() -> None:
         "--selected-deployUnit",
         dest="selected_deploy_units",
         default="",
-        help=(
-            "占位参数：UI 在 createFeature 勾选的部署单元（JSON 数组字符串）。"
-            "当前仅接收以保证命令可解析，不落库（沿用「选择不落库」决策），"
-            "由 session_context_inject 在会话期现传消费。"
-        ),
+        help="部署单元 JSON 数组。lite-v1 用它初始化仓库绑定。",
     )
+    parser.add_argument("--session-workspace-path", default="", help="lite-v1 单仓目录模式的 Git 根或组件目录（CLI 可选）")
     parser.add_argument("--force", action="store_true", help="Force re-initialization (will backup existing)")
     args = parser.parse_args()
 
@@ -370,16 +389,21 @@ def main() -> None:
         print(f"ERROR: Workspace does not exist: {workspace}", file=sys.stderr)
         sys.exit(1)
 
-    if args.mode == "createFeature":
-        result = create_feature(
-            workspace,
-            args.feature or "",
-            args.workflow_profile,
-            workflow_template=args.workflow_template,
-            workflow_nodes=args.workflow_nodes or None,
-        )
-    else:
-        result = init_workspace(workspace, force=args.force)
+    try:
+        if args.mode == "createFeature":
+            result = create_feature(
+                workspace,
+                args.feature or "",
+                args.workflow_profile,
+                workflow_template=args.workflow_template,
+                workflow_nodes=args.workflow_nodes or None,
+                selected_deploy_units=args.selected_deploy_units,
+                session_workspace_path=args.session_workspace_path,
+            )
+        else:
+            result = init_workspace(workspace, force=args.force)
+    except (OSError, ValueError) as exc:
+        parser.exit(1, f"ERROR: {exc}\n")
 
     print(result["message"])
     if result["backup"]:

@@ -261,6 +261,72 @@ def _check_completion(
     return errors
 
 
+def check_batch_fix_history(feature_dir: Path, batch: dict, ledger: dict) -> list[str]:
+    """Check the original dialogue receipt and every published repair successor."""
+    from hooks.code_dialogue_ownership import batch_fix_dir, fix_receipt_batch
+    from hooks.task_run_integrity import task_run_integrity_sha256
+
+    batch_id = batch["batchId"]
+    entry = ledger["batches"].get(batch_id, {})
+    history = entry.get("fixHistory", [])
+    current = {task["id"]: task.get("latestImplementationEvidenceId") for task in batch["tasks"]}
+    if (batch.get("status") != "done" or not entry.get("receiptId") or not entry.get("reviewSummary")
+            or batch.get("deliveryReceiptId") != entry["receiptId"] or batch.get("deliveryRunId") != ledger["id"]
+            or entry.get("implementationEvidenceIds") != current):
+        return [f"{batch_id}.code_dialogue_review_missing"]
+    if not history and not batch.get("latestFixReceiptId"):
+        return []
+    reason = f"{batch_id}.batch_fix_history_invalid"
+    try:
+        if (not isinstance(history, list) or not history or len(history) != len(set(history))
+                or batch.get("latestFixReceiptId") != history[-1]):
+            return [reason]
+        prior = dict(entry["baseImplementationEvidenceIds"])
+        if set(prior) != set(current):
+            return [reason]
+        by_id = {record["evidenceId"]: record for record in read_records(stream_path(feature_dir))}
+        if any(by_id.get(value, {}).get("taskId") != key for key, value in prior.items()):
+            return [reason]
+        previous = None
+        for fix_id in history:
+            path = batch_fix_dir(feature_dir, fix_id) / "receipt.json"
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            batch_receipt = fix_receipt_batch(receipt, batch_id)
+            before = batch_receipt["beforeEvidenceIds"]
+            after = batch_receipt["afterEvidenceIds"]
+            if (receipt["fixId"] != fix_id or receipt["feature"] != feature_dir.name
+                    or batch_receipt["prevFixReceiptId"] != previous
+                    or batch_receipt["deliveryReceiptId"] != entry["receiptId"]
+                    or batch_receipt["deliveryRunId"] != ledger["id"]
+                    or not receipt["reviewSummary"] or not after or set(before) != set(after)
+                    or any(prior.get(task_id) != ev_id for task_id, ev_id in before.items())):
+                return [reason]
+            for task_id, ev_id in after.items():
+                record = by_id.get(ev_id, {})
+                run_id = batch_receipt["runIds"][task_id]
+                if not isinstance(run_id, str) or Path(run_id).name != run_id:
+                    return [reason]
+                run = json.loads((feature_dir / ".task-runs" / task_id / (run_id + ".json")).read_text(encoding="utf-8"))
+                if (record.get("priorEvidenceId") != before[task_id] or record.get("fixId") != fix_id
+                        or record.get("taskId") != task_id or record.get("runId") != run_id
+                        or record.get("action") != "implementation" or run.get("implementationEvidenceId") != ev_id
+                        or run.get("fixId") != fix_id or run.get("taskId") != task_id or run.get("runId") != run_id
+                        or run.get("status") != "implemented" or run.get("batchId") != batch_id
+                        or run.get("featureId") != feature_dir.name
+                        or run.get("taskContractSha256") != batch_receipt["taskContracts"][task_id]
+                        or run.get("integritySha256") != task_run_integrity_sha256(run)):
+                    return [reason]
+            prior.update(after)
+            previous = fix_id
+        root = json.loads(plan_json_path(feature_dir).read_text(encoding="utf-8"))
+        root_entry = next(value for value in root["batches"] if value["id"] == batch_id)
+        if prior != current or root_entry.get("latestFixReceiptId") != previous:
+            return [reason]
+    except (KeyError, ValueError, TypeError, OSError, StopIteration, AttributeError):
+        return [reason]
+    return []
+
+
 def _check_batch_completion(
     plan: dict[str, Any],
     by_id: dict[str, dict[str, Any]],
@@ -279,17 +345,8 @@ def _check_batch_completion(
     if ledger is not None and ledger.is_file():
         try:
             state = json.loads(ledger.read_text(encoding="utf-8"))
-            for batch_id, batch in batch_plans.items():
-                entry = state["batches"].get(batch_id) or {}
-                if (
-                    batch.get("status") != "done" or not entry.get("receiptId")
-                    or batch.get("deliveryReceiptId") != entry["receiptId"]
-                    or batch.get("deliveryRunId") != state["id"] or not entry.get("reviewSummary")
-                    or entry.get("implementationEvidenceIds") != {
-                        task["id"]: task.get("latestImplementationEvidenceId") for task in batch["tasks"]
-                    }
-                ):
-                    errors.append(f"{batch_id}.code_dialogue_review_missing")
+            for batch in batch_plans.values():
+                errors.extend(check_batch_fix_history(feature_dir, batch, state))
         except (OSError, ValueError, KeyError, TypeError):
             return ["code_dialogue_review_ledger_invalid"]
         return errors

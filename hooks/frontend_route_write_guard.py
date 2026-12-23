@@ -5,10 +5,10 @@ from __future__ import annotations
 
 import json
 import os
+import subprocess
 import sys
 import time
 from pathlib import Path
-from urllib.parse import unquote, urlparse
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -34,18 +34,13 @@ from hooks.task_run_integrity import strict_task_run_integrity_error  # noqa: E4
 from hooks.plan_write_ownership import is_test_asset_path  # noqa: E402
 from hooks.utest_test_environment import prospective_content, validate_worktree_pom  # noqa: E402
 from hooks.merge_resolution import resolution_write_error  # noqa: E402
+from hooks.runtime_artifact_guard import (  # noqa: E402
+    FILE_WRITE_TOOLS, tool_call_id, tool_name, tool_session_id, tool_working_directory, tool_write_paths,
+)
 from ui_context import UIContextError, load_ui_context  # noqa: E402
 
 
 BLOCK_EXIT_CODE = 2
-PATH_KEYS = {
-    "filePath",
-    "file_path",
-    "path",
-    "filename",
-    "absolutePath",
-    "relativePath",
-}
 FRONTEND_CODE_SUFFIXES = {
     ".tsx",
     ".jsx",
@@ -92,33 +87,6 @@ def read_stdin_text() -> str:
         return raw.decode(sys.stdin.encoding or "utf-8", errors="replace")
 
 
-def path_from_uri(value: str) -> str:
-    parsed = urlparse(value)
-    if parsed.scheme != "file":
-        return value
-    return unquote(parsed.path)
-
-
-def normalize_path(path: str, cwd: Path) -> Path:
-    normalized = Path(path_from_uri(path).replace("\\", "/")).expanduser()
-    if not normalized.is_absolute():
-        normalized = cwd / normalized
-    return normalized.resolve(strict=False)
-
-
-def extract_candidate_paths(value: object) -> list[str]:
-    if not isinstance(value, dict):
-        return []
-    paths: list[str] = []
-    for key in PATH_KEYS:
-        raw = value.get(key)
-        if isinstance(raw, str) and raw.strip():
-            paths.append(raw)
-        elif isinstance(raw, list):
-            paths.extend(item for item in raw if isinstance(item, str) and item.strip())
-    return paths
-
-
 def workspace_from_payload(payload: dict) -> Path | None:
     plugin_workspace = str(os.environ.get("PLUGIN_WORKSPACE") or "").strip()
     project_code = resolve_project_dir(os.environ)
@@ -127,8 +95,9 @@ def workspace_from_payload(payload: dict) -> Path | None:
     try:
         return get_plugin_output_workspace()
     except ValueError:
-        workspace = os.environ.get("WORKSPACE_PATH") or payload.get("cwd")
-        return Path(workspace).resolve(strict=False) if workspace else None
+        if workspace := os.environ.get("WORKSPACE_PATH"):
+            return Path(workspace).resolve(strict=False)
+        return tool_working_directory(payload) if payload.get("cwd") else None
 
 
 def current_feature() -> str:
@@ -170,16 +139,13 @@ def block(reason: str, *, system_message: str | None = None) -> int:
     try:
         from hooks.parallel_failure import record_hook_block
         payload = _CURRENT_PAYLOAD if isinstance(_CURRENT_PAYLOAD, dict) else {}
-        tool_input = payload.get("tool_input") if isinstance(payload.get("tool_input"), dict) else {}
-        cwd = Path(payload.get("cwd") or Path.cwd()).resolve(strict=False)
-        raw_paths = extract_candidate_paths(tool_input)
-        target = normalize_path(raw_paths[0], cwd) if raw_paths else None
+        target = next(iter(tool_write_paths(payload)), None)
         record_hook_block(
             workspace=workspace_from_payload(payload),
             feature=current_feature() or None,
             hook_name="frontend_route_write_guard",
             error_code=_classify_write_block_code(reason),
-            blocked_tool=str(payload.get("tool_name") or payload.get("toolName") or "write_file"),
+            blocked_tool=tool_name(payload) or "write_file",
             target_path=target,
             host_dispatch_auth=payload.get("hostDispatchAuth") if isinstance(payload.get("hostDispatchAuth"), dict) else None,
         )
@@ -256,20 +222,23 @@ def protocol_next_step(feature: str, missing: list[str], task_id: str | None = N
     return "rerun frontend route protocol"
 
 
-def validate_frontend_write(workspace: Path, feature: str, *, target_path: Path | None = None) -> int:
+def validate_frontend_write(workspace: Path, feature: str, *, target_path: Path | None = None,
+                            repair_scope: tuple[str, str] | None = None) -> int:
     try:
-        ui_context = load_ui_context(workspace / ".autobizdevops" / "features" / feature)
+        ui_context = load_ui_context(feature_dir(workspace, feature))
     except UIContextError as exc:
         return block(f"UI_CONTEXT.json 非法，无法解析前端 route: {exc}")
     if isinstance(ui_context, dict) and ui_context.get("uiRequired") is False:
         return block("UI_CONTEXT.json 标记 uiRequired=false，当前任务不允许写前端业务代码")
 
-    batch_id, task_id = _frontend_route_scope(workspace, feature, target_path)
+    batch_id, task_id = repair_scope or _frontend_route_scope(workspace, feature, target_path)
     try:
         evidence_file = existing_evidence_path(workspace, feature, task_id)
     except FrontendRouteError as exc:
         return block(f"活动 TASK 的前端 route 身份无效: {exc}")
     evidence = read_json(evidence_file)
+    if not evidence and repair_scope:
+        return block("batch fix requires fresh task-scoped FRONTEND_ROUTE.json")
     if not evidence:
         try:
             resolved = resolve_frontend_route(
@@ -570,7 +539,7 @@ def validate_code_task_run_write(
             system_message="活动 task run 的路径身份与密封内容不一致，禁止据此授权写代码。",
         )
     if run.get("codeSessionRunId") is not None or run.get("codeSessionThreadId") is not None:
-        hook_session = (_CURRENT_PAYLOAD or {}).get("session_id") or os.environ.get("SESSION_ID")
+        hook_session = tool_session_id(_CURRENT_PAYLOAD or {})
         batch_id = run["batchId"]
         try:
             ledger = read_code_dialogues(feature_dir(workspace, feature))
@@ -595,30 +564,7 @@ def validate_code_task_run_write(
     return 0
 
 
-def main() -> int:
-    global _CURRENT_PAYLOAD
-    raw_input = read_stdin_text()
-    if not raw_input.strip():
-        return 0
-    payload = json.loads(raw_input)
-    _CURRENT_PAYLOAD = payload if isinstance(payload, dict) else None
-    cwd = Path(payload.get("cwd") or Path.cwd()).resolve(strict=False)
-    candidate_paths = [
-        normalize_path(raw_path, cwd)
-        for raw_path in extract_candidate_paths(payload.get("tool_input", {}))
-    ]
-    if any(is_any_task_run_artifact_path(path) for path in candidate_paths):
-        return block(
-            ".task-runs artifacts are runner-owned and cannot be edited directly",
-            system_message=".task-runs 只能由 task_runner 原子写入，禁止手工创建或修改。",
-        )
-    feature = current_feature()
-    if not feature:
-        return 0
-    workspace = workspace_from_payload(payload)
-    if workspace is None or current_checkpoint(workspace, feature) != "code_in_progress":
-        return 0
-
+def _validate_code_writes(workspace: Path, feature: str, candidate_paths: list[Path], payload: dict) -> int:
     for target_path in candidate_paths:
         resolution_result = validate_merge_resolution_write(workspace, feature, target_path)
         if resolution_result is not None:
@@ -657,6 +603,70 @@ def main() -> int:
             result = validate_code_task_run_write(workspace, feature, target_path=target_path)
             if result:
                 return result
+    return 0
+
+
+def main() -> int:
+    global _CURRENT_PAYLOAD
+    raw_input = read_stdin_text()
+    if not raw_input.strip():
+        return 0
+    payload = json.loads(raw_input)
+    if not isinstance(payload, dict):
+        return 0
+    _CURRENT_PAYLOAD = payload
+    try:
+        candidate_paths = tool_write_paths(payload)
+        if any(is_any_task_run_artifact_path(path) for path in candidate_paths):
+            return block(
+                ".task-runs artifacts are runner-owned and cannot be edited directly",
+                system_message=".task-runs 只能由 task_runner 原子写入，禁止手工创建或修改。",
+            )
+        feature = current_feature()
+        workspace = workspace_from_payload(payload)
+        if workspace is None:
+            return 0
+        from hooks.batch_fix import check_fix_source_writes, related_batch_fixes
+        from hooks.lite_delivery import feature_base, lite_record, validate_write_targets
+
+        missing_paths = not candidate_paths and tool_name(payload) in FILE_WRITE_TOOLS
+        cwd = tool_working_directory(payload) if missing_paths else None
+        lexical = tool_write_paths(payload, preserve_lexical=True) if candidate_paths else []
+        related = related_batch_fixes(workspace, candidate_paths, feature=feature if missing_paths else None,
+                                      cwd=cwd, lexical_paths=lexical)
+        if len(related) > 1:
+            return block("batch_fix_multiple_write_owners")
+        base, targets = next(iter(related.items()), (None, []))
+        lite = lite_record(workspace, feature) if feature else None
+        if base is not None:
+            from hooks.code_dialogue_ownership import active_batch_fix
+            from hooks.runtime_artifact_guard import _fix_target
+
+            active_fix = active_batch_fix(base, hydrate=False)
+            if active_fix and active_fix.get("schemaVersion") == 2:
+                if [str(path) for path in lexical] != [str(path) for path in candidate_paths]:
+                    return block("batch_fix_unsafe_path")
+                if feature and feature != base.name:
+                    return block("batch_fix_feature_context_mismatch")
+                if any(path not in targets and _fix_target(path) is not False for path in candidate_paths):
+                    return block("batch_fix_source_write_unowned")
+                if len(targets) != len(candidate_paths):
+                    return block("batch_fix_separate_source_and_document_writes")
+            if not targets:
+                return block("batch_fix_source_write_paths_required")
+        if lite and base is None and lite["checkpoint"] in {"lite_plan_in_progress", "lite_code_in_progress"}:
+            validate_write_targets(feature_base(workspace, feature), lite, lexical)
+        if feature and current_checkpoint(workspace, feature) == "code_in_progress":
+            fix_targets = {str(path) for path in targets}
+            remaining = [path for path in candidate_paths if str(path) not in fix_targets]
+            if result := _validate_code_writes(workspace, feature, remaining, payload):
+                return result
+        if base is not None and not check_fix_source_writes(
+            base, targets, call_id=tool_call_id(payload),
+        ):
+            return block("batch_fix_source_write_unowned")
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError) as exc:
+        return block(str(exc))
     return 0
 
 

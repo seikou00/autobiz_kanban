@@ -120,7 +120,7 @@ class InspectSkillContractPlainTest(unittest.TestCase):
 
         # Still produced upstream inside lean (dev.specs), just not written yet.
         self.assertIn("proposal.md", output)
-        # Produced by nodes lean drops (biz.prd / dev.plan / dev.detail_design).
+        # Produced by nodes lean drops (biz.prd / dev.plan).
         self.assertNotIn("PRD.md", output)
         self.assertNotIn("design.md", output)
         self.assertNotIn("plan.json", output)

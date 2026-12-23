@@ -54,6 +54,7 @@ python -X utf8 "${pluginPath}/read_state_json.py" --feature "${feature}"
 
 3. 每次需要当前 checkpoint 时，运行上面脚本读取，不得从 `hooks.ndjson` 等其他文件推断。
 4. 读取仓库构建配置、流水线配置、已有流程产物和用户输入，整理 CI/CD 所需上下文
+   - `lite-v1` 读取最新 `DELIVERY_SUMMARY.md`，按 Git 根核对已批准组件、待提交改动和验证结果。已交付的功能缺陷交由 [`/autobizdevops-feature-fix`](../../autobizdevops-feature-fix/SKILL.md) 处理。
 5. 使用统一脚本将当前 Feature 的 checkpoint 推进为 `cicd_in_progress`。写 `CI/CD（来源: Dev 交接）`：
 
 ```bash
@@ -75,6 +76,7 @@ python -X utf8 "${pluginPath}/hooks/update_checkpoint.py" --checkpoint cicd_in_p
 ### 提交代码
 
 1. 用户要求提交代码时，只纳入当前 Feature 的代码与 CI/CD 产物。
+   - `lite-v1` 按摘要中有改动的 Git 根分别处理。从 Git 根用 `git -C "<repoRoot>" status` 检查，再用 `git -C "<repoRoot>" --literal-pathspecs add -- <paths>` 和 `git -C "<repoRoot>" --literal-pathspecs commit -m "<摘要>" -- <paths>` 各自执行。`<paths>` 使用摘要列出的具体 Git 根相对路径。已完成的仓库不重复提交。
 2. 先单独执行 `git add`；成功后再单独执行 `git commit`，不得使用 `&&` 合并两条命令。
 3. `git commit` 会打开 DevClaw 提交卡片。等待用户完成卡片，仅命令成功返回后才视为提交完成。
 4. 用户取消卡片、未选择任务卡片或命令失败时，告知用户改动已暂存但未提交，保持 `cicd_in_progress`，不得自动重试。
