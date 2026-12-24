@@ -185,6 +185,34 @@ def workflow_template_uses_nodes(base_config: dict, template: str | None) -> boo
     return configured_workflow_templates(base_config).get(template, {}).get("kind") == "custom"
 
 
+def _optional_nodes(workflow: dict, entries: object) -> list[dict]:
+    if not isinstance(entries, list):
+        raise WorkflowCompileError("standard.optionalNodes must be a list")
+    known = {node["id"] for node in workflow["nodes"]}
+    options = {}
+    for entry in entries:
+        node_id = entry.get("id") if isinstance(entry, dict) else None
+        if not isinstance(node_id, str) or node_id not in known or node_id in options:
+            raise WorkflowCompileError(f"standard.optionalNodes invalid or duplicate id: {node_id}")
+        checked = entry.get("defaultChecked", True)
+        if not isinstance(checked, bool):
+            raise WorkflowCompileError(f"optionalNodes.{node_id}.defaultChecked must be a boolean")
+        options[node_id] = checked
+    return [{"id": key, "defaultChecked": value} for key, value in options.items()]
+
+
+def standard_skipped_nodes(base_config: dict, template: dict, selected: list[str] | None) -> list[str]:
+    """Apply checkbox defaults only during preview and creation, never on state reload."""
+    options = template["optionalNodes"]
+    if selected is None:
+        return [item["id"] for item in options if not item["defaultChecked"]]
+    known = {node["id"] for node in base_config["workflow"]["nodes"]}
+    unknown = set(selected) - known
+    if unknown:
+        raise WorkflowCompileError(f"unknown standard nodes: {', '.join(sorted(unknown))}")
+    return [item["id"] for item in options if item["id"] not in selected]
+
+
 def configured_workflow_templates(base_config: dict) -> dict[str, dict]:
     """Validated workflow.templates registry; standard is always present."""
     workflow = base_config.get("workflow")
@@ -232,6 +260,10 @@ def configured_workflow_templates(base_config: dict) -> dict[str, dict]:
             "nodes": list(nodes) if isinstance(nodes, list) else [],
             "requiredNodes": list(required_nodes) if isinstance(required_nodes, list) else [],
         }
+        if "optionalNodes" in spec:
+            if template_id != BASE_WORKFLOW_TEMPLATE or kind != "profile":
+                raise WorkflowCompileError("optionalNodes is only allowed for the standard profile")
+            templates[template_id]["optionalNodes"] = _optional_nodes(workflow, spec["optionalNodes"])
         if kind == "fixed":
             templates[template_id.strip()].update(
                 additionalNodes=spec.get("additionalNodes", []),
@@ -285,6 +317,8 @@ def configured_template_options(base_config: dict) -> list[dict[str, object]]:
         # 固定链模板用 nodes 即可；只有 custom 需要锁定项。
         if template["kind"] == "custom":
             option["requiredNodes"] = list(template.get("requiredNodes", []))
+        if "optionalNodes" in template:
+            option["optionalNodes"] = template["optionalNodes"]
         options.append(option)
     return options
 

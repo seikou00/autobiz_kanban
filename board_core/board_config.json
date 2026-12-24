@@ -74,7 +74,8 @@
       "standard": {
         "kind": "profile",
         "label": "标准",
-        "description": "完整主干流程（Biz→Dev→Ops）。"
+        "description": "完整主干流程（Biz→Dev→Ops）。",
+        "optionalNodes": []
       },
       "lite-v1": {
         "kind": "fixed",

@@ -21,10 +21,12 @@ from board_core.contracts import BoardConfigError, load_board_config  # noqa: E4
 from board_core.workflow_closure import solve_node_closure  # noqa: E402
 from board_core.workflow_compiler import (  # noqa: E402
     WorkflowCompileError,
+    compile_board_config,
     compile_fixed_template,
     compile_node_subset,
     configured_template_options,
     configured_workflow_templates,
+    standard_skipped_nodes,
 )
 
 
@@ -74,9 +76,19 @@ def _node_catalog(base_config: dict) -> list[dict]:
     return catalog
 
 
-def _closure_payload(base_config: dict, node_ids: list[str], *, auto_include: bool) -> dict:
-    result = solve_node_closure(base_config, node_ids, auto_include_producers=auto_include)
-    effective = compile_node_subset(base_config, list(result.nodes))
+def _closure_payload(base_config: dict, node_ids: list[str] | None, *, auto_include: bool, template: dict) -> dict:
+    if "optionalNodes" in template:
+        skipped = standard_skipped_nodes(base_config, template, node_ids)
+        node_ids = [node["id"] for node in base_config["workflow"]["nodes"] if node["id"] not in skipped]
+        effective = compile_board_config(base_config, skipped_nodes=skipped)
+        result = solve_node_closure(base_config, node_ids)
+    else:
+        node_ids = list(node_ids or [])
+        for required_id in template.get("requiredNodes", []):
+            if required_id not in node_ids:
+                node_ids.append(required_id)
+        result = solve_node_closure(base_config, node_ids, auto_include_producers=auto_include)
+        effective = compile_node_subset(base_config, list(result.nodes))
     checkpoints = effective.get("workflow", {}).get("checkpoints", {})
     return {
         "nodes": list(result.nodes),
@@ -100,7 +112,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--nodes",
         default=None,
-        help="closure 模式的选中节点，逗号分隔，如 dev.specs,dev.code,ops.archive",
+        help="选中节点，逗号分隔。standard 省略时使用默认值，空字符串取消全部可选项",
     )
     parser.add_argument(
         "--auto-include",
@@ -121,18 +133,15 @@ def main(argv: list[str] | None = None) -> int:
             payload["templates"] = configured_template_options(base_config)
             payload["nodes"] = _node_catalog(base_config)
         else:
-            node_ids = [item.strip() for item in (args.nodes or "").split(",") if item.strip()]
-            if args.template:
-                template_spec = configured_workflow_templates(base_config).get(args.template.strip(), {})
-                for required_id in template_spec.get("requiredNodes", []):
-                    if required_id not in node_ids:
-                        node_ids.append(required_id)
-            if not node_ids:
+            node_ids = None if args.nodes is None else [item.strip() for item in args.nodes.split(",") if item.strip()]
+            template_spec = configured_workflow_templates(base_config).get((args.template or "").strip(), {})
+            if not node_ids and not template_spec.get("requiredNodes") and "optionalNodes" not in template_spec:
                 print("closure 模式需要 --nodes（或 --template 含 requiredNodes 的模板）", file=sys.stderr)
                 return 2
             payload["closure"] = _closure_payload(
                 base_config,
                 node_ids,
+                template=template_spec,
                 auto_include=args.auto_include,
             )
     except (BoardConfigError, WorkflowCompileError) as exc:

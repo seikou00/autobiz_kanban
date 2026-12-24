@@ -5,7 +5,7 @@ autobizdevops Workspace 初始化脚本
 用法:
     python hooks/init_workspace.py --mode createProject --workspace <workspace> --project <project>
     python hooks/init_workspace.py --mode createFeature --workspace <workspace> --project <project> --feature <feature>
-    python hooks/init_workspace.py --mode createFeature --workspace <workspace> --project <project> --feature <feature> --workflow-nodes '["dev.specs","dev.code"]'
+    python hooks/init_workspace.py --mode createFeature --workspace <workspace> --project <project> --feature <feature> --workflow-nodes '[]'
 """
 
 from __future__ import annotations
@@ -76,6 +76,7 @@ from board_core.workflow_compiler import (  # noqa: E402
     configured_workflow_templates,
     normalize_workflow_profile,
     normalize_workflow_template,
+    standard_skipped_nodes,
 )
 
 BOARD_CONFIG_PATH = ROOT / "board_core" / "board_config.json"
@@ -292,7 +293,11 @@ def create_feature(
                 effective_nodes.append(required_id)
         if effective_nodes and template_spec["kind"] == "fixed":
             raise WorkflowCompileError(f"fixed workflow template {workflow_template} does not accept workflowNodes")
-        if effective_nodes:
+        if "optionalNodes" in template_spec:
+            skipped = standard_skipped_nodes(base_config, template_spec, workflow_nodes)
+            if skipped:
+                record["workflowSkippedNodes"] = skipped
+        elif effective_nodes:
             closure = solve_node_closure(base_config, effective_nodes)
             record["workflowNodes"] = list(closure.nodes)
         contracts = load_record_workflow_contracts(ROOT, record, workspace=workspace)
@@ -372,7 +377,7 @@ def main() -> None:
         "--workflow-nodes",
         default=None,
         type=_parse_workflow_nodes,
-        help="JSON list of node ids, e.g. '[\"dev.specs\",\"dev.code\"]'",
+        help="标准版勾选的节点 ID JSON 数组，省略使用默认值，[] 取消全部可选项，必选节点始终保留",
     )
     parser.add_argument(
         "--selected-deployUnit",
@@ -396,7 +401,7 @@ def main() -> None:
                 args.feature or "",
                 args.workflow_profile,
                 workflow_template=args.workflow_template,
-                workflow_nodes=args.workflow_nodes or None,
+                workflow_nodes=args.workflow_nodes,
                 selected_deploy_units=args.selected_deploy_units,
                 session_workspace_path=args.session_workspace_path,
             )
