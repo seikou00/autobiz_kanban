@@ -238,6 +238,64 @@ class CodeExecutionGuardTest(unittest.TestCase):
                     self.assertIsNone(self._execute(command, cwd=str(self.code_worktree)))
             self.assertIn("VALIDATION_GOALS_NOT_ALLOWED_IN_CODE", self._execute("pnpm exec vue-tsc --noEmit", cwd=str(self.code_worktree)))
 
+    def test_blocks_unbounded_recursive_scans_in_active_code_scope(self) -> None:
+        commands = [
+            "find / -name '*.jar'",
+            "find . -name '*.jar'",
+            "rg permission",
+            "grep -R permission .",
+            "cd / && find .",
+            "true | find .",
+            "echo x | rg permission .",
+            "cd .. && find .",
+            "timeout 20 find / -name '*.jar' 2>/dev/null",
+            "env LC_ALL=C timeout -k 2 10 find / -name '*.jar'",
+            "timeout 10 /usr/bin/env -i LC_ALL=C find /",
+            "rg --files /", "rg --files", "rg permission 2>/dev/null", "rg -v permission", "grep -r permission",
+            "grep -R -e permission .", "ls -laR", "tree -L 6",
+        ]
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            for command in commands:
+                with self.subTest(command=command):
+                    reason = self._execute(command, cwd=str(self.code_worktree))
+                    self.assertIn("ROOT_RECURSIVE_SCAN_FORBIDDEN", reason)
+
+    def test_allows_stdin_filters_files_and_bounded_scans(self) -> None:
+        commands = [
+            "git diff | rg permission",
+            "git status | grep -R ERROR",
+            "rg permission < changed.txt",
+            "rg permission -", "rg --files module", "rg --files --max-depth 2",
+            "ls -la", "ls -R module", "grep permission file", "grep -R permission module",
+            "grep -r permission < changed.txt", "rg -g '*.java' -e foo module", "tree -L 2", "tree -L2", "rg -d2 term",
+            "timeout 20 find module -name '*.jar'", "find . -maxdepth 1 -name '*.jar'",
+            "rg -e permission module",
+            "rg permission module/src/main.java",
+            "find module -maxdepth 2 -name '*.jar'",
+        ]
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            for command in commands:
+                with self.subTest(command=command):
+                    self.assertIsNone(self._execute(command, cwd=str(self.code_worktree)))
+            self.assertIn("ROOT_RECURSIVE_SCAN_FORBIDDEN", self._execute("rg -f - .", cwd=str(self.code_worktree)))
+
+    def test_scan_separates_invalid_segment_and_handles_windows_ancestors(self):
+        from hooks.code_shell_analysis import Token
+        from hooks.code_execution_guard import _scan_commands
+        tokens = [Token("echo", 0), Token(";", 4, True), Token("'", 5), Token(";", 6, True),
+                  Token("find", 7), Token("/", 12)]
+        with mock.patch("hooks.code_execution_guard._tokens", return_value=tokens):
+            self.assertEqual(_scan_commands("echo;';find /", "/")[-1][0].argv, ["find", "/"])
+        self._write_run(Path("D:/repo/project"), status="started")
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            for cmd in ("find D:/", "cd .. && find ."):
+                self.assertIn("ROOT_RECURSIVE_SCAN_FORBIDDEN", self._execute(cmd, cwd="D:/repo/project") or "")
+
+    def test_root_scan_is_not_blocked_without_active_standard_code_run(self) -> None:
+        self._write_run(self.code_worktree, status="implemented")
+        with mock.patch.dict(os.environ, self.env, clear=False):
+            self.assertIsNone(self._execute("find / -name '*.jar'", cwd=str(self.code_worktree)))
+
     def test_allows_windows_worktree_command_used_by_batch_agents(self) -> None:
         windows_worktree = r"D:\autobiz-test\simply\.autobizdevops\worktrees\cw-1\B005"
         run_path = self.feature_dir / ".task-runs" / "T007" / "run-007.json"

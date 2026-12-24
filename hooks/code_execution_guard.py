@@ -19,7 +19,7 @@ import re
 import subprocess
 import sys
 import tempfile
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 from typing import Any
 
 
@@ -37,10 +37,10 @@ if str(HOOKS_ROOT) not in sys.path:
 from hooks.code_dialogue_ownership import FIX_ID, code_dialogue_threads, read_code_dialogues
 
 try:
-    from hooks.code_shell_analysis import analyze_script, normalize_path, absolute_path, executable, Invocation
+    from hooks.code_shell_analysis import analyze_script, normalize_path, absolute_path, executable, Invocation, _tokens
     from hooks.path_utils import path_within, resolve_local_path, resolve_path, same_path
 except ImportError:  # Direct hook execution from the plugin hooks directory.
-    from code_shell_analysis import analyze_script, normalize_path, absolute_path, executable, Invocation
+    from code_shell_analysis import analyze_script, normalize_path, absolute_path, executable, Invocation, _tokens
     from path_utils import path_within, resolve_local_path, resolve_path, same_path
 
 # Keep this focused on executable validation entrypoints rather than generic
@@ -257,6 +257,229 @@ def _is_environment_query(argv: list[str]) -> bool:
     if executable in {"mvn", "mvnw", "gradle", "gradlew", "cargo"} | FRONTEND_VALIDATION_TOOLS:
         return len(argv) == 2 and argv[1] in {"-v", "-V", "--version", "-version", "-h", "--help"}
     return executable == "go" and argv[1:] == ["version"]
+
+
+_SCAN_TOOL = re.compile(r"(?<![\w.-])(?:rg|grep|ls|tree|find)(?:\.exe)?(?![\w.-])", re.I)
+
+
+def _restricted_scan_roots(active: dict[str, list[dict[str, str]]]) -> set[str]:
+    roots = {"/"}
+    workspace = _workspace_root()
+    if workspace is not None:
+        roots.add(_normalize_path(str(workspace)))
+    primary_paths = {
+        str(run.get("codeWorkspace")) for runs in active.values() for run in runs
+        if isinstance(run, dict) and run.get("codeWorkspace")
+    } or set(active)
+    for path in primary_paths:
+        normalized = _normalize_path(path)
+        if not normalized:
+            continue
+        roots.add(normalized)
+        if absolute_path(normalized):
+            path_type = Path if normalized.startswith("/") else PureWindowsPath
+            roots.update(ancestor.as_posix() for ancestor in path_type(normalized).parents)
+    return roots
+
+
+def _resolved_scan_path(raw: str, cwd: str) -> str:
+    return resolve_path(raw or ".", cwd or "/")
+
+
+def _scan_depth(argv: list[str], names: set[str]) -> int | None:
+    for index, value in enumerate(argv[1:], 1):
+        if value in names and index + 1 < len(argv):
+            try:
+                return int(argv[index + 1])
+            except ValueError:
+                return None
+        for name in names:
+            if name in {"-L", "-d"} and value.startswith(name) and value[2:].isdigit():
+                return int(value[2:])
+            if value.startswith(name + "="):
+                try:
+                    return int(value.split("=", 1)[1])
+                except ValueError:
+                    return None
+    return None
+
+
+def _search_paths(argv: list[str]) -> list[str]:
+    """Distinguish positional patterns, --files, options with values, and paths."""
+    rg = _executable(argv[0]).removesuffix(".exe") == "rg"
+    with_value = {"-e", "--regexp", "-f", "--file", "-m", "--max-count", "-A", "-B", "-C",
+                  "--after-context", "--before-context", "--context", "--include", "--exclude", "--exclude-dir"}
+    if rg:
+        with_value.update({"-g", "--glob", "--iglob", "--type", "-t", "-T", "--type-not",
+                           "--max-depth", "-d", "--max-filesize", "--encoding", "-j", "--threads"})
+    operands = []
+    pattern = False
+    args = iter(argv[1:])
+    for arg in args:
+        if arg == "--":
+            operands.extend(args)
+            break
+        if arg == "-" or not arg.startswith("-"):
+            operands.append(arg)
+            continue
+        if arg in {"-e", "-f", "--regexp", "--file"} or arg.startswith(("--regexp=", "--file=")):
+            pattern = True
+        if (rg and arg == "--files") or (not arg.startswith("--") and arg.startswith(("-e", "-f"))):
+            pattern = True
+        if arg in with_value:
+            next(args, None)
+    return operands if pattern else operands[1:]
+
+
+def _scan_argv(argv: list[str]) -> list[str]:
+    while argv:
+        name = _executable(argv[0])
+        if name == "env":
+            argv = argv[1:]
+            while argv and argv[0] in {"--", "-i", "--ignore-environment", "-u", "--unset"}:
+                argv = argv[2:] if argv[0] in {"-u", "--unset"} else argv[1:]
+        elif name == "command" or re.match(r"^[A-Za-z_]\w*=", argv[0]):
+            argv = argv[1:]
+        elif name in {"timeout", "gtimeout"}:
+            args = iter(argv[1:])
+            for arg in args:
+                if arg in {"-s", "--signal", "-k", "--kill-after"}:
+                    next(args, None)
+                elif not arg.startswith("-"):
+                    break  # duration
+            argv = list(args)
+        else:
+            break
+    return argv
+
+
+def _scan_commands(command: str, base: str, depth: int = 0) -> list[tuple[Invocation, bool, bool]]:
+    """Extract filesystem-scanning commands, including pipeline RHS commands."""
+    if depth > 2:
+        return []
+    try:
+        tokens = _tokens(command)
+    except (ValueError, TypeError):
+        return []
+    found: list[tuple[Invocation, bool, bool]] = []
+    words = []
+    piped = False
+    current = _normalize_path(base or os.getcwd())
+    statement_index = 0
+    offset = 0
+
+    def flush() -> None:
+        nonlocal words, statement_index, current
+        if not words:
+            return
+        batch, words = words, []
+        statement_index += 1
+        argv: list[str] = []
+        stdin_redirect = False
+        skip_redirect_value = False
+        for pos, token in enumerate(batch):
+            if skip_redirect_value:
+                skip_redirect_value = False
+                continue
+            if token.operator and token.raw in {"<", "<<", "<<<", ">", ">>", ">&", "&>"}:
+                if argv and argv[-1].isdigit() and batch[pos-1].offset + len(batch[pos-1].raw) == token.offset:
+                    argv.pop()  # descriptor in 2> or 2>&1, not a search path
+                if token.raw in {"<", "<<", "<<<"}:
+                    stdin_redirect = True
+                skip_redirect_value = True
+                continue
+            if not token.operator:
+                try:
+                    argv.append(token.value)
+                except ValueError:
+                    return
+        argv = _scan_argv(argv)
+        if not argv:
+            return
+        name = _executable(argv[0])
+        if name == "cd" and len(argv) >= 2:
+            path = argv[1] if argv[1] != "--" and len(argv) == 2 else argv[2] if len(argv) == 3 and argv[1] == "--" else ""
+            if path:
+                current = _resolved_scan_path(path, current)
+            return
+        invocation = Invocation(argv, current, command.count("\n", 0, offset) + 1, statement_index,
+                                name + " …")
+        found.append((invocation, stdin_redirect, piped))
+        if name in {"bash", "sh", "zsh"} and len(argv) >= 3 and argv[1] in {"-c", "-lc", "-cl"}:
+            found.extend(_scan_commands(argv[2], current, depth + 1))
+
+    for token in tokens:
+        if token.operator and token.raw in {"|", ";", "\n", "&&", "||", "&"}:
+            flush()
+            piped = token.raw == "|"
+            offset = token.offset + len(token.raw)
+        else:
+            words.append(token)
+    flush()
+    return found
+
+
+def _recursive_scan_issue(command: str, base: str, analysis, active: dict[str, list[dict[str, str]]]) -> dict[str, Any] | None:
+    """Reject only unbounded recursive enumeration at a Code workspace root.
+
+    The analyzer intentionally does not authorize arbitrary pipeline filters. A
+    right-hand ``rg``/``grep`` that consumes stdin is therefore ignored here,
+    while a standalone recursive query is checked using its resolved cwd.
+    """
+    if not active:
+        return None
+    restricted = _restricted_scan_roots(active)
+    scan_invocations = _scan_commands(command, base) or [(inv, False, False) for inv in analysis.invocations]
+    for invocation, stdin_redirect, piped in scan_invocations:
+        argv = invocation.argv
+        name = _executable(argv[0]).removesuffix(".exe")
+        if name not in {"find", "rg", "grep", "ls", "tree"} or argv[1:] in (["--help"], ["--version"]):
+            continue
+        depth = None
+        if name == "find":
+            # Paths precede the expression. Do not mistake -name or -exec operands for roots.
+            paths = []
+            for arg in argv[1:]:
+                if not paths and arg in {"-H", "-L", "-P", "--"}:
+                    continue
+                if arg.startswith("-") or arg in {"(", "!"}:
+                    break
+                paths.append(arg)
+            depth = _scan_depth(argv, {"-maxdepth", "--maxdepth"})
+        elif name in {"rg", "grep"}:
+            if name == "grep" and not any(arg in {"--recursive", "--dereference-recursive"}
+                                           or re.fullmatch(r"-[A-Za-z]*[rR][A-Za-z]*", arg) for arg in argv[1:]):
+                continue
+            paths = _search_paths(argv)
+            if (stdin_redirect or piped) and not paths and "--files" not in argv:
+                continue
+            if name == "rg":
+                depth = _scan_depth(argv, {"--max-depth", "-d"})
+        else:
+            if name == "ls" and not any(arg == "--recursive" or re.fullmatch(r"-[A-Za-z]*R[A-Za-z]*", arg)
+                                        for arg in argv[1:]):
+                continue
+            args = iter(argv[1:])
+            paths = []
+            for arg in args:
+                if name == "tree" and arg in {"-L", "--level", "-I", "-P"}:
+                    next(args, None)
+                elif not arg.startswith("-"):
+                    paths.append(arg)
+            if name == "tree":
+                depth = _scan_depth(argv, {"-L", "--level"})
+        if depth is not None and 0 <= depth <= 2:
+            continue
+        paths = paths or ["."]
+        # An explicit whole-disk or active checkout target also matters from
+        # the default conversation cwd, which need not be inside that checkout.
+        if any(path != "-" and _resolved_scan_path(path, invocation.cwd) in restricted for path in paths):
+            return {"code": "ROOT_RECURSIVE_SCAN_FORBIDDEN",
+                    "reason": "请把 Code 检索限定到目标模块、明确文件或最多 2 层的目录。"
+                              f" 已拒绝 {_executable(argv[0])} 的根路径扫描。",
+                    "line": invocation.line, "statementIndex": invocation.statement_index,
+                    "statement": invocation.statement, "executable": name}
+    return None
 
 
 def _is_validation_invocation(argv: list[str]) -> bool:
@@ -737,6 +960,23 @@ def guard(payload: dict[str, Any]) -> str | None:
         failure = {"code": "CODE_DIALOGUE_SUPERSEDED",
                    "reason": f"Batch {superseded_batch} 的执行权已交给新对话，请结束本回合"}
         return _block_reason("CODE_EXECUTION_FORBIDDEN", [failure], base, None, [], "shell", tool_input, payload)
+    active_code = None
+    if _SCAN_TOOL.search(command):
+        active_code = _active_code_workspaces()
+        scan_roots = active_code
+        if not scan_roots and fd is not None:
+            from hooks.lite_delivery import lite_record, read_runtime, RUNTIME
+            if (fd / RUNTIME).is_file():
+                try:
+                    if (lite_record(fd.parents[2], fd.name) or {}).get("checkpoint") == "lite_code_in_progress":
+                        runtime = read_runtime(fd)
+                        scan_roots = {_normalize_path(r["repoRoot"]): [] for r in runtime["candidateRepos"]
+                                      if r["repoId"] in runtime.get("baselines", {})}
+                except (OSError, ValueError, KeyError):
+                    pass  # The Lite authority check below handles invalid state.
+        scan_failure = _recursive_scan_issue(command, base, analysis, scan_roots)
+        if scan_failure:
+            return _block_reason("CODE_EXECUTION_FORBIDDEN", [scan_failure], base, None, [], "exploration", tool_input, payload)
     if fd is not None:
         try:
             issue = _lite_execution_issue(fd, analysis, command)
@@ -748,7 +988,7 @@ def guard(payload: dict[str, Any]) -> str | None:
     has_validation = any(_is_validation_invocation(inv.argv) for inv in analysis.invocations)
     if not has_validation and not (analysis.issues and FORBIDDEN_COMMAND_RE.search(command)):
         return None
-    active = _active_code_workspaces()
+    active = active_code if active_code is not None else _active_code_workspaces()
     batches = _parallel_batch_workspaces()
     all_runs = _code_workspaces(active_only=False)
     # Lexical failures must not escape the guard because their cd could not be parsed.
