@@ -165,6 +165,17 @@ class ArtifactSyncTest(unittest.TestCase):
         self.assertEqual((self.feature_dir / CATALOG).read_bytes(), catalog_before)
         self.assertEqual(self.state_path.read_bytes(), before)
 
+    def test_review_guide_is_excluded_from_remote_sync_and_catalog(self):
+        self.write_artifact("review-guide/index.html", "<html>source diff</html>")
+        self.write_artifact("review-guide/INDEX.md", "# source diff")
+        self.run_cli("--sync")
+        status_text = json.dumps(self.raw_status(), ensure_ascii=False)
+        catalog_text = json.dumps(self.catalog(), ensure_ascii=False)
+        for path in ("review-guide/index.html", "review-guide/INDEX.md"):
+            self.assertNotIn(path, self.uploaded)
+            self.assertNotIn(path, status_text)
+            self.assertNotIn(path, catalog_text)
+
     def test_one_file_change_does_not_reupload_its_siblings(self):
         self.run_cli("--sync")
         self.write_artifact("proposal.md", "changed!\n")  # Same size, different hash.

@@ -4,11 +4,70 @@ import os
 import unittest
 from unittest.mock import patch
 
-from hooks import review_guide as guide, rollback_stage, review_events
+import inspect_state
+from hooks import code_execution_guard, review_guide as guide, rollback_stage, review_events
+from hooks.stage_gate import validate_stage
 from hooks.review_render import markdown
 from hooks.review_changes import collect, MAX_ROWS, MAX_TOTAL
 from hooks.runtime_artifact_guard import protected_path
 from tests import test_lite_workflow as lite, test_batch_fix_integration as standard
+
+
+class ReviewGroupTest(unittest.TestCase):
+    def _report(self):
+        files = [
+            dict(repo="R01", path="a.py", kind="修改", reason="", version="a", units=["T1"],
+                 oldPath="", hunks=[[[1, 1, "old"]]]),
+            dict(repo="R01", path="b.py", kind="修改", reason="", version="b", units=["T2"],
+                 oldPath="", hunks=[[[1, 1, "old"]]]),
+            dict(repo="R01", path="c.py", kind="修改", reason="", version="c", units=["T3"],
+                 oldPath="", hunks=[[[1, 1, "old"]]]),
+        ]
+        items = [
+            dict(key="a", number=1, file=0, label="权限分支", question="跨租户会走哪条分支？", level=0,
+                 source="规则提示", scene="提交订单", diagram="flow", order=1, line=1, side="new"),
+            dict(key="b", number=2, file=1, label="权限分支", question="跨租户会走哪条分支？", level=0,
+                 source="规则提示", scene="提交订单", diagram="flow", order=2, line=1, side="new"),
+            dict(key="c", number=3, file=2, label="权限分支", question="跨租户会走哪条分支？", level=0,
+                 source="AI 说明", scene="提交订单", diagram="flow", order=3, line=1, side="new",
+                 before="旧", after="新", ref="REQ-1"),
+        ]
+        return dict(files=files, items=items)
+
+    def test_groups_are_additive_and_require_all_high_risk_items_covered(self):
+        report = self._report()
+        groups = guide._groups(report)
+        self.assertEqual(len(groups), 2)
+        shared = next(group for group in groups if len(group["itemKeys"]) == 2)
+        self.assertTrue(shared["unexplainedHighRisk"])
+        self.assertFalse(shared["covered"])
+        self.assertEqual({"a", "b"}, set(shared["itemKeys"]))
+        self.assertEqual({"a", "b", "c"}, {item["key"] for item in report["items"]})
+
+    def test_different_explicit_relationships_do_not_merge(self):
+        report = self._report()
+        report["items"][0].update({"from": "表单", "to": "接口", "relation": "提交"})
+        report["items"][1].update({"from": "管理员", "to": "接口", "relation": "提交"})
+        groups = guide._groups(report)
+        self.assertEqual(len(groups), 3)
+
+    def test_markdown_keeps_unexplained_group_expanded(self):
+        report = self._report()
+        report.update(feature="alpha", phase="进行中", mode="standard", groups=guide._groups(report),
+                      warnings=[], criteria=[], units=[], goal="")
+        rendered = markdown(report)
+        self.assertIn("静态快照", rendered)
+        self.assertIn("(#review-1)", rendered)
+        first = rendered.index('<a id="review-1">')
+        self.assertLess(first, rendered.index("<details>"))
+        self.assertLess(first, rendered.index('<a id="review-2">'))
+
+    def test_markdown_falls_back_for_legacy_report_and_escapes_scene(self):
+        report = self._report()
+        report["items"][0]["scene"] = "List<T>"
+        report.update(feature="alpha", phase="进行中", mode="standard", warnings=[], criteria=[], units=[], goal="")
+        rendered = markdown(report)
+        self.assertIn("List&lt;T&gt;", rendered)
 
 
 def page(base):
@@ -79,6 +138,22 @@ class StandardTest(unittest.TestCase):
         self.assertFalse((app.base / "review-guide").exists())
         self.assertEqual(guide.refresh(app.workspace, "alpha")["phase"], "已交付")
 
+    def test_board_payload_exposes_review_report_on_projected_code_batch(self):
+        app = self.app
+        app.deliver(more=True)
+        (app.base / "review-guide/index.html").write_text("<html>report</html>", encoding="utf-8")
+        payload = inspect_state.build_run_payload(app.workspace, "alpha", inspect_state._load_board_config())
+        node = next(item for item in payload["run"]["nodes"] if item["id"].startswith("dev.code."))
+        self.assertRegex(node["id"], r"^dev\.code\.B\d+$")
+        artifact = next(item for item in node["artifacts"] if item["id"] == "code_review_report")
+        self.assertEqual(artifact["artifactLabel"], "代码检视报告")
+        self.assertEqual(artifact["path"], ".autobizdevops/features/alpha/review-guide/index.html")
+        self.assertEqual(artifact["artifactStatus"], "generated")
+        shell_node = next(item for item in payload["workflow"]["nodes"] if item["id"] == node["id"])
+        definition = next(item for item in shell_node["artifactDefinitions"] if item["id"] == "code_review_report")
+        self.assertEqual(definition, {"id": "code_review_report", "artifactType": "file", "required": False})
+
+
 
 class LiteTest(unittest.TestCase):
     def setUp(self):
@@ -115,11 +190,60 @@ class LiteTest(unittest.TestCase):
         app.advance("lite_code_done")
         self.assertIn("已交付", md(app.base))
         self.assertEqual(summary, (app.base / "DELIVERY_SUMMARY.md").read_bytes())
+        with patch.dict(os.environ, {"AUTOBIZ_REVIEW_GUIDE": "0"}):
+            self.assertTrue(validate_stage(workspace=app.project, feature="alpha", stage="lite.code").ok)
+        old_html = page(app.base)
         result = rollback_stage.execute_stage_rollback(rollback_stage.prepare_stage_rollback(
             workspace=app.project, feature="alpha", stage="lite.code"))
         self.assertTrue(result.ok, result.errors)
+        archived_html = (app.project / ".autobizdevops/rollback/history" / result.plan.rollback_id
+                         / "artifacts/review-guide/index.html")
+        self.assertEqual(archived_html.read_text(encoding="utf-8"), old_html)
         self.assertIn("已回退", md(app.base))
         self.assertNotIn("isAdmin", page(app.base))
+        with patch.dict(os.environ, {"AUTOBIZ_REVIEW_GUIDE": "0"}):
+            second = rollback_stage.execute_stage_rollback(rollback_stage.prepare_stage_rollback(
+                workspace=app.project, feature="alpha", stage="lite.plan", state_mode="target_in_progress"))
+        self.assertTrue(second.ok, second.errors)
+
+    def test_lite_board_payload_exposes_review_report(self):
+        app = self.app
+        app.start_code()
+        report_path = app.base / "review-guide/index.html"
+        report_path.parent.mkdir(parents=True, exist_ok=True)
+        report_path.write_text("<html>report</html>", encoding="utf-8")
+        payload = inspect_state.build_run_payload(app.project, "alpha", inspect_state._load_board_config())
+        node = next(item for item in payload["run"]["nodes"] if item["id"] == "lite.code")
+        artifact = next(item for item in node["artifacts"] if item["id"] == "code_review_report")
+        self.assertEqual(artifact["artifactLabel"], "代码检视报告")
+        self.assertEqual(artifact["path"], ".autobizdevops/features/alpha/review-guide/index.html")
+        self.assertEqual(artifact["artifactStatus"], "generated")
+
+    def test_lite_scan_and_note_locators(self):
+        self.app.start_code()
+        repo = self.app.repos[0]
+        with patch.dict(os.environ, self.app.env):
+            def run(cmd):
+                return code_execution_guard.guard({"tool_name": "execute", "tool_input": {"cwd": str(repo), "cmd": cmd}})
+            for cmd in ["find / -name '*.jar'", "rg --files", "grep -R permission"]:
+                self.assertIn("ROOT_RECURSIVE_SCAN_FORBIDDEN", run(cmd) or "")
+            for cmd in ["git diff | rg permission", "find src -name '*.jar'", "ls -la", "rg keyword src"]:
+                self.assertIsNone(run(cmd))
+        with patch.dict(self.app.env, {"PYTHONPATH": ""}):
+            cli = self.app.cli("hooks/code_execution_guard.py", check=False, payload={
+                "tool_name": "execute", "tool_input": {"cwd": str(repo), "cmd": "find / -name '*.jar'"}})
+        self.assertEqual(cli.returncode, 2, cli.stderr)
+        self.assertIn("ROOT_RECURSIVE_SCAN_FORBIDDEN", cli.stdout)
+        (repo / "a.py").write_text("def get_order():\n    return fetch()\n")
+        result = json.loads(self.app.cli("hooks/review_guide.py", "refresh").stdout)
+        self.assertEqual(result["files"][0]["changedLines"]["new"], [[1, 2]])
+        self.assertNotIn("hunks", result["files"][0])
+        self.assertIn("notice", result["logic"])
+        report = guide.refresh(self.app.project, "alpha")
+        result = json.loads(self.app.cli("hooks/review_guide.py", "refresh", "--notes",
+                                         payload=note(report, "a.py")).stdout)
+        self.assertEqual(result["logic"]["linkedScenes"], ["提交订单"])
+        self.assertNotIn("notice", result["logic"])
 
     def test_draft_validation_and_offline_outputs(self):
         app = self.app

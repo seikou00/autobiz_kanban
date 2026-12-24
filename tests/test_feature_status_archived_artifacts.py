@@ -41,6 +41,8 @@ class ArchivedFeatureStatusTest(unittest.TestCase):
             (archive_dir / f"{feature}-iter1").mkdir()
 
             (active_dir / "PRD.md").write_text("# current iteration\n", encoding="utf-8")
+            (active_dir / "review-guide").mkdir()
+            (active_dir / "review-guide/index.html").write_text("<html>review</html>", encoding="utf-8")
             selected_archive_dir = archive_dir / f"{feature}-iter2"
             active_dir.replace(selected_archive_dir)
 
@@ -67,6 +69,11 @@ class ArchivedFeatureStatusTest(unittest.TestCase):
         self.assertEqual(prd_artifact["path"], f"{expected_dir}/PRD.md")
         self.assertEqual(prd_artifact["artifactStatus"], "generated")
         self.assertEqual(prd_artifact["artifactStatusLabel"], "已归档")
+        code_node = next(node for node in run["nodes"] if node["id"] == "dev.code")
+        review_artifact = next(artifact for artifact in code_node["artifacts"] if artifact["id"] == "code_review_report")
+        self.assertEqual(review_artifact["path"], f"{expected_dir}/review-guide/index.html")
+        self.assertEqual(review_artifact["artifactStatus"], "generated")
+        self.assertEqual(review_artifact["artifactStatusLabel"], "已归档")
         self.assertNotIn("biz.discuss", {node["id"] for node in run["nodes"]})
 
 

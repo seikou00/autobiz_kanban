@@ -125,6 +125,7 @@
             "label": "多仓实现与自验",
             "group": "Dev",
             "skill": "autobizdevops-lite-code",
+            "description": "按轻量规格在多个仓库实现并自验。\n 产物：DELIVERY_SUMMARY.md；可选代码检视报告 review-guide/index.html，生成后可在 Feature 看板「多仓实现与自验」节点的「产物」列表点击直接打开 HTML，备用 Markdown 为 review-guide/INDEX.md。",
             "runtimePolicy": {
               "agentMode": "solo",
               "toolCustomConfig": {
@@ -154,6 +155,13 @@
                   "artifactType": "markdown",
                   "path": "DELIVERY_SUMMARY.md",
                   "required": true
+                },
+                {
+                  "id": "code_review_report",
+                  "label": "代码检视报告",
+                  "artifactType": "file",
+                  "path": "review-guide/index.html",
+                  "required": false
                 }
               ]
             },
@@ -167,7 +175,7 @@
                 "nextAction": {
                   "slashSkill": "autoops-cicd",
                   "userMessage": "请使用 /autoops-cicd，读取 DELIVERY_SUMMARY.md，按 Git 根处理实际改动。用户要求提交时，在每仓分别执行 git -C \"<repoRoot>\" status、git -C \"<repoRoot>\" --literal-pathspecs add -- <paths>、git -C \"<repoRoot>\" --literal-pathspecs commit -m \"<摘要>\" -- <paths>。仅使用摘要列出的 Git 根相对文件路径。提交也可在 DevClaw 已授权的仓库 cwd 内单独执行，沿用任务卡确认。",
-                  "dialogTips": "当前阶段：CI/CD。按交付摘要逐仓处理。"
+                  "dialogTips": "当前阶段：CI/CD。按交付摘要逐仓处理；可在「多仓实现与自验」节点的「产物」列表点击「代码检视报告」直接打开 HTML。"
                 }
               }
             ]
@@ -742,7 +750,7 @@
             }
           }
         },
-        "description": "根据规格、设计和计划实现代码 \n 产物：项目源代码；PLAN.md 任务状态与完成记录就地回写（无独立文档产物；执行协议以 autodev-code skill 正文为准）",
+        "description": "根据规格、设计和计划实现代码。\n 产物：项目源代码；PLAN.md 任务状态与完成记录就地回写；可选代码检视报告 review-guide/index.html，生成后可在 Feature 看板「代码实现」节点的「产物」列表点击直接打开 HTML，备用 Markdown 为 review-guide/INDEX.md（执行协议以 autodev-code skill 正文为准）",
         "states": [
           {
             "nodeStatus": "not_started",
@@ -750,7 +758,7 @@
             "nextAction": {
               "slashSkill": "autodev-code",
               "userMessage": "请使用 /autodev-code 继续推进当前 Feature。",
-              "dialogTips": "当前阶段：代码实现。"
+              "dialogTips": "当前阶段：代码实现。生成报告后可在「代码实现」节点的「产物」列表点击「代码检视报告」直接打开 HTML。"
             }
           },
           {
@@ -759,7 +767,7 @@
             "nextAction": {
               "slashSkill": "autodev-code",
               "userMessage": "请使用 /autodev-code 继续推进当前 Feature。",
-              "dialogTips": "当前阶段：代码实现。"
+              "dialogTips": "当前阶段：代码实现。生成报告后可在「代码实现」节点的「产物」列表点击「代码检视报告」直接打开 HTML。"
             }
           },
           {
@@ -768,7 +776,7 @@
             "nextAction": {
               "slashSkill": "autoops-cicd",
               "userMessage": "请使用 /autoops-cicd 继续推进当前 Feature。",
-              "dialogTips": "当前阶段：CI/CD。批次内 review 与证据汇总已完成，不重复执行。"
+              "dialogTips": "当前阶段：CI/CD。批次内 review 与证据汇总已完成，不重复执行；可在「代码实现」节点的「产物」列表点击「代码检视报告」直接打开 HTML。"
             }
           }
         ],
@@ -849,6 +857,13 @@
               "extract": {
                 "degrade": "缺失时由 task_runner 首次验证时在 Feature 产物目录原子创建；非空 evidence stream 缺少 EVIDENCE.index.json 时停止并恢复，不能重建绕过"
               }
+            },
+            {
+              "id": "code_review_report",
+              "label": "代码检视报告",
+              "artifactType": "file",
+              "path": "review-guide/index.html",
+              "required": false
             }
           ]
         },

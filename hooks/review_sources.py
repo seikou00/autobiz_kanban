@@ -20,29 +20,56 @@ def _unit(report, key, title, status, refs, checks, **fields):
                                 checks=checks, **fields))
 
 
-def _summary(base, fix_id):
+def _review_text(value):
+    """Sanitize the entire review before deriving either display or legacy text."""
+    text = str(value)
+    return clean(text, max(280, len(text)))
+
+
+def _sentence_preview(text, limit=140):
+    if len(text) <= limit:
+        return text
+    end = max((i + 1 for i, char in enumerate(text[:limit])
+               if char in "。！？!?" or (char == "." and text[i + 1].isspace())), default=0)
+    return text[:end] + "…" if end else f"查看完整自审（{len(text)} 字）"
+
+
+def _review(report, key, value):
+    text = _review_text(value)
+    if text:
+        report["sourceDetails"]["reviews"][key] = dict(text=text, preview=_sentence_preview(text))
+    # units are revision inputs. Keep their original clean(..., 280) representation.
+    return text[:280]
+
+
+def _summary(base, fix_id, report):
     path = batch_fix_dir(base, fix_id) / "receipt.json"
     receipt = json.loads(lite._safe_path(base, path.relative_to(base)).read_text(encoding="utf-8"))
     if receipt["fixId"] != fix_id:
         raise ValueError("修复回执不匹配")
-    return clean(receipt.get("reviewSummary", ""))
+    return _review(report, "fix:" + fix_id, receipt.get("reviewSummary", ""))
 
 
-def _check_text(item, current):
+def _check_status(item, current):
+    if not current:
+        return "stale"
+    if item.get("inProgress") or "已中断" in item.get("failureReason", ""):
+        return "interrupted"
+    return "passed" if item["exitCode"] == 0 else "failed"
+
+
+def _check_text(item, current, *, status=None):
     command = [Path(item["argv"][0]).name]
     command += [v for v in item["argv"][1:] if v in {
         "compile", "build", "typecheck", "test", "unittest", "pytest", "lint", "tsc", "check", "compileall"
     }]
-    if not current:
-        result = "已过期"
-    elif item.get("inProgress") or "已中断" in item.get("failureReason", ""):
-        result = "运行中或中断"
-    else:
-        result = "通过" if item["exitCode"] == 0 else "失败"
+    result = {"stale": "已过期", "interrupted": "运行中或中断", "passed": "通过",
+              "failed": "失败"}[status or _check_status(item, current)]
     return f"{clean(' '.join(command))} · {clean(item['subdir'])} · {result}"
 
 
 def lite_view(base, record, report):
+    report["sourceDetails"] = dict(reviews={}, units={})
     runtime = lite.read_runtime(base)
     lite._require_approval(base, runtime, record)
     if not runtime.get("baselines"):
@@ -76,10 +103,10 @@ def lite_view(base, record, report):
         report["phase"] = "已生成摘要" if record["checkpoint"] == "lite_code_in_progress" else "已交付"
         if revision:
             report["fix"] = revision["fixId"]
-            report["review"] = _summary(base, revision["fixId"])
+            report["review"] = _summary(base, revision["fixId"], report)
         else:
             body = (base / lite.SUMMARY).read_text(encoding="utf-8")
-            report["review"] = clean(body.partition("## 验收与自审")[2].split("\n## ")[0])
+            report["review"] = _review(report, "lite", body.partition("## 验收与自审")[2].split("\n## ")[0])
     budget = [MAX_ROWS, MAX_TOTAL]
     for repo_id, repo in lite._selected(runtime).items():
         root = lite._bound_root(repo)
@@ -99,8 +126,17 @@ def lite_view(base, record, report):
         paths = {}
         for component, mode in modes.items():
             key = f"{repo_id}:{component}"
-            checks = [_check_text(r, revision is not None or r["changeSha256"] == source)
-                      for r in receipts if runtime["version"] == 1 or r["scopePath"] == component]
+            checks, verification = [], []
+            for r in receipts:
+                if runtime["version"] != 1 and r["scopePath"] != component:
+                    continue
+                current = revision is not None or r["changeSha256"] == source
+                status = _check_status(r, current)
+                checks.append(_check_text(r, current, status=status))
+                verification.append(dict(kind="command", status=status))
+            report["sourceDetails"]["units"][key] = dict(
+                reviewKey=("fix:" + revision["fixId"] if revision else "lite") if report.get("review") else "",
+                verification=verification or [dict(kind="command", status="pending")])
             _unit(report, key, component, "仅验证" if mode == "verify" else "实现",
                   ["LITE_SPEC.md · 验收标准"], checks or ["待验证"], repo=repo_id, head=head,
                   evidence=source or revision["fixId"])
@@ -119,18 +155,25 @@ def lite_view(base, record, report):
         report["files"].extend(rows)
 
 
-def _checks(run, evidence, records):
+def _checks(run, evidence, records, detail=None):
+    def check(kind, status, text):
+        if detail is not None:
+            detail["verification"] = [dict(kind=kind, status=status)]
+        return [text]
+
     if evidence.get("productionCompileSkipped") is True:
-        return ["按策略跳过编译 · " + clean(evidence.get("productionCompilePolicy", {}).get("stack", ""))]
+        return check("compile", "skipped", "按策略跳过编译 · " + clean(evidence.get("productionCompilePolicy", {}).get("stack", "")))
     if run.get("frontendVerificationPath"):
-        return ["前端回检已登记"]
+        return check("frontend", "registered", "前端回检已登记")
     proof = records.get(evidence.get("productionCompileEvidenceId"), {})
     result = proof.get("compile", {})
     if (proof.get("action") == "production_compile" and proof.get("taskId") == run["taskId"]
-            and run["runId"] in (proof.get("runId"), proof.get("taskRunId"))
-            and result.get("exitCode") == result.get("logExitCode") == 0):
-        return ["生产编译通过 · " + proof["evidenceId"]]
-    return ["无匹配的验证证据"]
+            and run["runId"] in (proof.get("runId"), proof.get("taskRunId"))):
+        if result.get("exitCode") == result.get("logExitCode") == 0:
+            return check("compile", "passed", "生产编译通过 · " + proof["evidenceId"])
+        if type(result.get("exitCode")) is int and result["exitCode"] != 0:
+            return check("compile", "failed", "无匹配的验证证据")
+    return check("compile", "missing", "无匹配的验证证据")
 
 
 def _task_runs(base, task_id, batch_id, ledger, entry):
@@ -146,6 +189,7 @@ def _task_runs(base, task_id, batch_id, ledger, entry):
 
 
 def standard_view(base, record, report, heads):
+    report["sourceDetails"] = dict(reviews={}, units={})
     plan = load_plan_bundle(base)
     ledger = read_code_dialogues(base)
     if not ledger or ledger.get("digest") != task_set_digest(plan.root, plan.batches):
@@ -171,11 +215,14 @@ def standard_view(base, record, report, heads):
                     and batch.get("deliveryRunId") == ledger["id"] and normalize_status(batch.get("status")) == "done")
         delivered &= done
         phase = "已交付" if done else "回执已写，待交付" if entry.get("receiptId") else "待批次复核"
-        summary = clean(entry.get("reviewSummary", ""))
         if entry.get("fixHistory"):
             fix = entry["fixHistory"][-1]
-            summary = _summary(base, fix)
+            review_key = "fix:" + fix
+            summary = _summary(base, fix, report)
             report["fix"] = fix
+        else:
+            review_key = "batch:" + bid
+            summary = _review(report, review_key, entry.get("reviewSummary", ""))
         for task in plan.batches[bid]["tasks"]:
             tid = task["id"]
             runs = sorted(_task_runs(base, tid, bid, ledger, entry), key=lambda r: (r["startedAt"], r["runId"]))
@@ -184,6 +231,11 @@ def standard_view(base, record, report, heads):
                            {"started", "in_progress", "implementation_recording"}), None)
             run = active or next((r for r in runs if eid and r.get("implementationEvidenceId") == eid), None)
             refs = [*task.get("specRefs", []), *task.get("designRefs", []), *task.get("decisionIds", [])]
+            detail = dict(reviewKey=review_key if summary else "",
+                          verification=[dict(kind="task", status="missing" if not run and eid else "pending")],
+                          refs={k: [clean(v) for v in task.get(k, [])]
+                                for k in ("specRefs", "designRefs", "decisionIds")})
+            report["sourceDetails"]["units"][tid] = detail
             details = dict(repo=repo, batch=bid, dependsOn=task.get("dependsOn", []),
                            review=summary, receipt=entry.get("receiptId", ""),
                            fix=entry["fixHistory"][-1] if entry.get("fixHistory") else "",
@@ -217,7 +269,7 @@ def standard_view(base, record, report, heads):
                     raise ValueError("任务实现证据已失效")
                 after, paths, rank = run["finalSnapshot"], ev["changedFiles"], order[eid]
                 details.update(evidence=eid, supporting=ev.get("supportingFiles", []))
-                status, checks = phase, _checks(run, ev, records)
+                status, checks = phase, _checks(run, ev, records, detail)
                 if ev.get("completionMode") == "verified_existing":
                     status += " · 复用已有实现"
             _unit(report, tid, title, status, refs, checks, **details)
@@ -240,3 +292,4 @@ def standard_view(base, record, report, heads):
         for unit in report["units"]:
             if unit["id"] in stale:
                 unit.update(checks=["已过期，请重新核实"], status="证据与源码不一致")
+                report["sourceDetails"]["units"][unit["id"]]["verification"] = [dict(kind="task", status="stale")]

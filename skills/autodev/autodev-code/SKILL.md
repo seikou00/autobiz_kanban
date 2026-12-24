@@ -24,13 +24,15 @@ python -X utf8 "<pluginPath>/hooks/task_runner.py" next-code-batch
 
 只修改本批涉及的生产代码，保留已有未提交改动。禁止切换分支、建 worktree、暂存、提交、合并或触发 Workflow。失败时报告具体编译、验证或权限问题。其他 Batch 保持等待。
 
-每个 TASK 完成后按[代码检视导航](../../references/code-review-guide.md)补充关键变化、业务图和需要人工判断的地方，首次可读时给用户检视页入口。当前批次所有 TASK 实现通过后，在本对话 Review。发现问题直接启动对应 TASK 返修，用原分支编译或回检，再复核实际变更。全部问题解决后登记真实结论。
+勘察遵守 `references/task-execution.md` 的有界协议。优先使用任务上下文中的已解析片段和目标模块，合并查询后在两轮内收敛。只有可说明的具体缺口才扩大一次范围，禁止全仓库递归扫描。
+
+每个 TASK 登记后自动刷新检视。按[代码检视导航](../../references/code-review-guide.md)只为关键行为一次提交精简说明。同一 Batch 内多次修改的文件等稳定后合并，纯机械任务跳过，不因图形或优先级提示返工。首次可读时告诉用户可在 Feature 看板「代码实现」节点的「产物」列表点击「代码检视报告」打开 HTML，并给出本地 `review-guide/index.html`、`review-guide/INDEX.md` 备用路径。当前批次所有 TASK 实现通过后，在本对话 Review。发现问题直接启动对应 TASK 返修，用原分支编译或回检，再复核实际变更。全部问题解决后登记真实结论。
 
 ```bash
 python -X utf8 "<pluginPath>/hooks/task_runner.py" finish-code-batch --batch-id "<batchId>" --review-summary "<实际复核结论>"
 ```
 
-登记成功后报告本批结果，并显示返回的 `notice`。最后一批由 Runner 通过门禁后更新 `code_done`，直接告知用户 Code 已完成。附当前检视页入口和最多三条重点，不粘贴完整差异。
+登记成功后报告本批结果，并显示返回的 `notice`。最后一批由 Runner 通过门禁后更新 `code_done`，直接告知用户 Code 已完成，并说明可在「代码实现」节点的「产物」列表点击「代码检视报告」打开 HTML，同时给出本地 `review-guide/index.html`、`review-guide/INDEX.md` 备用路径和最多三条待核对重点。不按 Batch 复述或粘贴完整差异。
 
 进入 `code_done` 后，用户询问下一阶段时参考 `${pluginPath}/skills/references/ui-continuation-guide.md`。
 

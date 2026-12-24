@@ -18,6 +18,9 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from board_core.workflow import build_workflow_shell
+from board_core.workflow_compiler import compile_fixed_template
+
 
 PLAN_SKILL = ROOT / "skills" / "autodev" / "autodev-plan" / "SKILL.md"
 PLAN_TASK_PLANNING = PLAN_SKILL.parent / "references" / "task-planning.md"
@@ -61,6 +64,31 @@ def _iter_artifacts(config: dict):
 
 
 class BoardConfigInvariantsTest(unittest.TestCase):
+    def test_code_review_report_is_optional_html_file_for_standard_and_lite(self) -> None:
+        config = _board_config()
+        standard = next(node for node in config["workflow"]["nodes"] if node.get("id") == "dev.code")
+        lite_template = config["workflow"]["templates"]["lite-v1"]
+        lite_config = compile_fixed_template(config, lite_template)
+        lite = next(node for node in lite_config["workflow"]["nodes"] if node.get("id") == "lite.code")
+        expected = {
+            "id": "code_review_report",
+            "label": "代码检视报告",
+            "artifactType": "file",
+            "path": "review-guide/index.html",
+            "required": False,
+        }
+        for node in (standard, lite):
+            report = next(item for item in node["artifacts"]["outputs"] if item.get("id") == expected["id"])
+            self.assertEqual(report, expected)
+            shell_node = next(item for item in build_workflow_shell(
+                {"workflow": {"nodes": [node]}}
+            )["nodes"] if item.get("id") == node["id"])
+            definition = next(item for item in shell_node["artifactDefinitions"] if item["id"] == expected["id"])
+            self.assertEqual(definition, {
+                "id": expected["id"], "artifactType": "file", "required": False,
+            })
+            self.assertNotIn("path", definition)
+
     def test_every_input_declares_extract_with_degrade(self) -> None:
         missing: list[str] = []
         for context, artifact in _iter_artifacts(_board_config()):

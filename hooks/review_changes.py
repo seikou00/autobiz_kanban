@@ -7,7 +7,8 @@ import json
 import re
 import stat
 import subprocess
-from pathlib import Path
+from dataclasses import dataclass, field
+from pathlib import Path, PurePosixPath
 
 from hooks import lite_delivery as lite
 from hooks.evidence_kernel import _redact_output
@@ -26,12 +27,12 @@ PRIVATE = re.compile(
     r"['\"]?\s*[:=]|\bbearer\s+\S+|://[^/\s]+:[^/\s]+@|-----BEGIN .*PRIVATE KEY|\b(?:sk-|gh[opsu]_|AKIA)[\w-]{12,})"
 )
 RULES = (
-    (0, "访问权限", r"\bauth\w*|permission|isadmin|role[s]?\b|tenant|鉴权|权限|租户", "无权限或跨租户请求会走哪条分支？"),
+    (0, "访问权限", r"auth(?:ori[stz]|(?!or))|permission|isadmin|roles?\b|\brole|tenant|rbac|鉴权|权限|租户", "无权限或跨租户请求会走哪条分支？"),
     (0, "资金处理", r"amount|payment|refund|balance|decimal|金额|支付|退款", "金额精度、边界值与重复请求如何处理？"),
-    (0, "写入与一致性", r"delete|truncate|drop\s+table|transaction|rollback|commit\b|idempoten|migration|幂等|事务|删除", "中途失败或重复执行时，数据能否保持一致？"),
-    (0, "放行条件", r"bypass|skip|approved?|requir(?:e|ed)|豁免|审批|跳过", "哪些输入现在可以通过，原先的限制是否仍适用？"),
+    (0, "写入与一致性", r"delete|truncate|\bdrop\b|transaction|rollback|commit\b|idempoten|migration|幂等|事务|删除", "中途失败或重复执行时，数据能否保持一致？"),
+    (0, "放行条件", r"bypass|skip|approv|exempt|豁免|审批|跳过", "哪些输入现在可以通过，原先的限制是否仍适用？"),
     (1, "异常恢复", r"retry|timeout|catch\b|except\b|throw\b|raise\b|fallback|超时|重试", "超时和失败分支会向调用方返回什么？"),
-    (1, "接口契约", r"endpoint|request|response|/api/|@.*mapping|fetch\(|axios|\.route\(|export\s+|接口", "已有调用方是否兼容新的输入和返回值？"),
+    (1, "接口契约", r"endpoint|request|response|/api/|mapping\b|@pathvariable|\brequired\b|fetch\(|axios|\.route\(|export\s|接口", "已有调用方是否兼容新的输入和返回值？"),
     (1, "状态变化", r"state|status|transition|cache|状态|缓存", "更新失败或乱序到达时，状态是否可恢复？"),
     (1, "业务分支", r"\b(if|else|return|case|when|switch)\b|=>", "新旧条件下，边界输入的结果是否符合验收标准？"),
 )
@@ -120,22 +121,199 @@ def _hunks(before, after, budget):
     return hunks
 
 
-def _focus(file):
-    """Keep distinct high-impact categories, without a warning per matching line."""
-    hits = {}
-    for rows in file["hunks"]:
-        for old, new, line in rows:
-            if old and new:
+_C_STYLE = {".java", ".kt", ".js", ".jsx", ".ts", ".tsx", ".go", ".cs", ".c", ".cpp", ".h", ""}
+_CONTROL = re.compile(r"\b(?:if|unless|when|case|return|throw|raise|where|delete|drop|truncate|alter|update|insert)\b", re.I)
+_CONTRACT = re.compile(
+    r"@(?:enumerated|column|json|entity|convert|pathvariable|request|response)|serializ|deserializ|\b(?:ordinal|"
+    r"endpoint|api|unique|default|constraint|references|cascade|grant|revoke|privilege|alter|rename|drop|truncate|"
+    r"delete|update|replace|permission|tenant|role|rbac|security|enabled|disabled|config|feature|policy)\b|"
+    r"not\s+null|持久化|接口|权限|兼容", re.I)
+_SQL_CHANGE = re.compile(r"^(?:modify|change)\b|\b(?:primary|foreign)\s+key\b|\bcheck\s*\(", re.I)
+_SQL_VALUES = re.compile(r"^(?:insert\b|values\b|\()", re.I)
+_SQL_PLACEHOLDER = re.compile(r"([,(])\s*default\b(?=\s*[,)]|\s*$)", re.I)
+_SQL_ADDITION = re.compile(
+    r'(?:alter\s+table\s+[\w."`]+\s+add\s+(?:column\s+)?)?'
+    r'(?P<column>[\w"`]+\s+\w+(?:\([\d, ]+\))?)\s+'
+    r"(?:null|(?:not\s+null\s+)?default\s+(?:'[^']*'|[+-]?\d+(?:\.\d+)?|true|false))\s*[,;]?", re.I)
+_ENUM = re.compile(r"\benum\s+[a-zA-Z_$]")
+
+
+def _sql_contract(code, removed):
+    """Only exempt literal value slots and simple, added column definitions."""
+    if _SQL_CHANGE.search(code):
+        return True
+    if _SQL_VALUES.match(code):
+        # Both sides of an INSERT may use DEFAULT for an auto-generated id.
+        code = _SQL_PLACEHOLDER.sub(r"\1", code)
+    elif not removed and (addition := _SQL_ADDITION.fullmatch(code)):
+        # Retain sensitive column names. Removed definitions and non-literal
+        # defaults still need review, as do any extra clauses or statements.
+        code = addition["column"]
+    return bool(_CONTRACT.search(code))
+
+
+@dataclass
+class _Analysis:
+    # All fields are scoped to the current file and build. No source is added to JSON.
+    lines: list = field(default_factory=list)
+    ranges: dict = field(default_factory=lambda: {"new": [], "old": []})
+    locations: set = field(default_factory=set)
+    hits: dict = field(default_factory=dict)
+    contract: bool = False
+    enum: bool = False
+    complex_enum: bool = False
+
+
+class _Hunks(list):
+    """JSON still sees just the original rows. Replacing hunks drops the analysis."""
+    __slots__ = ("analysis",)
+
+
+def _syntax(suffix):
+    if suffix in _C_STYLE:
+        return "//", "/*", "*/"
+    if suffix == ".sql":
+        return "--", "/*", "*/"
+    if suffix in {".html", ".htm", ".xml", ".vue"}:
+        return "", "<!--", "-->"
+    if suffix in {".py", ".yaml", ".yml", ".sh", ".rb"}:
+        return "#", "", ""
+    return "", "", ""
+
+
+def _code_line(line, syntax, blocked):
+    """Scan literal delimiters, respecting quoted strings and inline block endings."""
+    single, start, end = syntax
+    if not blocked and not ((single and single in line) or (start and start in line) or (end and end in line)):
+        return line, False
+    parts = []
+    pos = begin = 0
+    quote = ""
+    while pos < len(line):
+        if blocked:
+            close = line.find(end, pos)
+            if close < 0:
+                return " ".join(parts), True
+            begin = pos = close + len(end)
+            blocked = False
+        elif quote:
+            if line[pos] == "\\":
+                pos += 2
                 continue
-            for rank, (level, label, regex, question) in enumerate(RULES):
-                if regex.search(line):
-                    if rank not in hits or (new and hits[rank]["side"] == "old"):
-                        hits[rank] = dict(level=level, label=label, question=question, line=new or old,
-                                          side="new" if new else "old")
+            if line[pos] == quote:
+                quote = ""
+            pos += 1
+        elif line[pos] in ("'", '"', chr(96)):
+            quote = line[pos]
+            pos += 1
+        elif single and line.startswith(single, pos):
+            break
+        elif start and line.startswith(start, pos):
+            parts.append(line[begin:pos])
+            pos += len(start)
+            blocked = True
+        elif end and line.startswith(end, pos):
+            # The opening delimiter may have been outside the preview.
+            begin = pos = pos + len(end)
+        else:
+            pos += 1
+    if not blocked:
+        parts.append(line[begin:pos])
+    return " ".join(parts), blocked
+
+
+def _reviewable_lines(file):
+    suffix = PurePosixPath(file.get("path", "")).suffix.lower()
+    syntax = _syntax(suffix)
+    for hunk in file.get("hunks", []):
+        # A gap can hide a closing delimiter. Never carry a guess across hunks.
+        old_block = new_block = False
+        for old, new, raw in hunk:
+            if suffix == ".properties":
+                code = "" if raw.lstrip().startswith(("#", "!")) else raw
+            else:
+                if old and new and old_block == new_block:
+                    _, old_block = _code_line(raw, syntax, old_block)
+                    new_block = old_block
+                    continue
+                if old:
+                    code, old_block = _code_line(raw, syntax, old_block)
+                if new:
+                    code, new_block = _code_line(raw, syntax, new_block)
+            if bool(old) == bool(new):
+                continue
+            code = code.strip()
+            if syntax[1] == "/*" and code.startswith(("* ", "*\t", "*@")):
+                code = ""
+            if code.lower().startswith(("copyright ", "unless required by applicable law")):
+                code = ""
+            yield old, new, code
+        yield None  # Preserve hunk boundaries for literal two-line guards.
+
+
+def _analyze_file(file):
+    result = _Analysis()
+    sql = file.get("path", "").lower().endswith(".sql")
+    for row in _reviewable_lines(file):
+        if row is None:
+            result.lines.append(None)
+            continue
+        old, new, code = row
+        side, number = ("new", new) if new else ("old", old)
+        result.locations.add((side, number))
+        spans = result.ranges[side]
+        if spans and spans[-1][1] + 1 == number:
+            spans[-1][1] = number
+        else:
+            spans.append([number, number])
+        result.lines.append(row)
+        if not code:
+            continue
+        if not result.contract:
+            result.contract = _sql_contract(code, old) if sql else bool(_CONTRACT.search(code))
+        result.enum |= bool(_ENUM.search(code))
+        result.complex_enum |= "(" in code or "@" in code or bool(old)
+        score = (2 if _CONTROL.search(code) else 1 if "(" in code else 0, bool(new))
+        for rank, (_, _, regex, _) in enumerate(RULES):
+            if regex.search(code):
+                result.hits.setdefault(rank, []).append((score, side, number))
+    return result
+
+
+def analysis_for(file):
+    hunks = file.get("hunks")
+    return hunks.analysis if isinstance(hunks, _Hunks) else _analyze_file(file)
+
+
+def analyzed_hunks(file):
+    """Legacy input dictionaries can share the same scan without mutating the caller."""
+    if isinstance(file.get("hunks"), _Hunks):
+        return file["hunks"]
+    hunks = _Hunks(file.get("hunks", []))
+    hunks.analysis = _analyze_file(file)
+    return hunks
+
+
+def rule_hits(analysis, covered=()):
+    """Pick the strongest still-unexplained location per category, preferring new ties."""
+    for rank, (level, label, _, question) in enumerate(RULES):
+        if rank not in analysis.hits:
+            continue
+        candidates = (hit for hit in analysis.hits[rank] if hit[1:] not in covered)
+        best = max(candidates, key=lambda hit: hit[0], default=None)
+        if best:
+            _, side, number = best
+            yield dict(level=level, label=label, question=question, line=number, side=side)
+
+
+def _focus(file):
+    """Share one bounded lexical scan with note validation, clues and CLI locators."""
+    file["hunks"] = analyzed_hunks(file)
+    hits = list(rule_hits(analysis_for(file)))
+    file.pop("additional", None)
     if hits:
-        primary = min(hits)
-        file.update(hits.pop(primary))
-        file["additional"] = [hit for hit in hits.values() if hit["level"] == 0]
+        file.update(hits[0])
+        file["additional"] = [hit for hit in hits[1:] if hit["level"] == 0]
     else:
         file.update(level=2, label="其他改动", question="这处变化对应哪条验收标准？", line=0, side="new")
 

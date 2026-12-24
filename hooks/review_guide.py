@@ -16,12 +16,22 @@ from hooks import lite_delivery as lite
 from hooks.code_dialogue_ownership import active_batch_fix, read_batch_fix, read_code_dialogues
 from hooks.evidence_kernel import FileLock, _atomic_write_bytes
 from hooks.json_writer_common import read_object_stdin, resolve_feature, resolve_workspace
-from hooks.review_changes import clean, digest
+from hooks.review_changes import analysis_for, clean, digest, rule_hits
+from hooks.review_logic import changed_ranges, guidance, logic_view
+from hooks.review_projection import reading_view
 from hooks.review_render import html_page, markdown, TYPES
 from hooks.review_sources import lite_view, standard_view
 
 DIRECTORY = "review-guide"
-NOTE_KEYS = ("label", "question", "before", "after", "trigger", "impact", "ref", "scene", "from", "to", "relation")
+NOTE_KEYS = ("label", "question", "before", "after", "trigger", "impact", "ref", "scene", "branch",
+             "from", "to", "relation")
+GROUP_KEYS = ("scene", "diagram", "label", "question", "branch", "source", "level", "from", "to", "relation",
+              "before", "after", "trigger", "impact", "ref")
+LOCATOR_KEYS = ("repo", "path", "version")
+FOCUS_KEYS = ("level", "label", "question", "line", "side")
+FILE_KEYS = LOCATOR_KEYS + FOCUS_KEYS + ("units", "kind", "reason", "oldPath", "stale", "key", "fixChange")
+UNIT_KEYS = ("id", "title", "status", "refs", "checks", "repo", "head", "evidence", "batch", "dependsOn",
+             "review", "receipt", "fix", "tests", "run", "supporting")
 
 
 def _note(raw, row, report):
@@ -31,8 +41,7 @@ def _note(raw, row, report):
     line = raw.get("line")
     if side not in ("old", "new") or type(line) is not int or line < 1:
         raise ValueError("需要 old/new 和有效的变更行")
-    if not any((old if side == "old" else new) == line and not (old and new)
-               for hunk in row["hunks"] for old, new, _ in hunk):
+    if (side, line) not in analysis_for(row).locations:
         raise ValueError("说明必须定位到当前差异中的增删行")
     note = {k: clean(raw.get(k, ""), 80 if k in ("scene", "from", "to", "label", "relation") else 280)
             for k in NOTE_KEYS}
@@ -59,6 +68,13 @@ def _note(raw, row, report):
     return dict(note, line=line, side=side, diagram=diagram, order=order, level=level)
 
 
+def _rule_coverage(row, notes):
+    if not notes:
+        return [row, *row.get("additional", [])]
+    covered = {(note["side"], note["line"]) for note in notes}
+    return [hit for hit in rule_hits(analysis_for(row), covered) if hit["level"] == 0]
+
+
 def _items(report, cache, payload, allowed=None):
     files = report["files"]
     lookup = {(f["repo"], f["path"]): f for f in files}
@@ -81,21 +97,17 @@ def _items(report, cache, payload, allowed=None):
         saved.update(grouped)
     items = []
     for idx, row in enumerate(files):
-        notes = saved.get(row["key"], [])
+        info = analysis_for(row)
+        notes = [n for n in saved.get(row["key"], []) if (n["side"], n["line"]) in info.locations]
         if notes:
             items.extend(dict(note, file=idx, source="AI 说明") for note in notes)
-        for focus in [row, *row.get("additional", [])]:
-            if notes and (focus["level"] > 0 or any(
-                    n["level"] == 0 and n["line"] == focus["line"] and n["side"] == focus["side"] for n in notes)):
-                continue
+        for focus in _rule_coverage(row, notes):
             number, side = focus["line"], focus["side"]
             if not number:
-                for hunk in row["hunks"]:
-                    changed = next(((old, new) for old, new, _ in hunk if not (old and new)), None)
-                    if changed:
-                        number = changed[1] or changed[0]
-                        side = "new" if changed[1] else "old"
-                        break
+                changed = next((r for r in info.lines if r), None)
+                if changed:
+                    number = changed[1] or changed[0]
+                    side = "new" if changed[1] else "old"
             items.append(dict(file=idx, label=focus["label"], question=focus["question"], line=number,
                               side=side, level=focus["level"], source="规则提示" if focus["level"] < 2 else "待说明",
                               diagram="flow", scene="变更阅读路线", order=idx))
@@ -104,6 +116,53 @@ def _items(report, cache, payload, allowed=None):
         item["key"] = digest([files[item["file"]]["key"], {k: v for k, v in item.items() if k not in ("file", "order")}])
         item["number"] = i
     report["items"] = items
+    report["groups"] = _groups(report)
+    report.update(logic_view(report))
+    report["reading"] = reading_view(report)
+
+
+def _groups(report):
+    """Build a read-only business view while preserving every original item key."""
+    files = report["files"]
+    grouped = {}
+    seen_locations = set()
+    for item in report["items"]:
+        scene = item.get("scene") or "未归组"
+        values = [scene if key == "scene" else item.get(key, "") for key in GROUP_KEYS]
+        key = digest(values)
+        group = grouped.setdefault(key, {
+            "key": key, "scene": scene, "diagram": item.get("diagram", "flow"),
+            "label": item.get("label", "业务变化"), "question": item.get("question", ""),
+            "branch": item.get("branch", ""),
+            "itemKeys": [], "itemNumbers": [], "files": [], "order": item.get("order", 10**9),
+            "unexplainedHighRisk": False, "explicit": False,
+        })
+        group["itemKeys"].append(item["key"])
+        group["itemNumbers"].append(item["number"])
+        group["order"] = min(group["order"], item.get("order", 10**9))
+        group["unexplainedHighRisk"] |= item.get("level") == 0 and item.get("source") != "AI 说明"
+        group["explicit"] |= bool(item.get("from"))
+        file = files[item["file"]]
+        location = {
+            "repo": file.get("repo", ""), "path": file.get("path", ""),
+            "line": item.get("line", 0), "side": item.get("side", "new"),
+            "units": file.get("units", []),
+        }
+        identity = (key, item["file"], location["side"], location["line"])
+        if identity not in seen_locations:
+            seen_locations.add(identity)
+            group["files"].append(location)
+    groups = list(grouped.values())
+    for group in groups:
+        group["priority"] = 0 if group["unexplainedHighRisk"] else 1
+        group["covered"] = not group["unexplainedHighRisk"]
+        group["files"].sort(key=lambda value: (value["repo"], value["path"], value["line"]))
+    groups.sort(key=lambda value: (value["priority"], value["order"], value["scene"], value["label"],
+                                   value["files"][0]["repo"] if value["files"] else "",
+                                   value["files"][0]["path"] if value["files"] else ""))
+    for index, group in enumerate(groups, 1):
+        group["number"] = index
+    return groups
 
 
 def _record(workspace, feature):
@@ -177,7 +236,8 @@ def _publish(directory, report):
         page = html_page(report)
     except Exception:
         import html
-        page = '<!doctype html><meta charset="utf-8"><pre>' + html.escape(md) + '</pre>'
+        page = ('<!doctype html><meta charset="utf-8"><meta http-equiv="Content-Security-Policy" '
+                'content="default-src \'none\'; base-uri \'none\'; form-action \'none\'"><pre>' + html.escape(md) + '</pre>')
         print("检视图渲染失败，已保留文字路线", file=sys.stderr)
     _write(directory, "INDEX.md", md)
     _write(directory, "index.html", page)
@@ -221,25 +281,56 @@ def refresh(workspace, feature, payload=None, *, invalidate=False, rebuild=False
         return report
 
 
+def _fields(value, keys):
+    return {key: value[key] for key in keys if key in value}
+
+
+def _cli_result(report, directory, compact=False, targets=(), payload=None):
+    result = dict(ok=True, path=str(directory / "index.html"), phase=report["phase"], revision=report["revision"])
+    if compact and payload is not None:
+        result["accepted"] = len(payload["notes"])
+        if len(json.dumps(result, ensure_ascii=False).encode("utf-8")) >= 1023:
+            # Keep the acknowledgement bounded even on deeply nested workspaces.
+            result["path"] = DIRECTORY + "/index.html"
+        return result
+    if compact:
+        result["scenes"] = list(dict.fromkeys(s["title"] for s in report["scenes"] if s["title"] != "未归组"))
+    else:
+        result.update(markdown=str(directory / "INDEX.md"), criteria=report["criteria"], logic=guidance(report),
+                      units=[_fields(u, UNIT_KEYS) for u in report["units"]])
+    selected = set(targets)
+    result["files"] = []
+    for f in report["files"]:
+        if compact and selected and f["path"] not in selected and f["repo"] + ":" + f["path"] not in selected:
+            continue
+        row = _fields(f, LOCATOR_KEYS if compact else FILE_KEYS)
+        if not compact and "additional" in f:
+            row["additional"] = [_fields(hit, FOCUS_KEYS) for hit in f["additional"]]
+        row["changedLines"] = changed_ranges(f)
+        result["files"].append(row)
+    return result
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("action", choices=("refresh", "rebuild"))
     parser.add_argument("--notes", action="store_true", help="从 stdin 读取绑定当前差异的 JSON 说明")
+    parser.add_argument("--compact", action="store_true", help="仅返回说明定位或提交回执")
+    parser.add_argument("--target", action="append", default=[], help="精简定位只返回相对路径或 仓库:相对路径，可重复")
     parser.add_argument("--workspace")
     parser.add_argument("--feature")
     args = parser.parse_args(argv)
     try:
+        if args.target and not args.compact:
+            raise ValueError("--target 需要 --compact")
         workspace, feature = resolve_workspace(args.workspace), resolve_feature(args.feature)
         payload = read_object_stdin() if args.notes else None
         report = refresh(workspace, feature, payload, rebuild=args.action == "rebuild")
         directory = lite.feature_base(workspace, feature) / DIRECTORY
-        result = dict(ok=True, path=str(directory / "index.html"), markdown=str(directory / "INDEX.md"),
-                      phase=report["phase"], revision=report["revision"], criteria=report["criteria"],
-                      units=report["units"], files=[{k: v for k, v in f.items() if k != "hunks"}
-                                                    for f in report["files"]])
+        result = _cli_result(report, directory, args.compact, args.target, payload)
     except Exception as exc:
         result = {"ok": False, "error": clean(exc)}
-    print(json.dumps(result, ensure_ascii=True))
+    print(json.dumps(result, ensure_ascii=not args.compact, separators=(",", ":")))
     return 0 if result["ok"] else 1
 
 
