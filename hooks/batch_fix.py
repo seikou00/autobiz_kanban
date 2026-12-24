@@ -39,6 +39,10 @@ from hooks.plan_json import (
 from hooks import repository_snapshot
 from hooks.repository_snapshot import capture_file_snapshot, resolve_git_root, working_tree_changed_files
 from hooks.task_run_integrity import strict_task_run_integrity_error, task_run_integrity_sha256
+try:
+    from hooks.path_utils import path_within, relative_path, same_path
+except ImportError:  # Direct hook execution from the plugin hooks directory.
+    from path_utils import path_within, relative_path, same_path
 
 CHECKPOINTS = {"code_in_progress", "code_done", "cicd_in_progress", "cicd_done"}
 TASK_PATCH_FIELDS = {
@@ -196,7 +200,10 @@ def _latest_delivered_writes(base: Path, repo: Path, bundle, ledger: dict,
             continue
         prior = ledger["batches"][batch_id]["implementationEvidenceIds"][task_id]
         for record, run in evidence_chain(base, task_id, prior, ledger, batch_id, records=records):
-            if run["resolvedGitRoots"] != [str(repo)] or not isinstance(run.get("finalSnapshot"), dict):
+            roots = run.get("resolvedGitRoots")
+            if (not isinstance(roots, list) or len(roots) != 1
+                    or not same_path(roots[0], repo)
+                    or not isinstance(run.get("finalSnapshot"), dict)):
                 continue
             delivered.append((positions[record["evidenceId"]], batch_id, task_id, record, run))
 
@@ -446,7 +453,7 @@ def _stage_inputs(base: Path, staged: Path) -> None:
 
 
 def _check_contention(workspace: Path, base: Path, session: dict) -> None:
-    roots = {repo["root"] for repo in fix_repositories(session).values()}
+    roots = [repo["root"] for repo in fix_repositories(session).values()]
     from hooks import lite_delivery
 
     records = load_state_json_records_result(workspace).records
@@ -454,18 +461,22 @@ def _check_contention(workspace: Path, base: Path, session: dict) -> None:
         if not other.is_dir():
             continue
         active = active_batch_fix(other, hydrate=False)
-        if active and (other == base or any(repo["root"] in roots for repo in fix_repositories(active).values())):
+        if active and (same_path(other, base)
+                       or any(any(same_path(repo["root"], root) for root in roots)
+                              for repo in fix_repositories(active).values())):
             raise BatchFixError("batch_fix_checkout_busy", feature=other.name, fixId=active["fixId"])
         other_record = records.get(other.name, {})
         if other_record.get("workflowTemplate") == "lite-v1" and other_record.get("checkpoint") == "lite_code_in_progress":
             lite = lite_delivery.read_runtime(other)
-            if roots.intersection(repo["repoRoot"] for repo in lite_delivery._selected(lite).values()):
+            if any(any(same_path(repo["repoRoot"], root) for root in roots)
+                   for repo in lite_delivery._selected(lite).values()):
                 raise BatchFixError("batch_fix_checkout_busy", feature=other.name)
         for path in (other / ".parallel-runs").glob("*/manifest.json"):
             manifest = _read(path)
             if manifest.get("status") in {"cancelled", "rolled_back", "cleaned", "succeeded", "succeeded_with_issues"}:
                 continue
-            if roots.intersection(repo.get("gitRoot") for repo in manifest.get("repositories", {}).values()):
+            if any(any(same_path(repo.get("gitRoot"), root) for root in roots)
+                   for repo in manifest.get("repositories", {}).values()):
                 raise BatchFixError("batch_fix_checkout_busy", feature=other.name)
         dialogue = read_code_dialogues(other)
         active_dialogues = [batch for batch, entry in dialogue.get("batches", {}).items() if not entry.get("receiptId")]
@@ -475,10 +486,13 @@ def _check_contention(workspace: Path, base: Path, session: dict) -> None:
             other_plan = load_plan_bundle(other)
             entries = (entry for entry in other_plan.root["batches"] if entry["id"] in active_dialogues)
             checkout_paths = (other_plan.root["codeWorkspaces"].get(entry.get("workspaceRef")) for entry in entries)
-            if any(path and str(resolve_git_root(Path(path))) in roots for path in checkout_paths):
+            if any(path and any(same_path(resolve_git_root(Path(path)), root) for root in roots)
+                   for path in checkout_paths):
                 raise BatchFixError("batch_fix_checkout_busy", feature=other.name)
         for run in _active_runs(other):
-            if other == base or roots.intersection(run.get("resolvedGitRoots", [])):
+            if (same_path(other, base)
+                    or any(any(same_path(path, root) for root in roots)
+                           for path in run.get("resolvedGitRoots", []))):
                 raise BatchFixError("batch_fix_task_run_active", feature=other.name, runId=run.get("runId"))
     from hooks.rollback_stage import _rollback_root
     if any((_rollback_root(workspace) / "transactions").glob("*")):
@@ -805,6 +819,22 @@ def _runs_for_publication(session: dict, staged: Path, live: dict) -> dict:
                 or run["taskContractSha256"] != task_contract_sha256(task)
                 or evidence.get("runId") != run_id or evidence.get("priorEvidenceId") != session["priorEvidenceIds"][task_id]):
             raise BatchFixError("batch_fix_task_run_invalid", taskId=task_id)
+        if session.get("schemaVersion") == 2:
+            expected_repositories = fix_repositories(session)
+            repository_states = run.get("repositories")
+            expected_id = session.get("repoId")
+            expected_repo = expected_repositories.get(expected_id) if isinstance(expected_id, str) else None
+            valid_repository_states = (
+                isinstance(repository_states, list)
+                and (len(repository_states) == 1 if expected_repo is not None else bool(repository_states))
+                and all(isinstance(item, dict)
+                        and any(same_path(item.get("path"), expected["root"])
+                                for expected in expected_repositories.values())
+                        for item in repository_states)
+                and (expected_repo is None or same_path(repository_states[0].get("path"), expected_repo["root"]))
+            )
+            if not valid_repository_states:
+                raise BatchFixError("batch_fix_task_run_invalid", taskId=task_id)
         changed = set(evidence.get("changedFiles", []))
         _assert_not_blocked_dirty(session, changed.union(run.get("fixChangedFiles", [])))
         paths = changed.union(evidence.get("supportingFiles", []))
@@ -1116,7 +1146,12 @@ def related_batch_fixes(workspace: Path, paths: Collection[Path], *, feature: st
                         cwd: Path | None = None, thread: str | None = None,
                         call_id: str | None = None, lexical_paths: Collection[Path] = ()) -> dict[Path, list[Path]]:
     """Find fixes for file targets, and the relevant checkout(s) for observation."""
-    from hooks.lite_delivery import _same_path
+    def lexical_within(path: Path, root: Path) -> bool:
+        try:
+            path.relative_to(root)
+            return True
+        except (TypeError, ValueError):
+            return False
 
     root = workspace / ".autobizdevops" / "features"
     bases: Iterable[Path] = [root / feature] if feature else []
@@ -1130,16 +1165,17 @@ def related_batch_fixes(workspace: Path, paths: Collection[Path], *, feature: st
         roots = [Path(repo["root"]) for repo in fix_repositories(session).values()]
         v2 = session.get("schemaVersion") == 2
         exclude = base.parents[1] if v2 else base
-        targets = [path for path in paths if not path.is_relative_to(exclude)
-                   and any(path.is_relative_to(repo) for repo in roots)]
+        targets = [path for path in paths if not path_within(path, exclude)
+                   and any(path_within(path, repo) for repo in roots)]
         lexical_match = v2 and any(
-            not path.is_relative_to(exclude) and any(
-                path.is_relative_to(repo) or any(_same_path(parent, repo) for parent in path.parents)
+            not lexical_within(path, exclude) and any(
+                lexical_within(path, repo)
+                or any(same_path(parent, repo) for parent in path.parents)
                 for repo in roots
             ) for path in lexical_paths
         )
         if (targets or lexical_match or base.name == feature
-                or (cwd is not None and any(cwd.is_relative_to(repo) for repo in roots))
+                or (cwd is not None and any(path_within(cwd, repo) for repo in roots))
                 or (call_id and call_id in session.get("pendingWriteCalls", {}))):
             related[base] = targets
     return related
@@ -1170,7 +1206,8 @@ def observe_fix_sources(
                 confirmed = set(pending).intersection(calls.get(call_id, ()))
             else:
                 bound = {relative for entries in calls.values() for relative in entries}
-                observed = {p.relative_to(repo).as_posix() for p in paths if p.is_relative_to(repo)}
+                observed = {relative for p in paths
+                            if (relative := relative_path(p, repo)) is not None}
                 confirmed = set(pending).intersection(observed) - bound
             for relative in confirmed:
                 session["lastWrites"][relative] = live.get(relative)
@@ -1217,8 +1254,11 @@ def check_fix_source_writes(base: Path, targets: Collection[Path], thread: str |
 
             return authorize_sources(session, list(targets), call_id)
         repo = Path(session["repo"])
-        by_relative = {target.relative_to(repo).as_posix(): target for target in targets
-                       if target.is_relative_to(repo) and not target.is_relative_to(base)}
+        by_relative = {}
+        for target in targets:
+            relative = relative_path(target, repo)
+            if relative is not None and not path_within(target, base):
+                by_relative[relative] = target
         if not by_relative:
             return False
         if session["status"] != "active":

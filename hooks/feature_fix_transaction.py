@@ -24,6 +24,7 @@ from hooks.evidence_store import copy_fix_publication_input, index_path, stream_
 from hooks.json_writer_common import atomic_write_json
 from hooks.plan_json import find_task, load_plan_bundle, task_contract_sha256
 from hooks.task_run_integrity import strict_task_run_integrity_error, task_run_integrity_sha256
+from hooks.path_utils import normalize_path, path_within, relative_path, same_path
 
 STANDARD_DOCS = {"PRD.md", "proposal.md", "design.md", ".design-contract.lock.json"}
 LITE_DOCS = {lite.SPEC, lite.SUMMARY, lite.RUNTIME.as_posix()}
@@ -170,7 +171,7 @@ def _select_standard(workspace: Path, feature: str, selectors: list[str]) -> tup
     for batch_id in sorted(chosen):
         selected = fix._select(workspace, feature, batch_id, sorted(chosen[batch_id]))
         root = Path(selected["repo"])
-        repo_id = next((key for key, repo in repos.items() if repo["root"] == str(root)), f"R{len(repos) + 1:02}")
+        repo_id = next((key for key, repo in repos.items() if same_path(repo["root"], root)), f"R{len(repos) + 1:02}")
         repo = repos.setdefault(repo_id, {"root": str(root), "git": selected["git"], "workspaceRefs": [],
                                           "editComponents": [], "verifyComponents": [],
                                           "sourceAttribution": {}, "blockedDirtyPaths": []})
@@ -206,7 +207,8 @@ def select(workspace: Path, feature: str, targets: list[str], lite_repos: list[s
     for repo in repos.values():
         root = Path(repo["root"])
         repo.update(gitCommonDir=_common_dir(root), lastWrites={}, pendingWrites=[], adoptedAbsentPaths=[])
-        if any(root != Path(other["root"]) and root.is_relative_to(other["root"]) for other in repos.values()):
+        if any(not same_path(root, other["root"]) and path_within(root, other["root"])
+               for other in repos.values()):
             raise fix.BatchFixError("batch_fix_nested_repository", checkout=str(root))
     artifacts = _hashes(base, _watched_paths(base, template))
     selection = {"feature": feature, "workflowTemplate": template, "checkpoint": record["checkpoint"],
@@ -224,7 +226,7 @@ def workspace_locks(workspace: Path, feature: str, *, roots: Collection[str] = (
     with ExitStack() as stack:
         if roots:
             stack.enter_context(FileLock(meta / ".batch-fix-checkouts.lock", timeout=5))
-            for root in sorted(set(roots)):
+            for root in sorted({normalize_path(item) for item in roots}):
                 stack.enter_context(FileLock(meta / ".fix-repo-locks" / (digest(root) + ".lock"), timeout=5))
         stack.enter_context(FileLock(meta / ".batch-fix-state.lock", timeout=5))
         stack.enter_context(_rollback_feature_lock(workspace, feature))
@@ -340,12 +342,13 @@ def checked_source(session: dict, *, allow_pending: bool = False) -> tuple[dict,
 
 def _source_target(session: dict, target: Path) -> tuple[str, str] | None:
     base = Path(session["featureDir"])
-    if target.is_relative_to(base.parents[1]):
+    if path_within(target, base.parents[1]):
         return None
     for key, repo in session["repos"].items():
         root = Path(repo["root"])
-        if target.is_relative_to(root):
-            return key, fix._source_path(root, target.relative_to(root).as_posix())
+        relative = relative_path(target, root)
+        if relative is not None:
+            return key, fix._source_path(root, relative)
     return None
 
 
@@ -682,8 +685,11 @@ def review(workspace: Path, session: dict) -> dict:
             finally:
                 batch_fix_binding.reset(token)
             run = result["run"]
+            roots = run.get("resolvedGitRoots")
             if (run["batchId"] != task["batchId"] or run["taskId"] != task_id
-                    or run["featureId"] != session["feature"] or run["resolvedGitRoots"] != [binding["repo"]]):
+                    or run["featureId"] != session["feature"]
+                    or not isinstance(roots, list) or len(roots) != 1
+                    or not same_path(roots[0], binding["repo"])):
                 raise fix.BatchFixError("batch_fix_task_run_invalid", taskId=task_id)
             if run.get("frontendVerificationVersion"):
                 from hooks.frontend_verification import report_path

@@ -6,6 +6,7 @@ from __future__ import annotations
 import json
 import os
 import subprocess
+import sys
 import tempfile
 import unittest
 from pathlib import Path
@@ -84,6 +85,150 @@ class CodeExecutionGuardTest(unittest.TestCase):
         with mock.patch.dict(os.environ, self.env, clear=False):
             reason = self._execute('cd "{}" && mvn compile -DskipTests'.format(self.code_worktree / "module"))
         self.assertIsNone(reason)
+
+    def test_compile_guard_matches_windows_path_spellings_without_rewriting_attempt(self) -> None:
+        from hooks.code_execution_guard import _repair_command_reason
+        from hooks.code_shell_analysis import Analysis, Invocation
+
+        fix_id = "fix-" + "a" * 32
+        fix = {"fixId": fix_id, "featureDir": str(self.feature_dir), "status": "active"}
+        run = {
+            "fixId": fix_id,
+            "status": "started",
+            "taskId": "T001",
+            "compileAttempts": [{
+                "status": "prepared",
+                "argv": ["mvn", "compile"],
+                "executionCwd": r"D:\CODE\LU83.10_FinAppoint",
+            }],
+        }
+        binding = {"repo": r"D:\CODE\LU83.10_FinAppoint"}
+        analysis = Analysis([Invocation(
+            ["mvnw.cmd", "compile"], "d:/code/lu83.10_finappoint", 1, 1, "mvnw.cmd compile",
+        )])
+        with (mock.patch("hooks.batch_fix._active_runs", return_value=[run]),
+              mock.patch("hooks.task_run_integrity.strict_task_run_integrity_error", return_value=None),
+              mock.patch("hooks.code_dialogue_ownership.fix_task_binding", return_value=binding),
+              mock.patch("hooks.code_dialogue_ownership.fix_repositories",
+                         return_value={"legacy": {"root": binding["repo"]}})):
+            self.assertIsNone(_repair_command_reason(analysis, fix))
+            run["compileAttempts"] = []
+            self.assertEqual(_repair_command_reason(analysis, fix), "BATCH_FIX_COMPILE_NOT_PREPARED")
+
+    def test_unparseable_cross_feature_command_still_selects_restriction(self) -> None:
+        from hooks.path_utils import same_path
+
+        sibling = self.workspace / ".autobizdevops" / "features" / "beta"
+        sibling.mkdir(parents=True, exist_ok=True)
+        fix_id = "fix-" + "b" * 32
+        fix = {"fixId": fix_id, "featureDir": str(sibling), "status": "active"}
+        repo = r"D:\CODE\LU83.10_FinAppoint"
+
+        def active(feature_dir: Path, *, hydrate: bool = True):
+            return fix if same_path(feature_dir, sibling) else None
+
+        # The unmatched single quote makes analysis.invocations empty. The
+        # slash/case-normalized repository spelling must still trigger the
+        # sibling fix restriction.
+        with (mock.patch.dict(os.environ, self.env, clear=False),
+              mock.patch("hooks.code_dialogue_ownership.active_batch_fix", side_effect=active),
+              mock.patch("hooks.code_dialogue_ownership.fix_repositories",
+                         return_value={"legacy": {"root": repo}})):
+            for command in (
+                "mvn 'd:/code/lu83.10_finappoint",
+                "cd /d/code/lu83.10_finappoint && mvn 'compile",
+            ):
+                with self.subTest(command=command):
+                    reason = self._execute(command, cwd=str(self.root))
+                    self.assertIn("BATCH_FIX_UNSUPPORTED_SHELL_FORM", reason or "")
+
+    def test_compile_file_option_comparison_is_safe_and_normalized(self) -> None:
+        from hooks.code_execution_guard import _repair_command_reason
+        from hooks.code_shell_analysis import Analysis, Invocation
+
+        fix_id = "fix-" + "d" * 32
+        fix = {"fixId": fix_id, "featureDir": str(self.feature_dir), "status": "active"}
+        binding = {"repo": r"D:\CODE\LU83.10_FinAppoint"}
+        run = {
+            "fixId": fix_id,
+            "status": "started",
+            "taskId": "T001",
+            "compileAttempts": [{
+                "status": "prepared",
+                "argv": ["mvn", "-f", "pom.xml", "compile"],
+                "executionCwd": binding["repo"],
+            }],
+        }
+        with (mock.patch("hooks.batch_fix._active_runs", return_value=[run]),
+              mock.patch("hooks.task_run_integrity.strict_task_run_integrity_error", return_value=None),
+              mock.patch("hooks.code_dialogue_ownership.fix_task_binding", return_value=binding),
+              mock.patch("hooks.code_dialogue_ownership.fix_repositories",
+                         return_value={"legacy": {"root": binding["repo"]}})):
+            mismatched = Analysis([Invocation(
+                ["mvn", "-f=pom.xml", "compile", "clean"],
+                "d:/code/lu83.10_finappoint", 1, 1, "mvn -f=pom.xml compile clean",
+            )])
+            self.assertEqual(_repair_command_reason(mismatched, fix), "BATCH_FIX_COMPILE_NOT_PREPARED")
+
+            run["compileAttempts"][0]["argv"] = [
+                "mvn", "-f=/d/code/lu83.10_finappoint/pom.xml", "compile",
+            ]
+            matching = Analysis([Invocation(
+                ["mvnw.cmd", "-f=d:/code/lu83.10_finappoint/pom.xml", "compile"],
+                "d:/code/lu83.10_finappoint", 1, 1, "mvnw.cmd -f=... compile",
+            )])
+            self.assertIsNone(_repair_command_reason(matching, fix))
+
+    def test_invocation_candidates_cover_c_dash_maven_file_and_redirect(self) -> None:
+        from hooks.code_execution_guard import _invocation_path_candidates
+        from hooks.code_shell_analysis import Invocation
+        from hooks.path_utils import path_within
+
+        cwd = self.root / "shell"
+        repo = self.root / "foreign-repo"
+        cwd.mkdir()
+        repo.mkdir()
+        invocation = Invocation(
+            ["mvn", "-C", str(repo), "-f", str(repo / "pom.xml"), "compile"],
+            str(cwd), 1, 1, "mvn compile", ["logs/compile.log"],
+        )
+        candidates = _invocation_path_candidates(invocation)
+        self.assertTrue(any(path_within(path, repo) for path in candidates))
+        self.assertIn(str((cwd / "logs/compile.log").resolve()), candidates)
+
+    def test_symlinked_redirect_into_repo_is_out_of_scope(self) -> None:
+        from hooks.code_execution_guard import _repair_command_reason
+        from hooks.code_shell_analysis import Analysis, Invocation
+
+        repo = self.root / "foreign-repo"
+        repo.mkdir()
+        target = repo / "compile.log"
+        target.write_text("", encoding="utf-8")
+        link = self.root / "redirect.log"
+        try:
+            link.symlink_to(target)
+        except OSError as exc:
+            self.skipTest(f"symlinks unavailable: {exc}")
+        fix = {
+            "fixId": "fix-" + "c" * 32,
+            "featureDir": str(self.feature_dir),
+            "status": "active",
+        }
+        analysis = Analysis([Invocation(
+            ["echo", "compile"], str(self.root), 1, 1, "echo compile", ["redirect.log"],
+        )])
+        with mock.patch("hooks.code_dialogue_ownership.fix_repositories",
+                        return_value={"repo": {"root": str(repo)}}):
+            self.assertEqual(_repair_command_reason(analysis, fix), "BATCH_FIX_SHELL_OUTPUT_OUT_OF_SCOPE")
+
+    def test_direct_hook_imports_resolve_path_utils_from_hooks_directory(self) -> None:
+        code = "import code_shell_analysis, code_execution_guard; assert code_shell_analysis.normalize_path(r'D:\\Repo') == 'd:/repo'"
+        result = subprocess.run(
+            [sys.executable, "-c", code], cwd=ROOT / "hooks",
+            capture_output=True, text=True,
+            env={**os.environ, "PYTHONDONTWRITEBYTECODE": "1"},
+        )
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
 
     def test_allows_frontend_read_only_commands_in_active_batch(self) -> None:
         self._write_parallel_batch(review_status="pending", test_status="pending", active_stage="implement")

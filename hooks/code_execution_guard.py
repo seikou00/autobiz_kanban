@@ -15,7 +15,6 @@ from __future__ import annotations
 
 import json
 import os
-import posixpath
 import re
 import subprocess
 import sys
@@ -31,13 +30,18 @@ FRONTEND_VALIDATION_TOOLS = {"vite", "webpack", "tsc", "vue-tsc", "eslint", "jes
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
+HOOKS_ROOT = ROOT / "hooks"
+if str(HOOKS_ROOT) not in sys.path:
+    sys.path.insert(0, str(HOOKS_ROOT))
 
 from hooks.code_dialogue_ownership import FIX_ID, code_dialogue_threads, read_code_dialogues
 
 try:
     from hooks.code_shell_analysis import analyze_script, normalize_path, absolute_path, executable, Invocation
+    from hooks.path_utils import path_within, resolve_local_path, resolve_path, same_path
 except ImportError:  # Direct hook execution from the plugin hooks directory.
     from code_shell_analysis import analyze_script, normalize_path, absolute_path, executable, Invocation
+    from path_utils import path_within, resolve_local_path, resolve_path, same_path
 
 # Keep this focused on executable validation entrypoints rather than generic
 # commands such as git or package-manager inspection.
@@ -226,29 +230,14 @@ def _execution_directory(payload: dict[str, Any], tool_input: dict[str, Any], cd
         payload.get("workspaceRoot"), payload.get("workspace_root"),
     ) if isinstance(value, str) and value.strip()), "")
     if not absolute_path(base) and root:
-        base = _normalize_path(posixpath.join(_normalize_path(root), base))
+        base = resolve_path(base, root)
     if cd:
-        return _normalize_path(cd if absolute_path(cd) else posixpath.join(base, cd))
+        return resolve_path(cd, base)
     return base
 
 
 def _within(directory: str, workspace: str) -> bool:
-    if not directory or not workspace:
-        return False
-    if directory == workspace or directory.startswith(workspace + "/"):
-        return True
-    # macOS can use a case-insensitive filesystem while POSIX spelling remains
-    # case-sensitive. Compare real filesystem identities when paths are local.
-    if directory.startswith("/") and workspace.startswith("/"):
-        root = Path(workspace)
-        candidate = Path(directory)
-        for ancestor in (candidate, *candidate.parents):
-            try:
-                if ancestor.samefile(root):
-                    return True
-            except OSError:
-                continue
-    return False
+    return path_within(directory, workspace)
 
 
 def _is_environment_query(argv: list[str]) -> bool:
@@ -475,13 +464,95 @@ def _explicit_batch_fix_command(invocation: Invocation) -> bool:
     return False
 
 
+_MAVEN_PATH_OPTIONS = {"-f", "--file"}
+
+
+def _compile_executable(token: str) -> str:
+    """Return the comparison identity for a Maven launcher."""
+    name = _executable(token)
+    return "maven" if name in {"mvn", "mvnw"} else name
+
+
+def _compile_argv_equivalent(expected: Any, actual: list[str], cwd: str) -> bool:
+    """Compare compile argv without changing its persisted representation."""
+    if not isinstance(expected, list) or len(expected) != len(actual):
+        return False
+    for index, (stored, observed) in enumerate(zip(expected, actual)):
+        if not isinstance(stored, str) or not isinstance(observed, str):
+            return False
+        if index == 0:
+            if _compile_executable(stored) != _compile_executable(observed):
+                return False
+            continue
+        previous = actual[index - 1] if index else ""
+        stored_previous = expected[index - 1] if index else ""
+        path_value = previous in _MAVEN_PATH_OPTIONS or stored_previous in _MAVEN_PATH_OPTIONS
+        stored_file_option = stored.startswith(("-f=", "--file="))
+        observed_file_option = observed.startswith(("-f=", "--file="))
+        if stored_file_option or observed_file_option:
+            if not (stored_file_option and observed_file_option):
+                return False
+            stored_prefix, stored_value = stored.split("=", 1)
+            observed_prefix, observed_value = observed.split("=", 1)
+            if (stored_prefix != observed_prefix
+                    or not same_path(resolve_path(stored_value, cwd), resolve_path(observed_value, cwd))):
+                return False
+            continue
+        stored_normalized = _normalize_path(stored)
+        observed_normalized = _normalize_path(observed)
+        if path_value or absolute_path(stored_normalized) or absolute_path(observed_normalized):
+            if not same_path(resolve_path(stored, cwd), resolve_path(observed, cwd)):
+                return False
+        elif stored != observed:
+            return False
+    return True
+
+
+def _invocation_path_candidates(invocation: Invocation) -> list[str]:
+    paths = [invocation.cwd]
+    argv = invocation.argv
+    for index, arg in enumerate(argv[:-1]):
+        if arg == "-C" or arg in _MAVEN_PATH_OPTIONS:
+            paths.append(resolve_path(argv[index + 1], invocation.cwd))
+    for arg in argv:
+        if arg.startswith(("-f=", "--file=")):
+            paths.append(resolve_path(arg.split("=", 1)[1], invocation.cwd))
+    paths.extend(resolve_path(path, invocation.cwd) for path in invocation.output_files)
+    return [path for path in paths if path]
+
+
+def _repo_text_matches(command: str, repo: str) -> bool:
+    raw_repo = str(repo or "")
+    if raw_repo and raw_repo in command:
+        return True
+    normalized_repo = _normalize_path(raw_repo)
+    if not normalized_repo:
+        return False
+    normalized_command = command.replace("\\", "/")
+    windows = bool(re.match(r"^[a-z]:/", normalized_repo) or normalized_repo.startswith("//"))
+    if windows:
+        folded_command = normalized_command.casefold()
+        if normalized_repo.casefold() in folded_command:
+            return True
+        if re.match(r"^[a-z]:/", normalized_repo):
+            git_bash_repo = f"/{normalized_repo[0]}/{normalized_repo[3:]}"
+            return git_bash_repo.casefold() in folded_command
+        return False
+    return normalized_repo in normalized_command
+
+
+def _resolved_output_path(raw: str, cwd: str) -> tuple[str, Path | None]:
+    local = resolve_local_path(raw, cwd)
+    return (str(local), local) if local is not None else (resolve_path(raw, cwd), None)
+
+
 def _repair_command_reason(analysis, fix: dict) -> str | None:
     from hooks.batch_fix import _active_runs
     from hooks.task_run_integrity import strict_task_run_integrity_error
 
     from hooks.code_dialogue_ownership import fix_repositories, fix_task_binding
 
-    repos = [Path(repo["root"]) for repo in fix_repositories(fix).values()]
+    repos = [str(repo["root"]) for repo in fix_repositories(fix).values()]
     base = Path(fix["featureDir"])
     lite_fix = fix.get("workflowTemplate") == "lite-v1"
     runs = [] if lite_fix else [
@@ -497,11 +568,14 @@ def _repair_command_reason(analysis, fix: dict) -> str | None:
         argv = invocation.argv
         name = _executable(argv[0])
         args = argv[1:]
-        if any(not Path(path).resolve().is_relative_to(Path(tempfile.gettempdir()).resolve())
-               or any(Path(path).resolve().is_relative_to(repo) for repo in repos)
-               or Path(path).resolve().is_relative_to(base)
-               for path in invocation.output_files):
-            return "BATCH_FIX_SHELL_OUTPUT_OUT_OF_SCOPE"
+        temp_root = str(resolve_local_path(tempfile.gettempdir()) or _normalize_path(tempfile.gettempdir()))
+        for output in invocation.output_files:
+            resolved_output, _ = _resolved_output_path(output, invocation.cwd)
+            output_in_temp = path_within(resolved_output, temp_root)
+            output_in_repo = any(path_within(resolved_output, repo) for repo in repos)
+            output_in_feature = path_within(resolved_output, str(base))
+            if not output_in_temp or output_in_repo or output_in_feature:
+                return "BATCH_FIX_SHELL_OUTPUT_OUT_OF_SCOPE"
         script, options = _python_script(invocation)
         if script and script.parent == ROOT / "hooks" and script.name in trusted and not invocation.output_files:
             if script.name == "resolve_next_skill.py":
@@ -518,7 +592,7 @@ def _repair_command_reason(analysis, fix: dict) -> str | None:
                     feature = resolve_feature(parsed.feature)
                     workspace = resolve_workspace(parsed.workspace)
                     if (parsed.fix_id != fix["fixId"] or feature != fix["feature"]
-                            or workspace != base.parents[2] or not lite_fix):
+                            or not same_path(workspace, base.parents[2]) or not lite_fix):
                         return "BATCH_FIX_LITE_VERIFY_SCOPE"
                     verify_target(fix, parsed.repo, parsed.subdir, parsed.verify_argv)
                 except (OSError, ValueError, KeyError, subprocess.SubprocessError):
@@ -541,8 +615,9 @@ def _repair_command_reason(analysis, fix: dict) -> str | None:
             if not _within(invocation.cwd, binding["repo"]):
                 return "BATCH_FIX_COMPILE_NOT_PREPARED"
             for attempt in runs[0].get("compileAttempts", []):
-                if (attempt.get("status") == "prepared" and attempt.get("argv") == argv
-                        and _normalize_path(attempt.get("executionCwd")) == _normalize_path(invocation.cwd)):
+                if (attempt.get("status") == "prepared"
+                        and _compile_argv_equivalent(attempt.get("argv"), argv, invocation.cwd)
+                        and same_path(attempt.get("executionCwd"), invocation.cwd)):
                     break
             else:
                 return "BATCH_FIX_COMPILE_NOT_PREPARED"
@@ -622,9 +697,7 @@ def guard(payload: dict[str, Any]) -> str | None:
     if features is not None:
         invocation_paths = [base, *(inv.cwd for inv in analysis.invocations)]
         for inv in analysis.invocations:
-            for index, arg in enumerate(inv.argv[:-1]):
-                if arg == "-C":
-                    invocation_paths.append(str((Path(inv.cwd) / inv.argv[index + 1]).resolve()))
+            invocation_paths.extend(_invocation_path_candidates(inv))
         matching = []
         for feature_dir in features.glob("*"):
             try:
@@ -632,12 +705,14 @@ def guard(payload: dict[str, Any]) -> str | None:
                 if not fix:
                     continue
                 repos = [item["root"] for item in fix_repositories(fix).values()]
-                if (feature_dir != fd and not any(repo in command or any(_within(directory, repo)
-                        for directory in invocation_paths) for repo in repos)):
+                if (not same_path(feature_dir, fd)
+                        and not any(_repo_text_matches(command, repo)
+                                    or any(_within(directory, repo) for directory in invocation_paths)
+                                    for repo in repos)):
                     continue
                 matching.append(fix)
             except (OSError, ValueError, KeyError):
-                if feature_dir == fd:
+                if same_path(feature_dir, fd):
                     return _block_reason("CODE_EXECUTION_FORBIDDEN",
                                          [{"code": "BATCH_FIX_GUARD_STATE_INVALID",
                                            "reason": "BATCH_FIX_GUARD_STATE_INVALID"}],
@@ -679,7 +754,7 @@ def guard(payload: dict[str, Any]) -> str | None:
     # Lexical failures must not escape the guard because their cd could not be parsed.
     fallback_directories = [base]
     for workspace in [*batches, *active]:
-        if workspace in _normalize_path(command):
+        if _repo_text_matches(command, workspace):
             fallback_directories.append(workspace)
     scopes = [(inv.cwd, inv) for inv in analysis.invocations]
     if analysis.issues:
@@ -710,7 +785,7 @@ def guard(payload: dict[str, Any]) -> str | None:
                 if batch:
                     roots = [workspace for workspace, value in batches.items() if value == batch]
                 for file in files:
-                    target = _normalize_path(file if absolute_path(_normalize_path(file)) else posixpath.join(directory, file))
+                    target = resolve_path(file, directory)
                     if not any(_within(target, root) for root in roots):
                         failures.append({"code": "BUILD_FILE_WORKSPACE_MISMATCH", "reason": f"Maven 构建文件 {target} 超出当前授权工作区 {roots}", "line": invocation.line, "statementIndex": invocation.statement_index})
         bound_runs: list[dict[str, str]] = []

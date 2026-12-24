@@ -1180,6 +1180,22 @@ class BatchFixIntegrationTest(unittest.TestCase):
         self.assertEqual(check_batch_fix_history(self.base, plan.batches["B001"], ledger), [])
         self.assertEqual(check_code_done(self.base), [])
 
+    def test_fix_compile_guard_accepts_normalized_path_alias_and_maven_wrapper(self):
+        self.deliver(compiled=True)
+        fix_id = self.begin_fix()
+        run = self.start_fix_run(fix_id)
+        attempt = self.prepare_compile("fix", run, fix_id)
+        session = batch_fix.read_batch_fix(self.base, fix_id)
+        from hooks.code_execution_guard import _repair_command_reason
+        from hooks.code_shell_analysis import Analysis, Invocation
+
+        analysis = Analysis([Invocation(
+            ["mvnw.cmd", "compile"], str(self.repo) + "/.", 1, 1, "mvnw.cmd compile",
+        )])
+        self.assertIsNone(_repair_command_reason(analysis, session))
+        self.assertEqual(attempt["argv"], ["mvn", "compile"])
+        self.assertEqual(attempt["executionCwd"], str(self.repo))
+
     def test_compiled_repair_requires_evidence_for_final_source_after_both_tasks(self):
         batch = _read_batch(self.base)
         second = deepcopy(batch["tasks"][0])

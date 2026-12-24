@@ -85,6 +85,11 @@ from hooks.code_execution_guard import (  # noqa: E402
 )
 from hooks.backend_compile_policy import assess_backend_compile_requirement  # noqa: E402
 
+try:
+    from hooks.path_utils import path_within, resolve_path, same_path
+except ImportError:  # Direct hook execution compatibility.
+    from path_utils import path_within, resolve_path, same_path
+
 
 class CodeSessionBinding(TypedDict):
     workspace: str
@@ -154,10 +159,10 @@ def _assert_parallel_context(
     session = code_session_binding.get()
     if session is not None:
         requested = [code_workspace] if isinstance(code_workspace, Path) else code_workspace
-        if (parallel_run_id is not None or session["workspace"] != str(workspace)
+        if (parallel_run_id is not None or not same_path(session["workspace"], workspace)
                 or session["feature"] != feature or session["batchId"] != batch_id
                 or not requested or len(requested) != 1
-                or resolve_git_root(requested[0]) != Path(session["repoRoot"])):
+                or not same_path(resolve_git_root(requested[0]), session["repoRoot"])):
             raise TaskRunnerError("code_session_task_binding_mismatch")
         return
     if parallel_run_id is None:
@@ -521,19 +526,20 @@ def _scope_workspaces(
     for requested in requested_workspaces:
         requested = requested.resolve()
         root = _git_root(requested)
-        previous = seen_roots.get(root)
+        previous = next((item for known_root, item in seen_roots.items()
+                         if same_path(known_root, root)), None)
         if previous is not None:
-            if previous != requested:
+            if not same_path(previous, requested):
                 raise TaskRunnerError(
                     f"ambiguous_code_workspace_base:{root}",
                     requestedCodeWorkspaces=[str(previous), str(requested)],
                 )
             continue
         repository_id = next(
-            (key for key, repository_root in repositories.items() if repository_root == root),
+            (key for key, repository_root in repositories.items() if same_path(repository_root, root)),
             root.name,
         )
-        if repositories.get(repository_id) != root:
+        if repositories.get(repository_id) is None or not same_path(repositories[repository_id], root):
             raise TaskRunnerError(f"task_run_repository_snapshot_missing:{repository_id}")
         try:
             relative = requested.relative_to(root)
@@ -647,7 +653,8 @@ def _assert_requested_workspaces_match(
     actual_contexts = _scope_workspaces(requested_workspaces, repositories)
     actual = [item["requestedPath"] for item in actual_contexts]
     expected = state.get("requestedCodeWorkspaces")
-    if expected != actual:
+    if (not isinstance(expected, list) or len(expected) != len(actual)
+            or any(not same_path(item, value) for item, value in zip(expected, actual))):
         raise TaskRunnerError(
             "task_run_requested_workspace_mismatch",
             expectedRequestedCodeWorkspaces=expected,
@@ -670,7 +677,9 @@ def _state_repositories(state: dict[str, Any]) -> list[dict[str, Any]]:
 def _assert_repositories_match(state: dict[str, Any], repositories: RepositoryMap) -> None:
     expected = [(str(item.get("id")), str(item.get("path"))) for item in _state_repositories(state)]
     actual = [(repository_id, str(repo)) for repository_id, repo in repositories.items()]
-    if expected != actual:
+    if (len(expected) != len(actual)
+            or any(expected_id != actual_id or not same_path(expected_path, actual_path)
+                   for (expected_id, expected_path), (actual_id, actual_path) in zip(expected, actual))):
         raise TaskRunnerError("task_run_code_workspace_mismatch")
 
 
@@ -682,10 +691,10 @@ def _git_snapshot(repo: Path) -> dict[str, str | None]:
                 from hooks.feature_fix_transaction import source_snapshot
 
                 for repo_id, entry in fix_repositories(fix).items():
-                    if repo == Path(entry["root"]):
+                    if same_path(repo, entry["root"]):
                         return {name: value["sha256"] if value else None
                                 for name, value in source_snapshot(fix, repo_id).items()}
-            elif repo == Path(fix["repo"]):
+            elif same_path(repo, fix["repo"]):
                 from hooks.batch_fix import live_source_snapshot
 
                 return live_source_snapshot(fix)
@@ -1290,7 +1299,7 @@ def prepare_compile(workspace: Path, feature: str, task_id: str, code_workspace:
         path, state, repositories, task = _compile_context(workspace, feature, task_id, code_workspace, run_id,
                                                           parallel_run_id, lease_token, workspace_ref)
         cwd = execution_cwd.expanduser().resolve()
-        if not cwd.is_dir() or not any(cwd.is_relative_to(repo) for repo in repositories.values()):
+        if not cwd.is_dir() or not any(path_within(cwd, repo) for repo in repositories.values()):
             raise TaskRunnerError("compile_workspace_mismatch", reason=f"实际编译目录 {cwd} 不在当前 TASK 的业务工作区内")
         static_argv = all(isinstance(arg, str) and arg and "$" not in arg and "`" not in arg for arg in argv)
         valid_argv = bool(argv and static_argv and _production_compile_argv(argv))
@@ -1331,8 +1340,8 @@ def prepare_compile(workspace: Path, feature: str, task_id: str, code_workspace:
         if argv[0].replace("\\", "/").rsplit("/", 1)[-1].lower() in {"mvn", "mvn.cmd", "mvnw", "mvnw.cmd"}:
             _, files, _ = _maven_arguments(argv)
             for file in files:
-                target = (cwd / file).resolve()
-                if not any(target.is_relative_to(repo) for repo in repositories.values()):
+                target = resolve_path(file, str(cwd))
+                if not any(path_within(target, repo) for repo in repositories.values()):
                     raise TaskRunnerError("compile_build_file_workspace_mismatch", reason=f"Maven 构建文件 {target} 超出当前 TASK 的业务工作区")
         from hooks.compile_coverage import production_fingerprint
         attempt = {
@@ -2822,9 +2831,9 @@ def _cmd_code_dialogue(args: argparse.Namespace) -> int:
             code = Path(checkout).resolve(strict=True)
             repo = resolve_git_root(code)
             for sibling in feature_dir.parent.glob("*"):
-                if sibling != feature_dir:
+                if not same_path(sibling, feature_dir):
                     fix = active_batch_fix(sibling)
-                    if fix and any(entry["root"] == str(repo) for entry in fix_repositories(fix).values()):
+                    if fix and any(same_path(entry["root"], repo) for entry in fix_repositories(fix).values()):
                         raise TaskRunnerError("batch_fix_checkout_busy", feature=sibling.name, fixId=fix["fixId"])
             tasks = plan.batches[batch_id]["tasks"]
             if args.command == "next-code-batch":
@@ -3055,7 +3064,8 @@ def _run_batch_fix_task(args: argparse.Namespace) -> int:
                     raise TaskRunnerError("batch_fix_run_not_unique")
                 args.task_id = matches[0]
             binding = fix_task_binding(fix, args.task_id)
-            if args.code_workspace and [str(Path(path).resolve()) for path in args.code_workspace] != [binding["checkout"]]:
+            if args.code_workspace and (len(args.code_workspace) != 1
+                                        or not same_path(args.code_workspace[0], binding["checkout"])):
                 raise TaskRunnerError("batch_fix_checkout_mismatch")
             args.code_workspace = [binding["checkout"]]
             args.workspace_ref = binding["workspaceRef"]

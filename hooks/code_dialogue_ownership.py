@@ -8,6 +8,11 @@ from contextvars import ContextVar
 from pathlib import Path
 from typing import Any
 
+try:
+    from hooks.path_utils import same_path
+except ImportError:  # Direct module execution compatibility.
+    from path_utils import same_path
+
 
 def code_dialogue_ledger(feature_dir: Path) -> Path:
     return feature_dir / ".task-runs" / "code-dialogues.json"
@@ -68,7 +73,7 @@ def _read_batch_fix_session(feature_dir: Path, fix_id: str) -> dict:
     if not isinstance(session, dict) or session.get("fixId") != fix_id or session.get("feature") != feature_dir.name:
         raise ValueError("batch_fix_invalid_session")
     if session.get("schemaVersion") == 2:
-        if (Path(session.get("featureDir", "")) != feature_dir or path.resolve() != path
+        if (not same_path(session.get("featureDir", ""), feature_dir) or path.resolve() != path
                 or not all(isinstance(session.get(key), dict) for key in ("repos", "batches", "tasks"))):
             raise ValueError("batch_fix_invalid_session")
         if session.get("status") == "active" and (path.parent / "journal.json").is_file():
@@ -227,6 +232,6 @@ def require_batch_fix_owner(
 
 def batch_fix_artifacts(feature_dir: Path) -> Path:
     session = batch_fix_binding.get()
-    if session and session["featureDir"] == str(feature_dir):
+    if session and same_path(session.get("featureDir", ""), feature_dir):
         return batch_fix_dir(feature_dir, session["fixId"]) / "staged"
     return feature_dir

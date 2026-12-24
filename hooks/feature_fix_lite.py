@@ -8,6 +8,7 @@ from pathlib import Path
 
 from hooks import batch_fix as fix, lite_delivery as lite
 from hooks.code_dialogue_ownership import batch_fix_dir
+from hooks.path_utils import same_path
 
 CHECKPOINTS = {"lite_code_done", "cicd_in_progress", "cicd_done"}
 GIT_KEYS = ("head", "headRef", "index")
@@ -201,7 +202,7 @@ def verify_target(session: dict, repo_id: str, subdir: str | None, argv: list[st
     runtime = lite.read_runtime(base)
     root, component, cwd = lite.verification_target(runtime, repo_id, subdir, argv)
     repo = session["repos"][repo_id]
-    if str(root) != repo["root"] or component not in repo["verifyComponents"]:
+    if not same_path(root, repo["root"]) or component not in repo["verifyComponents"]:
         raise fix.BatchFixError("batch_fix_lite_verify_scope", repoId=repo_id)
     return root, component, cwd
 

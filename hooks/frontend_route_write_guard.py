@@ -30,6 +30,10 @@ from resolve_frontend_html_route import (  # noqa: E402
     resolve_frontend_route,
 )
 from hooks.code_dialogue_ownership import code_dialogue_run_matches, code_dialogue_threads, read_code_dialogues  # noqa: E402
+try:
+    from hooks.path_utils import path_within  # noqa: E402
+except ImportError:  # Direct hook execution from the plugin hooks directory.
+    from path_utils import path_within  # noqa: E402
 from hooks.task_run_integrity import strict_task_run_integrity_error  # noqa: E402
 from hooks.plan_write_ownership import is_test_asset_path  # noqa: E402
 from hooks.utest_test_environment import prospective_content, validate_worktree_pom  # noqa: E402
@@ -287,11 +291,7 @@ def validate_frontend_write(workspace: Path, feature: str, *, target_path: Path 
 
 
 def _path_within(path: Path, root: Path) -> bool:
-    try:
-        path.resolve(strict=False).relative_to(root.resolve(strict=False))
-        return True
-    except ValueError:
-        return False
+    return path_within(path, root)
 
 
 def _active_runs_for_write_target(

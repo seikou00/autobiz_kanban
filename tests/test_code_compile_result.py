@@ -78,6 +78,28 @@ class CodeCompileResultTest(unittest.TestCase):
             self.assertTrue(self.finish()[0])
             snapshot.assert_not_called()
 
+    def test_prepare_preserves_native_argv_and_execution_cwd_storage(self):
+        argv = ["mvn", "compile"]
+        attempt = self.prepare(argv=argv)
+        saved = json.loads((self.feature_dir / ".task-runs" / "T001" / f"{self.state['runId']}.json").read_text())
+        persisted = saved["compileAttempts"][-1]
+        self.assertEqual(persisted["argv"], argv)
+        self.assertEqual(persisted["executionCwd"], str(self.code.resolve()))
+        self.assertEqual(attempt["argv"], argv)
+        self.assertEqual(attempt["executionCwd"], str(self.code.resolve()))
+
+    def test_prepare_accepts_relative_execution_cwd_after_resolution(self):
+        original = os.getcwd()
+        try:
+            os.chdir(self.code)
+            attempt = runner.prepare_compile(
+                self.workspace, "alpha", "T001", self.code, self.state["runId"],
+                argv=["mvn", "compile"], execution_cwd=Path("."),
+            )
+        finally:
+            os.chdir(original)
+        self.assertEqual(attempt["executionCwd"], str(self.code.resolve()))
+
     def test_log_failure_missing_or_changed_log_prevent_completion(self):
         result = self.record(self.prepare(), log_exit_code=1)
         self.assertFalse(result["passed"])

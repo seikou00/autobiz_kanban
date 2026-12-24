@@ -7,25 +7,13 @@ Unknown executable statements remain visible to the caller's stage policy.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-import os
-from pathlib import Path
-import posixpath
 import re
 import shlex
 
-
-def normalize_path(value: str) -> str:
-    path = value.strip().replace("\\", "/")
-    path = re.sub(r"^/([a-zA-Z])/(?=.)", r"\1:/", path)
-    path = posixpath.normpath(path) if path else ""
-    windows = re.match(r"^[a-zA-Z]:/", path) is not None
-    if path and (os.name == "nt" or (path.startswith("/") and not windows)):
-        path = Path(path).resolve(strict=False).as_posix()
-    return path.casefold() if os.name == "nt" or windows else path
-
-
-def absolute_path(path: str) -> bool:
-    return path.startswith("/") or re.match(r"^[a-zA-Z]:/", path) is not None
+try:
+    from hooks.path_utils import absolute_path, normalize_path, resolve_path
+except ImportError:  # Direct hook execution from the plugin hooks directory.
+    from path_utils import absolute_path, normalize_path, resolve_path
 
 
 def executable(token: str) -> str:
@@ -312,8 +300,8 @@ def analyze_script(script: str, cwd: str, *, depth: int = 0) -> Analysis:
                 path = normalize_path(_expand(args[0], variables))
                 if not path:
                     raise ValueError("cd 目录为空")
-                directory = path if absolute_path(path) else normalize_path(posixpath.join(directory, path))
-                directories = {path if absolute_path(path) else normalize_path(posixpath.join(base, path)) for base in directories}
+                directory = resolve_path(path, directory)
+                directories = {resolve_path(path, base) for base in directories}
                 variables["PWD"] = directory if len(directories) == 1 else None
                 continue
             if name in {"echo", "printf", "exit"}:
