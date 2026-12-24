@@ -171,5 +171,67 @@
         }
       ]
     }
+  ],
+  "PostSkillUse": [
+    {
+      "matcher": "autodev-test.*",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "python -X utf8 hooks/bind_session_node.py",
+          "timeout": 30,
+          "persistAfterInterrupt": true
+        },
+        {
+          "type": "command",
+          "command": "python -X utf8 hooks/require_evidence.py",
+          "timeout": 30,
+          "persistAfterInterrupt": true
+        }
+      ]
+    }
+  ],
+  "PreSkillUse": [
+    {
+      "matcher": "autodev-test.*",
+      "hooks": [
+        {
+          "type": "command",
+          "command": "python -X utf8 hooks/bind_session_node.py",
+          "timeout": 30,
+          "persistAfterInterrupt": true
+        }
+      ]
+    }
+  ],
+  "Stop": [
+    {
+      "hooks": [
+        {
+          "type": "command",
+          "command": "python -X utf8 hooks/stop_summary_gate.py",
+          "timeout": 300,
+          "persistAfterInterrupt": true
+        },
+        {
+          "type": "command",
+          "command": "python -X utf8 hooks/collect_summary.py",
+          "timeout": 120,
+          "persistAfterInterrupt": true
+        },
+        {
+          "type": "command",
+          "command": "python -X utf8 hooks/cleanup_test_pipeline.py",
+          "timeout": 30,
+          "persistAfterInterrupt": true
+        },
+        {
+          "type": "command",
+          "command": "python -X utf8 hooks/stop_services.py",
+          "timeout": 30,
+          "persistAfterInterrupt": true
+        }
+      ]
+    }
   ]
 }

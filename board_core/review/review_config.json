@@ -1,0 +1,26 @@
+{
+  "apiVersion": 1,
+  "_comment": [
+    "代码检视规则范围 —— 改这个文件即生效，不用设环境变量，也不用改代码。",
+    "rules.enabled   → 规则 id 清单，只开放清单里的规则（优先级高于 allRules）",
+    "rules.allRules  → true 开放全部规则包；false 只开放「明文密码检测」一条",
+    "archguard-coupling → 8 条 CAR 规则（CAR1001/1002/1003/1004/1005/1006/2003/4001），判定在 archguard 服务端；",
+    "                     需要发布单元编码与编译目录，缺任何一个判「未完成」，不判「没问题」。",
+    "本轮实际用的范围会写进 <FEATURE_DIR>/review/review.json 的 ruleScope，重渲染时按产物走。"
+  ],
+  "rules": {
+    "enabled": [
+      "plaintext-password",
+      "api-spec",
+      "log-spec",
+      "frontend-performance",
+      "redis-spec",
+      "kafka-spec",
+      "elasticsearch-spec",
+      "tdsql-mysql-spec",
+      "system-architecture-redline",
+      "hardcode-secret",
+      "archguard-coupling"
+    ]
+  }
+}

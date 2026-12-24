@@ -157,6 +157,7 @@ def validate_skip_request(
     skip_ids: list[str] | tuple[str, ...],
     *,
     locked_nodes: list[str] | tuple[str, ...] = (),
+    required_nodes: list[str] | tuple[str, ...] = (),
 ) -> list[str]:
     """Return error strings for a mid-flight node skip request.
 
@@ -176,6 +177,7 @@ def validate_skip_request(
     index_by_id = {str(node.get("id", "")): idx for idx, node in enumerate(nodes)}
     active_ids = {str(node.get("id", "")) for node in nodes if not node.get("skipped")}
     locked = {str(item).strip() for item in locked_nodes}
+    required = {str(item).strip() for item in required_nodes} - locked
 
     current_idx, current_node_id = find_current_node(nodes, current_checkpoint)
     if current_idx < 0:
@@ -191,6 +193,9 @@ def validate_skip_request(
             continue
         if node_id in locked:
             errors.append(f"节点被 skipPolicy.lockedNodes 锁定，不可跳过: {node_id}")
+            continue
+        if node_id in required:
+            errors.append(f"节点是本轮必需节点，不可跳过: {node_id}")
             continue
         idx = index_by_id[node_id]
         if idx < current_idx:
@@ -238,6 +243,7 @@ def skippable_node_ids(
     current_checkpoint: str,
     *,
     locked_nodes: list[str] | tuple[str, ...] = (),
+    required_nodes: list[str] | tuple[str, ...] = (),
 ) -> list[str]:
     """Return node ids that a single-node skip request would currently accept."""
     result: list[str] = []
@@ -247,9 +253,54 @@ def skippable_node_ids(
         node_id = str(node.get("id", ""))
         if not node_id:
             continue
-        if not validate_skip_request(nodes, current_checkpoint, [node_id], locked_nodes=locked_nodes):
+        if not validate_skip_request(
+            nodes, current_checkpoint, [node_id],
+            locked_nodes=locked_nodes, required_nodes=required_nodes,
+        ):
             result.append(node_id)
     return result
+
+
+def validate_enable_request(
+    nodes: list[dict],
+    current_checkpoint: str,
+    enable_ids: list[str] | tuple[str, ...],
+    *,
+    locked_nodes: list[str] | tuple[str, ...] = (),
+    required_nodes: list[str] | tuple[str, ...] = (),
+) -> list[str]:
+    """Return error strings for re-enabling previously skipped nodes.
+
+    Only optional, not-yet-started nodes after the current node may be
+    re-enabled; completed / in-progress nodes cannot be brought back.
+    """
+    enable_list = [str(item).strip() for item in enable_ids if str(item).strip()]
+    if not enable_list:
+        return ["未提供要重新启用的节点"]
+    if current_checkpoint == "needs_fix":
+        return ["当前处于 needs_fix 阻断状态，不能重新启用节点"]
+    errors: list[str] = []
+    index_by_id = {str(node.get("id", "")): idx for idx, node in enumerate(nodes)}
+    locked = {str(item).strip() for item in locked_nodes}
+    required = {str(item).strip() for item in required_nodes} - locked
+    current_idx, _ = find_current_node(nodes, current_checkpoint)
+    if current_idx < 0:
+        return [f"当前 checkpoint '{current_checkpoint or 'empty'}' 不属于任何节点，无法重新启用节点"]
+    for node_id in enable_list:
+        if node_id not in index_by_id:
+            errors.append(f"未知节点: {node_id}")
+            continue
+        if node_id in locked:
+            errors.append(f"节点被 skipPolicy.lockedNodes 锁定，不可重新启用: {node_id}")
+            continue
+        node = nodes[index_by_id[node_id]]
+        if not node.get("skipped"):
+            errors.append(f"节点未被跳过，无需重新启用: {node_id}")
+            continue
+        if index_by_id[node_id] <= current_idx:
+            errors.append(f"节点 {node_id} 已越过当前节点，不可重新启用")
+            continue
+    return errors
 
 
 def _normalize_node_status(value: object) -> str:

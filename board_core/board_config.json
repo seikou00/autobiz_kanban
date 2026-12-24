@@ -21,7 +21,11 @@
       "dialogTips": "发起产物同步"
     }
   },
-  "supported_deploy_units": ["LA64.05_UEX", "LB47.05", "LA64.05"],
+  "supported_deploy_units": [
+    "LA64.05_UEX",
+    "LB47.05",
+    "LA64.05"
+  ],
   "inspectCommands": {
     "darwin": {
       "knowledge_path": "${pluginPath}/sys",
@@ -68,7 +72,10 @@
   },
   "workflow": {
     "skipPolicy": {
-      "lockedNodes": []
+      "lockedNodes": [
+        "test.prepare",
+        "dev.test"
+      ]
     },
     "templates": {
       "standard": {
@@ -214,6 +221,7 @@
         "specs_in_progress",
         "design_in_progress",
         "plan_in_progress",
+        "test_in_progress",
         "cicd_in_progress"
       ],
       "transitions": {
@@ -245,7 +253,7 @@
           "code_done"
         ],
         "code_done": [
-          "cicd_in_progress"
+          "test_in_progress"
         ],
         "cicd_in_progress": [
           "cicd_done"
@@ -259,9 +267,40 @@
           "design_in_progress",
           "plan_in_progress",
           "code_in_progress",
+          "test_in_progress",
           "cicd_in_progress"
         ],
-        "archived": []
+        "archived": [],
+        "test_in_progress": [
+          "test_prepare_done"
+        ],
+        "test_done": [
+          "cicd_in_progress"
+        ],
+        "test_prepare_done": [
+          "test_e2e_in_progress"
+        ],
+        "test_runtime_in_progress": [
+          "test_runtime_done"
+        ],
+        "test_runtime_done": [
+          "test_verify_in_progress"
+        ],
+        "test_e2e_in_progress": [
+          "test_e2e_done"
+        ],
+        "test_e2e_done": [
+          "test_review_in_progress"
+        ],
+        "test_verify_in_progress": [
+          "test_done"
+        ],
+        "test_review_in_progress": [
+          "test_review_done"
+        ],
+        "test_review_done": [
+          "test_runtime_in_progress"
+        ]
       },
       "stageLabels": {
         "prd_in_progress": "Biz / 需求澄清与 PRD",
@@ -277,7 +316,17 @@
         "cicd_in_progress": "CI/CD",
         "cicd_done": "CI/CD 完成",
         "needs_fix": "需要修复",
-        "archived": "已归档"
+        "archived": "已归档",
+        "test_in_progress": "Test / 测试准备",
+        "test_done": "Test 完成",
+        "test_prepare_done": "测试准备 完成",
+        "test_runtime_in_progress": "Test / 定向测试",
+        "test_runtime_done": "定向测试 完成",
+        "test_e2e_in_progress": "Test / 端到端验证",
+        "test_e2e_done": "端到端验证 完成",
+        "test_verify_in_progress": "Test / 测试验收与收口",
+        "test_review_in_progress": "Test / 代码检视",
+        "test_review_done": "代码检视 完成"
       }
     },
     "nodes": [
@@ -775,9 +824,9 @@
             "nodeStatus": "done",
             "label": "已完成",
             "nextAction": {
-              "slashSkill": "autoops-cicd",
-              "userMessage": "请使用 /autoops-cicd 继续推进当前 Feature。",
-              "dialogTips": "当前阶段：CI/CD。批次内 review 与证据汇总已完成，不重复执行；可在「代码实现」节点的「产物」列表点击「代码检视报告」直接打开 HTML。"
+              "slashSkill": "autodev-test-prepare",
+              "userMessage": "请使用 /autodev-test-prepare 开始当前 Feature 的测试准备（Test 节点链：test.prepare → test.runtime → test.e2e（可选）→ test.review（可选）→ dev.test）。请先提供：前端地址、后端地址、token（或 token 所在的环境变量），以及其它重要信息（启动方式、环境、数据库、造数要求）。本轮要运行的 Test 节点（如是否启用 test.e2e、test.review，以及 test.runtime.ab、dev.test.extraEvidence 等节点选项）在准备阶段由用户直接决定并写入 testNodes。",
+              "dialogTips": "当前阶段：测试验证。批次内 review 与证据汇总已完成，不重复执行；测试范围以本次代码改动为准；可在「代码实现」节点的「产物」列表点击「代码检视报告」直接打开 HTML。"
             }
           }
         ],
@@ -918,6 +967,762 @@
         }
       },
       {
+        "id": "test.prepare",
+        "label": "测试准备",
+        "group": "Test",
+        "skill": "autodev-test-prepare",
+        "order": 70,
+        "runtimePolicy": {
+          "agentMode": "multi",
+          "toolCustomConfig": {
+            "task": {
+              "enabled": true
+            }
+          },
+          "subagentConfig": {
+            "customSubagentFiles": [
+              "agents/test-prepare-readonly.md",
+              "agents/test-phase-runner.md"
+            ]
+          }
+        },
+        "description": "测试范围（只覆盖本次改动）、前后端影响分析、测试方案、缺口一次问完与用户信息确认（含用户直接选择要运行的 Test 节点与节点选项）、共享环境资源只读探测（env-probe.json）、编译构建与前后端服务托管。\n 产物：review/test-scope.json、review/test-plan.md、review/prepare-gaps.json、review/impact-analysis.json、review/processes.json、review/evidence/compile.txt",
+        "states": [
+          {
+            "nodeStatus": "not_started",
+            "label": "测试准备",
+            "nextAction": {
+              "slashSkill": "autodev-test-prepare",
+              "userMessage": "请使用 /autodev-test-prepare 准备当前 Feature 的测试（范围/影响分析/方案/缺口/资源探测）。",
+              "dialogTips": "当前阶段：测试准备。"
+            }
+          },
+          {
+            "nodeStatus": "in_progress",
+            "label": "测试准备",
+            "nextAction": {
+              "slashSkill": "autodev-test-prepare",
+              "userMessage": "请使用 /autodev-test-prepare 继续完成测试准备。",
+              "dialogTips": "当前阶段：测试准备。"
+            }
+          },
+          {
+            "nodeStatus": "done",
+            "label": "端到端验证",
+            "nextAction": {
+              "slashSkill": "autodev-test-e2e",
+              "userMessage": "测试准备已完成（服务已在本节点启动），请使用 /autodev-test-e2e 执行端到端验证。",
+              "dialogTips": "当前阶段：端到端验证。"
+            }
+          }
+        ],
+        "checkpoints": [
+          "test_in_progress",
+          "test_prepare_done"
+        ],
+        "artifacts": {
+          "inputs": [
+            {
+              "id": "evidence_stream",
+              "label": "本次改动证据流",
+              "artifactType": "json",
+              "path": "evidence/EVIDENCE.jsonl",
+              "required": true,
+              "extract": {
+                "degrade": "缺失时回到 Code 补齐批次证据；测试范围不得凭空推断"
+              }
+            },
+            {
+              "id": "plan_json",
+              "label": "计划机器事实源",
+              "artifactType": "json",
+              "path": "plan.json",
+              "required": true,
+              "extract": {
+                "degrade": "无 plan.json 时以 git 改动范围界定测试范围，并记录范围基准缺失"
+              }
+            },
+            {
+              "id": "specs",
+              "label": "行为规格",
+              "artifactType": "file",
+              "path": "specs/**/*.md",
+              "required": true,
+              "extract": {
+                "degrade": "无 specs 时与用户确认验收口径"
+              }
+            },
+            {
+              "id": "design_optional",
+              "label": "技术设计参考",
+              "artifactType": "file",
+              "path": "design.md",
+              "required": false,
+              "extract": {
+                "degrade": "未提供时按代码改动与 specs 推断预期行为"
+              }
+            },
+            {
+              "id": "prd_optional",
+              "label": "PRD参考",
+              "artifactType": "file",
+              "path": "PRD.md",
+              "required": false,
+              "extract": {
+                "degrade": "未提供时以 specs 与用户描述为验收依据"
+              }
+            }
+          ],
+          "outputs": [
+            {
+              "id": "test_targets",
+              "label": "测试目标",
+              "artifactType": "json",
+              "path": "review/test-targets.json",
+              "required": true
+            },
+            {
+              "id": "test_scope",
+              "label": "测试范围",
+              "artifactType": "json",
+              "path": "review/test-scope.json",
+              "required": true
+            },
+            {
+              "id": "test_plan",
+              "label": "测试方案",
+              "artifactType": "markdown",
+              "path": "review/test-plan.md",
+              "required": true
+            },
+            {
+              "id": "prepare_gaps",
+              "label": "准备缺口清单",
+              "artifactType": "json",
+              "path": "review/prepare-gaps.json",
+              "required": true
+            },
+            {
+              "id": "impact_analysis",
+              "label": "影响分析",
+              "artifactType": "json",
+              "path": "review/impact-analysis.json",
+              "required": true
+            },
+            {
+              "id": "env_probe",
+              "label": "环境资源探测",
+              "artifactType": "json",
+              "path": "review/evidence/env-probe.json",
+              "required": false
+            },
+            {
+              "id": "processes",
+              "label": "服务进程登记",
+              "artifactType": "json",
+              "path": "review/processes.json",
+              "required": false
+            },
+            {
+              "id": "compile",
+              "label": "编译输出",
+              "artifactType": "file",
+              "path": "review/evidence/compile.txt",
+              "required": true
+            }
+          ]
+        },
+        "validators": [],
+        "summary": false
+      },
+      {
+        "id": "test.e2e",
+        "label": "端到端验证",
+        "group": "Test",
+        "skill": "autodev-test-e2e",
+        "order": 71,
+        "runtimePolicy": {
+          "agentMode": "multi",
+          "toolCustomConfig": {
+            "task": {
+              "enabled": true
+            }
+          },
+          "subagentConfig": {
+            "customSubagentFiles": [
+              "agents/test-phase-runner.md"
+            ]
+          }
+        },
+        "description": "E2E 整体能力：场景与用例设计、数据探索与造数清理、页面筛选对账、模式探测、E2E 脚本编写与回放验证、截图与 shotReview、结果四态与双向对账、证据收编。\n 产物：review/browser-cases.json、review/test-data.json、review/evidence/data-probe.json、review/evidence/browser-mode.json、review/evidence/browser-test.json、review/evidence/screenshots/",
+        "states": [
+          {
+            "nodeStatus": "not_started",
+            "label": "端到端验证",
+            "nextAction": {
+              "slashSkill": "autodev-test-e2e",
+              "userMessage": "请使用 /autodev-test-e2e 完成端到端验证（用例设计/数据探索与造数/脚本与回放/截图证据）。",
+              "dialogTips": "当前阶段：端到端验证。"
+            }
+          },
+          {
+            "nodeStatus": "in_progress",
+            "label": "端到端验证",
+            "nextAction": {
+              "slashSkill": "autodev-test-e2e",
+              "userMessage": "请使用 /autodev-test-e2e 继续完成端到端验证。",
+              "dialogTips": "当前阶段：端到端验证。"
+            }
+          },
+          {
+            "nodeStatus": "done",
+            "label": "代码检视",
+            "nextAction": {
+              "slashSkill": "autodev-test-review",
+              "userMessage": "端到端验证已完成，请使用 /autodev-test-review 执行代码检视（如已跳过则继续 dev.test）。",
+              "dialogTips": "当前阶段：代码检视。"
+            }
+          }
+        ],
+        "checkpoints": [
+          "test_e2e_in_progress",
+          "test_e2e_done"
+        ],
+        "artifacts": {
+          "inputs": [
+            {
+              "id": "context",
+              "label": "用户上下文",
+              "artifactType": "json",
+              "path": "review/test-context.json",
+              "required": false,
+              "extract": {
+                "degrade": "无测试上下文时按本次改动范围兜底，并在 test-scope.json 记录口径来源缺失"
+              }
+            },
+            {
+              "id": "targets",
+              "label": "测试目标",
+              "artifactType": "json",
+              "path": "review/test-targets.json",
+              "required": true,
+              "extract": {
+                "degrade": "无测试目标清单时先回到 test.prepare 补齐目标与基线，不得凭空推断"
+              }
+            },
+            {
+              "id": "scope",
+              "label": "测试范围",
+              "artifactType": "json",
+              "path": "review/test-scope.json",
+              "required": true,
+              "extract": {
+                "degrade": "无测试范围时以 git 改动范围界定，并记录范围基准缺失"
+              }
+            },
+            {
+              "id": "impact",
+              "label": "影响分析",
+              "artifactType": "json",
+              "path": "review/impact-analysis.json",
+              "required": true,
+              "extract": {
+                "degrade": "无影响分析时以 git 改动范围兜底，并记录影响面未分析"
+              }
+            },
+            {
+              "id": "env_probe",
+              "label": "环境资源探测",
+              "artifactType": "json",
+              "path": "review/evidence/env-probe.json",
+              "required": false,
+              "extract": {
+                "degrade": "无环境探测结果时先跑 env_probe 再测，不得跳过环境确认"
+              }
+            }
+          ],
+          "outputs": [
+            {
+              "id": "browser_cases",
+              "label": "端到端用例清单",
+              "artifactType": "json",
+              "path": "review/browser-cases.json",
+              "required": true
+            },
+            {
+              "id": "test_data",
+              "label": "数据前提清单",
+              "artifactType": "json",
+              "path": "review/test-data.json",
+              "required": true
+            },
+            {
+              "id": "data_probe",
+              "label": "数据探测记录",
+              "artifactType": "json",
+              "path": "review/evidence/data-probe.json",
+              "required": true
+            },
+            {
+              "id": "browser_mode",
+              "label": "浏览器模式探测",
+              "artifactType": "json",
+              "path": "review/evidence/browser-mode.json",
+              "required": true
+            },
+            {
+              "id": "browser_test",
+              "label": "端到端结果",
+              "artifactType": "json",
+              "path": "review/evidence/browser-test.json",
+              "required": true
+            },
+            {
+              "id": "browser_script",
+              "label": "端到端脚本",
+              "artifactType": "file",
+              "path": "review/browser-script.spec.ts",
+              "required": false
+            },
+            {
+              "id": "browser_script_meta",
+              "label": "端到端脚本注册记录",
+              "artifactType": "json",
+              "path": "review/browser-script.json",
+              "required": false
+            }
+          ]
+        },
+        "validators": [],
+        "summary": false
+      },
+      {
+        "id": "test.review",
+        "label": "代码检视",
+        "group": "Test",
+        "skill": "autodev-test-review",
+        "order": 72,
+        "runtimePolicy": {
+          "agentMode": "multi",
+          "toolCustomConfig": {
+            "task": {
+              "enabled": true
+            }
+          },
+          "subagentConfig": {
+            "customSubagentFiles": [
+              "agents/test-phase-runner.md"
+            ]
+          }
+        },
+        "description": "代码检视（可选节点）：运行 hooks/run_review.py 按规则扫描本次未提交改动，生成检视原始结果、总结与中间版报告；跳过时须写原因。\n 产物：review/review.json、review/summary.json、CODE_REVIEW.md（review.html 中间版由 run_review.py 生成，最终版由 dev.test 刷新）",
+        "states": [
+          {
+            "nodeStatus": "not_started",
+            "label": "代码检视",
+            "nextAction": {
+              "slashSkill": "autodev-test-review",
+              "userMessage": "请使用 /autodev-test-review 对本次改动执行代码检视（如已跳过则继续 dev.test）。",
+              "dialogTips": "当前阶段：代码检视。"
+            }
+          },
+          {
+            "nodeStatus": "in_progress",
+            "label": "代码检视",
+            "nextAction": {
+              "slashSkill": "autodev-test-review",
+              "userMessage": "请使用 /autodev-test-review 继续完成代码检视。",
+              "dialogTips": "当前阶段：代码检视。"
+            }
+          },
+          {
+            "nodeStatus": "done",
+            "label": "定向测试",
+            "nextAction": {
+              "slashSkill": "autodev-test-runtime",
+              "userMessage": "代码检视已完成，请使用 /autodev-test-runtime 执行定向单测与（按节点选项）版本回归测试。",
+              "dialogTips": "当前阶段：定向测试。"
+            }
+          }
+        ],
+        "checkpoints": [
+          "test_review_in_progress",
+          "test_review_done"
+        ],
+        "artifacts": {
+          "inputs": [
+            {
+              "id": "context",
+              "label": "用户上下文",
+              "artifactType": "json",
+              "path": "review/test-context.json",
+              "required": false,
+              "extract": {
+                "degrade": "无测试上下文时按本次改动范围兜底，并在 test-scope.json 记录口径来源缺失"
+              }
+            },
+            {
+              "id": "targets",
+              "label": "测试目标",
+              "artifactType": "json",
+              "path": "review/test-targets.json",
+              "required": true,
+              "extract": {
+                "degrade": "无测试目标清单时先回到 test.prepare 补齐目标与基线，不得凭空推断"
+              }
+            },
+            {
+              "id": "scope",
+              "label": "测试范围",
+              "artifactType": "json",
+              "path": "review/test-scope.json",
+              "required": true,
+              "extract": {
+                "degrade": "无测试范围时以 git 改动范围界定，并记录范围基准缺失"
+              }
+            }
+          ],
+          "outputs": [
+            {
+              "id": "review_result",
+              "label": "代码检视结果",
+              "artifactType": "json",
+              "path": "review/review.json",
+              "required": true
+            },
+            {
+              "id": "review_summary",
+              "label": "代码检视总结",
+              "artifactType": "json",
+              "path": "review/summary.json",
+              "required": false
+            },
+            {
+              "id": "review_markdown",
+              "label": "代码检视报告",
+              "artifactType": "file",
+              "path": "CODE_REVIEW.md",
+              "required": false
+            }
+          ]
+        },
+        "validators": [],
+        "summary": false
+      },
+      {
+        "id": "test.runtime",
+        "label": "定向测试",
+        "group": "Test",
+        "skill": "autodev-test-runtime",
+        "order": 73,
+        "runtimePolicy": {
+          "agentMode": "multi",
+          "toolCustomConfig": {
+            "task": {
+              "enabled": true
+            }
+          },
+          "subagentConfig": {
+            "customSubagentFiles": [
+              "agents/test-phase-runner.md"
+            ]
+          }
+        },
+        "description": "定向单测与（按节点选项）版本回归测试；复用测试准备节点已启动的服务与构建产物，不重复编译、不重复起服务。\n 产物：review/evidence/unit-test.json、review/evidence/differential-test.json（按选项）",
+        "states": [
+          {
+            "nodeStatus": "not_started",
+            "label": "定向测试",
+            "nextAction": {
+              "slashSkill": "autodev-test-runtime",
+              "userMessage": "请使用 /autodev-test-runtime 执行定向单测与（按节点选项）版本回归测试（服务已在测试准备节点起好）。",
+              "dialogTips": "当前阶段：定向测试。"
+            }
+          },
+          {
+            "nodeStatus": "in_progress",
+            "label": "定向测试",
+            "nextAction": {
+              "slashSkill": "autodev-test-runtime",
+              "userMessage": "请使用 /autodev-test-runtime 继续完成定向单测与版本回归测试。",
+              "dialogTips": "当前阶段：定向测试。"
+            }
+          },
+          {
+            "nodeStatus": "done",
+            "label": "测试验收与收口",
+            "nextAction": {
+              "slashSkill": "autodev-test-verify",
+              "userMessage": "定向测试已完成，请使用 /autodev-test-verify 做接口到库验证、验收判定与收口。",
+              "dialogTips": "当前阶段：测试验收与收口。"
+            }
+          }
+        ],
+        "checkpoints": [
+          "test_runtime_in_progress",
+          "test_runtime_done"
+        ],
+        "artifacts": {
+          "inputs": [
+            {
+              "id": "context",
+              "label": "用户上下文",
+              "artifactType": "json",
+              "path": "review/test-context.json",
+              "required": false,
+              "extract": {
+                "degrade": "无测试上下文时按本次改动范围兜底，并在 test-scope.json 记录口径来源缺失"
+              }
+            },
+            {
+              "id": "targets",
+              "label": "测试目标",
+              "artifactType": "json",
+              "path": "review/test-targets.json",
+              "required": true,
+              "extract": {
+                "degrade": "无测试目标清单时先回到 test.prepare 补齐目标与基线，不得凭空推断"
+              }
+            },
+            {
+              "id": "scope",
+              "label": "测试范围",
+              "artifactType": "json",
+              "path": "review/test-scope.json",
+              "required": true,
+              "extract": {
+                "degrade": "无测试范围时以 git 改动范围界定，并记录范围基准缺失"
+              }
+            },
+            {
+              "id": "env_probe",
+              "label": "环境资源探测",
+              "artifactType": "json",
+              "path": "review/evidence/env-probe.json",
+              "required": false,
+              "extract": {
+                "degrade": "无环境探测结果时先跑 env_probe 再测，不得跳过环境确认"
+              }
+            },
+            {
+              "id": "compile",
+              "label": "编译输出（测试准备节点产出）",
+              "artifactType": "file",
+              "path": "review/evidence/compile.txt",
+              "required": false,
+              "extract": {
+                "degrade": "无编译输出时重新执行编译并落盘，不得跳过"
+              }
+            }
+          ],
+          "outputs": [
+            {
+              "id": "unit_test",
+              "label": "单元测试结果",
+              "artifactType": "json",
+              "path": "review/evidence/unit-test.json",
+              "required": true
+            },
+            {
+              "id": "differential_test",
+              "label": "版本回归测试结果",
+              "artifactType": "json",
+              "path": "review/evidence/differential-test.json",
+              "required": false
+            },
+            {
+              "id": "skipped_tests",
+              "label": "跳过测试说明",
+              "artifactType": "json",
+              "path": "review/evidence/skipped-tests.json",
+              "required": false
+            }
+          ]
+        },
+        "validators": [],
+        "summary": false
+      },
+      {
+        "id": "dev.test",
+        "label": "测试验收与收口",
+        "group": "Test",
+        "skill": "autodev-test-verify",
+        "order": 74,
+        "runtimePolicy": {
+          "agentMode": "multi",
+          "toolCustomConfig": {
+            "task": {
+              "enabled": true
+            }
+          },
+          "subagentConfig": {
+            "customSubagentFiles": [
+              "agents/test-prepare-readonly.md",
+              "agents/test-phase-runner.md"
+            ]
+          }
+        },
+        "description": "接口到数据库验证、验收逐条判定、可信验证与证据自检、可选 deep 质量加码（testNodes.options.dev.test.extraEvidence）、临时配置还原、preflight --finish → test_done → 最终版报告 → 五块总结 → 最后停服务。\n 产物：review/evidence/verification.json（必需）、review.html（可选）",
+        "states": [
+          {
+            "nodeStatus": "not_started",
+            "label": "未开始",
+            "nextAction": {
+              "slashSkill": "autodev-test-verify",
+              "userMessage": "请使用 /autodev-test-verify 完成接口到库验证、验收判定、证据自检与收口（test_done）。",
+              "dialogTips": "当前阶段：测试验收与收口。"
+            }
+          },
+          {
+            "nodeStatus": "in_progress",
+            "label": "进行中",
+            "nextAction": {
+              "slashSkill": "autodev-test-verify",
+              "userMessage": "请使用 /autodev-test-verify 完成接口到库验证、验收判定、证据自检与收口（test_done）。",
+              "dialogTips": "当前阶段：测试验收与收口。"
+            }
+          },
+          {
+            "nodeStatus": "done",
+            "label": "已完成",
+            "nextAction": {
+              "slashSkill": "autoops-cicd",
+              "userMessage": "请使用 /autoops-cicd 继续推进当前 Feature。",
+              "dialogTips": "当前阶段：CI/CD。测试验证已完成，证据与交付报告已收编。"
+            }
+          }
+        ],
+        "checkpoints": [
+          "test_verify_in_progress",
+          "test_done"
+        ],
+        "artifacts": {
+          "inputs": [
+            {
+              "id": "evidence_stream",
+              "label": "本次改动证据流",
+              "artifactType": "json",
+              "path": "evidence/EVIDENCE.jsonl",
+              "required": true,
+              "extract": {
+                "degrade": "缺失时回到 Code 补齐批次证据；测试范围不得凭空推断"
+              }
+            },
+            {
+              "id": "plan_json",
+              "label": "计划机器事实源",
+              "artifactType": "json",
+              "path": "plan.json",
+              "required": true,
+              "extract": {
+                "degrade": "无 plan.json 时以 git 改动范围界定测试范围，并记录范围基准缺失"
+              }
+            },
+            {
+              "id": "specs",
+              "label": "行为规格",
+              "artifactType": "file",
+              "path": "specs/**/*.md",
+              "required": true,
+              "extract": {
+                "degrade": "无 specs 时与用户确认验收口径"
+              }
+            },
+            {
+              "id": "design_optional",
+              "label": "技术设计参考",
+              "artifactType": "file",
+              "path": "design.md",
+              "required": false,
+              "extract": {
+                "degrade": "未提供时按代码改动与 specs 推断预期行为"
+              }
+            },
+            {
+              "id": "prd_optional",
+              "label": "PRD参考",
+              "artifactType": "file",
+              "path": "PRD.md",
+              "required": false,
+              "extract": {
+                "degrade": "未提供时以 specs 与用户描述为验收依据"
+              }
+            },
+            {
+              "id": "browser_cases",
+              "label": "端到端用例清单",
+              "artifactType": "json",
+              "path": "review/browser-cases.json",
+              "required": false,
+              "extract": {
+                "degrade": "无浏览器用例清单时按本轮不跑浏览器场景处理，并在总结里写明"
+              }
+            },
+            {
+              "id": "test_data",
+              "label": "数据前提清单",
+              "artifactType": "json",
+              "path": "review/test-data.json",
+              "required": false,
+              "extract": {
+                "degrade": "无造数清单时按本轮不造数处理，并在总结里写明"
+              }
+            },
+            {
+              "id": "browser_test",
+              "label": "端到端结果",
+              "artifactType": "json",
+              "path": "review/evidence/browser-test.json",
+              "required": false,
+              "extract": {
+                "degrade": "无浏览器证据时按本轮未覆盖浏览器场景处理，并在总结里写明"
+              }
+            }
+          ],
+          "outputs": [
+            {
+              "id": "review_verification",
+              "label": "测试验证证据",
+              "artifactType": "json",
+              "path": "review/evidence/verification.json",
+              "required": true
+            },
+            {
+              "id": "acceptance_result",
+              "label": "验收判定",
+              "artifactType": "json",
+              "path": "review/evidence/acceptance.json",
+              "required": false
+            },
+            {
+              "id": "selfcheck",
+              "label": "证据自检",
+              "artifactType": "json",
+              "path": "review/evidence/selfcheck.json",
+              "required": false
+            },
+            {
+              "id": "runtime_check",
+              "label": "运行时与安全检查",
+              "artifactType": "json",
+              "path": "review/evidence/runtime-check.json",
+              "required": false
+            },
+            {
+              "id": "review_report",
+              "label": "交付报告页",
+              "artifactType": "file",
+              "path": "review.html",
+              "required": false
+            }
+          ]
+        },
+        "validators": [
+          "test_verification_json",
+          "test_evidence_commands"
+        ]
+      },
+      {
         "id": "ops.cicd",
         "label": "CI/CD",
         "group": "Ops",
@@ -1007,7 +1812,8 @@
             }
           ]
         },
-        "validators": []
+        "validators": [],
+        "summary": false
       },
       {
         "id": "ops.archive",
@@ -1103,9 +1909,20 @@
         }
       },
       {
-        "id": "code-to-cicd",
+        "id": "code-to-test",
         "from": {
           "nodeId": "dev.code",
+          "state": "done"
+        },
+        "to": {
+          "nodeId": "dev.test",
+          "state": "in_progress"
+        }
+      },
+      {
+        "id": "test-to-cicd",
+        "from": {
+          "nodeId": "dev.test",
           "state": "done"
         },
         "to": {
@@ -1124,7 +1941,17 @@
           "state": "archived"
         }
       }
-    ]
+    ],
+    "summaryGate": {
+      "mode": "enforce",
+      "_comment": [
+        "节点总结门禁（Stop hook：hooks/stop_summary_gate.py）的开关。",
+        "enforce → 节点完成却没交 <FEATURE_DIR>/summaries/<node id>.json 时拦住这一轮；",
+        "observe → 只把缺口写进日志，不拦（上线期看误报用）；off → 不检查。",
+        "环境变量 SUMMARY_GATE_MODE 优先级更高，改这里不用改代码即生效。",
+        "逐节点退出：在该节点上写 \"summary\": false（默认参与）。"
+      ]
+    }
   },
   "checkpointSuffixState": {
     "in_progress": {

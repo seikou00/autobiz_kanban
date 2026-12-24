@@ -550,11 +550,39 @@ _PLAN: Dict[str, Repair] = {
 }
 
 
+_TEST: Dict[str, Repair] = {
+    "invalid_test_verification_outcome": Repair(
+        artifact="{target}",
+        problem="测试验证证据的 outcome 不在约定取值内：{target}",
+        action=("按 review/evidence 约定补齐 outcome（pass/fail/incomplete/pending/planned/partial/blocked），"
+                "再重跑受影响验证刷新产物；不要留空，也不要用其它词代替。"),
+    ),
+    "non_terminal_test_verification": Repair(
+        artifact="{target}",
+        problem="测试没有得出通过结论，不能标记「测试验证」完成：{target}",
+        action=("重跑受影响验证并刷新产物；被环境、认证或路由阻塞时先解决阻塞再重跑。"
+                "incomplete / blocked / pending 都不等于通过。"),
+    ),
+    "test_evidence_commands_empty": Repair(
+        artifact="{target}",
+        problem="测试验证证据没有任何执行记录：{target}",
+        action=("在 verification.json 的 commands 中逐条记录本次真正执行过的验证命令"
+                "（phase / command / exitCode）；没执行过的命令不要凭空补。"),
+    ),
+    "test_evidence_pass_with_failed_command": Repair(
+        artifact="{target}",
+        problem="outcome=pass 与命令退出码自相矛盾：{target}",
+        action="要么修正退出码，要么把 outcome 改成与实际执行结果一致的值；不得用 pass 覆盖失败的命令。",
+    ),
+}
+
+
 REPAIRS: Dict[str, Repair] = {}
 REPAIRS.update(_ENTRY)
 REPAIRS.update(_SPECS)
 REPAIRS.update(_DESIGN)
 REPAIRS.update(_PLAN)
+REPAIRS.update(_TEST)
 
 
 # ``invalid_plan_json`` 的 detail 是 plan_json.py 的扁平码。高频码给精确动作，

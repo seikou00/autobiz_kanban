@@ -1,0 +1,599 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>AI 代码交付可信报告 · 目录树</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=DM+Serif+Display&family=Outfit:wght@400;500;600;700&family=Noto+Serif+SC:wght@500;700&family=JetBrains+Mono:wght@400;500&display=swap" rel="stylesheet">
+<style>
+  :root {
+    --canvas: #f7f5f0;
+    --surface: #ffffff;
+    --surface-soft: #fbfaf7;
+    --line: #e9e3d6;
+    --line-soft: #f0ebe0;
+    --ink: #14171e;
+    --ink-2: #3a4256;
+    --muted: #7c7a72;
+    --primary: #2f6f5e;
+    --primary-soft: rgba(47, 111, 94, .08);
+    --rose: #a85a5e;
+    --rose-soft: rgba(168, 90, 94, .10);
+    --shadow: 0 4px 16px -2px rgba(20, 23, 30, .06);
+    --shadow-sm: 0 2px 8px rgba(20, 23, 30, .04);
+  }
+  * { box-sizing: border-box; }
+  html { scroll-behavior: smooth; scroll-padding-top: 74px; }
+  body {
+    margin: 0;
+    background: var(--canvas);
+    color: var(--ink);
+    font-family: "Outfit", -apple-system, BlinkMacSystemFont, "PingFang SC", "Microsoft YaHei", "Segoe UI", sans-serif;
+    font-size: 14.5px;
+    line-height: 1.6;
+    -webkit-font-smoothing: antialiased;
+    background-image:
+      radial-gradient(900px 420px at 12% -8%, rgba(47,111,94,.05), transparent 60%),
+      radial-gradient(760px 380px at 96% 4%, rgba(168,90,94,.05), transparent 62%);
+    background-attachment: fixed;
+  }
+  .serif { font-family: "DM Serif Display", "Noto Serif SC", Georgia, "Songti SC", serif; }
+  .mono { font-family: "JetBrains Mono", ui-monospace, Consolas, monospace; }
+  code, .mono { overflow-wrap: anywhere; word-break: break-word; }
+
+  .topbar {
+    position: sticky; top: 0; z-index: 20;
+    display: flex; align-items: center; gap: 18px;
+    padding: 11px 26px;
+    background: rgba(247,245,240,.9);
+    border-bottom: 1px solid var(--line);
+    backdrop-filter: blur(12px);
+  }
+  .brand { font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; }
+  .brand span { color: var(--primary); }
+  .topnav { display: flex; gap: 4px; margin-left: auto; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; }
+  .topnav::-webkit-scrollbar { display: none; }
+  .topnav a {
+    padding: 6px 11px; border-radius: 8px; color: var(--ink-2);
+    text-decoration: none; font-size: 13px; white-space: nowrap;
+    transition: background .16s ease, color .16s ease;
+  }
+  .topnav a:hover { background: var(--primary-soft); color: var(--primary); }
+
+  .wrap { max-width: 900px; margin: 0 auto; padding: 0 24px 72px; }
+  section { margin-top: 42px; }
+  .sec-head { display: flex; align-items: baseline; gap: 11px; margin-bottom: 16px; }
+  .sec-head h2 { margin: 0; font-size: 22px; font-weight: 500; letter-spacing: -.01em; }
+  .sec-head .en { font: 500 11px/1 "JetBrains Mono", monospace; color: var(--muted); letter-spacing: .12em; text-transform: uppercase; }
+  .sec-icon { width: 18px; height: 18px; stroke: var(--primary); fill: none; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; align-self: center; }
+
+  .hero { padding: 44px 0 4px; }
+  .eyebrow {
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: 4px 11px; border-radius: 999px;
+    background: var(--primary-soft); color: var(--primary);
+    font: 500 11.5px/1.5 "JetBrains Mono", monospace; letter-spacing: .06em;
+  }
+  .eyebrow::before { content: ""; width: 6px; height: 6px; border-radius: 50%; background: var(--primary); }
+  h1 { margin: 16px 0 0; font-size: 36px; line-height: 1.24; font-weight: 500; letter-spacing: -.015em; }
+  .lead { margin: 13px 0 0; max-width: 680px; color: var(--ink-2); font-size: 15px; }
+  .principle {
+    margin: 18px 0 0; padding: 11px 15px; max-width: 680px;
+    background: var(--primary-soft); border-left: 3px solid var(--primary); border-radius: 8px;
+    font-size: 13px; color: var(--ink-2); line-height: 1.6;
+  }
+  .principle strong { color: var(--ink); }
+
+  /* ── 控件 ── */
+  .controls { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; margin-bottom: 16px; }
+  .controls .label { font-size: 12.5px; color: var(--muted); margin-right: 4px; }
+  .ctrl {
+    padding: 5px 12px; border: 1px solid var(--line); border-radius: 999px;
+    background: var(--surface); color: var(--ink-2); font-size: 12.5px; cursor: pointer;
+    transition: all .16s ease;
+  }
+  .ctrl:hover { border-color: var(--primary); color: var(--primary); }
+  .ctrl.on { background: var(--primary); border-color: var(--primary); color: #fff; }
+  .ctrl .n { font-family: "JetBrains Mono", monospace; opacity: .72; margin-left: 4px; font-size: 11px; }
+  .spacer { flex: 1 1 auto; }
+
+  /* 产出方式 —— 用说明文字，不用徽章标签（报告产物里也不挂这两档） */
+  .ch-note { color: var(--muted); font-size: 11.5px; white-space: nowrap; }
+  .ch-note + .ch-note::before { content: " · "; color: var(--line); }
+
+  /* ── 树 ── */
+  .tree { display: grid; gap: 12px; }
+  .node-part {
+    background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
+    box-shadow: var(--shadow-sm); overflow: hidden;
+  }
+  .node-part.hidden { display: none; }
+  .node-part > summary {
+    display: flex; align-items: baseline; gap: 10px; flex-wrap: wrap;
+    padding: 14px 18px; cursor: pointer; list-style: none;
+    background: var(--surface-soft); border-bottom: 1px solid transparent;
+    transition: background .16s ease;
+  }
+  .node-part[open] > summary { border-bottom-color: var(--line); }
+  .node-part > summary:hover { background: #f6f3ec; }
+  .node-part > summary::-webkit-details-marker { display: none; }
+  .caret {
+    width: 9px; height: 9px; border-right: 2px solid var(--primary); border-bottom: 2px solid var(--primary);
+    transform: rotate(-45deg); transition: transform .18s ease; margin-right: 2px; align-self: center;
+  }
+  .node-part[open] > summary .caret { transform: rotate(45deg); }
+  .part-no { font: 500 11px/1 "JetBrains Mono", monospace; color: var(--primary); letter-spacing: .08em; }
+  .node-part > summary h3 { margin: 0; font-size: 16.5px; font-weight: 600; }
+  .node-part > summary .desc { font-size: 12.5px; color: var(--muted); }
+  .node-part > summary .count {
+    margin-left: auto; font: 500 11.5px/1 "JetBrains Mono", monospace; color: var(--muted);
+    background: var(--surface); border: 1px solid var(--line); border-radius: 999px; padding: 4px 9px;
+  }
+
+  .kids { padding: 6px 18px 14px 30px; margin: 0; list-style: none; }
+  .node-ch {
+    position: relative; border-left: 1px solid var(--line); padding-left: 16px; margin-left: 5px;
+  }
+  .node-ch::before {
+    content: ""; position: absolute; left: 0; top: 20px; width: 12px; height: 1px; background: var(--line);
+  }
+  .node-ch.hidden { display: none; }
+  .node-ch > summary {
+    display: flex; align-items: baseline; gap: 9px; flex-wrap: wrap;
+    padding: 9px 0 9px 9px; cursor: pointer; list-style: none;
+  }
+  .node-ch > summary::-webkit-details-marker { display: none; }
+  .node-ch > summary:hover .ch-title { color: var(--primary); }
+  .ch-title { font-size: 15px; font-weight: 600; transition: color .16s ease; }
+  .ch-no { font: 500 12px/1.4 "JetBrains Mono", monospace; color: var(--primary); }
+  .ch-lead { font-size: 12.5px; color: var(--muted); }
+  .node-ch > summary .badges { margin-left: auto; display: flex; gap: 6px; flex-wrap: wrap; }
+  .node-ch[open] > summary .caret { transform: rotate(45deg); }
+  .node-ch > summary .caret { transform: rotate(-45deg); }
+
+  .leafs { list-style: none; margin: 2px 0 10px; padding: 0; display: grid; grid-template-columns: 1fr 1fr; gap: 3px 20px; }
+  .leafs > li { font-size: 13px; color: var(--ink-2); position: relative; padding-left: 15px; }
+  .leafs > li::before { content: ""; position: absolute; left: 0; top: 8px; width: 5px; height: 5px; border-radius: 50%; background: var(--line); }
+  .leafs > li b { font: 500 12px/1.4 "JetBrains Mono", monospace; color: var(--primary); margin-right: 6px; }
+  .leafs > li .gap { color: var(--rose); font-size: 11.5px; margin-left: 7px; }
+  .leafs-sub { list-style: none; margin: 7px 0 3px; padding: 0; display: grid; gap: 3px 20px; grid-column: 1 / -1; }
+  .leafs-sub li { font-size: 12.5px; color: var(--muted); position: relative; padding-left: 15px; }
+  .leafs-sub li::before { content: ""; position: absolute; left: 0; top: 7px; width: 4px; height: 4px; border-radius: 50%; background: var(--line); }
+  .leafs-sub li b { font: 500 11.5px/1.4 "JetBrains Mono", monospace; color: var(--primary); margin-right: 6px; }
+
+  /* 篇首警示导语 */
+  .part-lead {
+    margin: 12px 18px 8px 30px; padding: 10px 13px; border-radius: 8px;
+    background: var(--rose-soft); border-left: 3px solid var(--rose);
+    font-size: 12.8px; color: var(--ink-2); line-height: 1.6;
+  }
+  .part-lead strong { color: var(--ink); }
+
+  footer { margin-top: 46px; padding-top: 18px; border-top: 1px solid var(--line); font-size: 12.5px; color: var(--muted); }
+  footer code { font-family: "JetBrains Mono", monospace; font-size: 11.5px; color: var(--ink-2); }
+
+  @media (max-width: 780px) {
+    .leafs { grid-template-columns: 1fr; }
+    .node-ch > summary .badges { margin-left: 0; width: 100%; }
+  }
+  @media (max-width: 620px) {
+    .wrap { padding: 0 16px 56px; }
+    h1 { font-size: 28px; }
+    .topbar { padding: 10px 16px; }
+    .topnav { display: none; }
+  }
+</style>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">AI 代码交付可信报告 <span>· 目录树</span></div>
+  <nav class="topnav">
+    <a href="#tree">目录树</a>
+    <a href="#legend">标记说明</a>
+  </nav>
+</header>
+
+<div class="wrap">
+
+  <div class="hero">
+    <span class="eyebrow">DELIVERY TRUST REPORT · OUTLINE TREE</span>
+    <h1 class="serif">AI 代码交付可信报告<br>目录树</h1>
+    <p class="lead">
+      报告 → 篇（4）→ 章（14）→ 小节（55）→ 子项（0）。
+      校验要求已拆进各章，每一项只出现一次；每一章的内容都由流程自动产出或如实标注未覆盖，
+      <strong>不设需要人工补写的章节</strong>。
+    </p>
+    <div class="principle">
+      <strong>两条底线</strong>：只写事实 —— 拿不到的证据写「未提供 / 无法判定」；
+      不替业务下结论 —— 报告不代业务判验收通过，也不代表人工批准合入。
+    </div>
+  </div>
+
+  <section id="tree">
+    <div class="sec-head">
+      <svg class="sec-icon" viewBox="0 0 24 24"><path d="M4 5h16M4 12h10M4 19h7"/><circle cx="19" cy="12" r="2"/><circle cx="16" cy="19" r="2"/></svg>
+      <h2 class="serif">目录树</h2>
+      <span class="en">tree</span>
+    </div>
+
+    <div class="controls">
+      <span class="label">按产出方式筛选</span>
+      <button class="ctrl on" data-f="all">全部<span class="n">14</span></button>
+      <button class="ctrl" data-f="auto">流程自动产出<span class="n">11</span></button>
+      <button class="ctrl" data-f="new">需新增能力<span class="n">2</span></button>
+      <span class="spacer"></span>
+      <button class="ctrl" id="toggle-all">全部收起</button>
+    </div>
+
+    <div class="tree" id="tree-root">
+
+      <!-- PART 00 · AI代码可信检测报告（全局：项目信息 + 验证口径） -->
+      <details class="node-part" open>
+        <summary>
+          <span class="caret"></span>
+          <span class="part-no">PART 00</span>
+          <h3>AI代码可信检测报告</h3>
+          <span class="desc">全局：这次交付的结论，以及这次怎么验的</span>
+          <span class="count">2 章</span>
+        </summary>
+        <ul class="kids">
+          <li class="node-ch" data-caps="auto">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 00</span>
+                <span class="ch-title">交付速览</span>
+                <span class="ch-lead">结论先行，一页决定能不能收。</span>
+                <span class="badges"><span class="ch-note">流程自动产出</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>0.1</b>项目信息</li>
+                <li><b>0.2</b>变更及验证概览</li>
+                <li><b>0.3</b>阻断及风险关注问题</li>
+                <li><b>0.4</b>验证覆盖一览</li>
+                <li><b>0.5</b>本次报告对应的代码版本</li>
+                <li><b>0.6</b>浏览器端到端用例清单</li>
+                <li><b>0.7</b>Test 节点执行情况</li>
+              </ul>
+            </details>
+          </li>
+        </ul>
+      </details>
+
+      <!-- PART 01 · 功能性验证 -->
+      <details class="node-part" open>
+        <summary>
+          <span class="caret"></span>
+          <span class="part-no">PART 01</span>
+          <h3>功能性验证</h3>
+          <span class="desc">需求做到了吗、业务用得起来吗、测得够不够</span>
+          <span class="count">5 章</span>
+        </summary>
+        <ul class="kids">
+          <li class="node-ch" data-caps="auto">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 02</span>
+                <span class="ch-title">需求落实与正确性验证</span>
+                <span class="ch-lead">每条需求业务上是否通过验收，正确性证据记到哪。</span>
+                <span class="badges"><span class="ch-note">流程自动产出</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>2.1</b>验收标准清单</li>
+                <li><b>2.2</b>数据处理逻辑验证</li>
+                <li><b>2.3</b>正确性验证详细记录</li>
+                <li><b>2.4</b>未落实与未验证项</li>
+              </ul>
+            </details>
+          </li>
+          <li class="node-ch" data-caps="new">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 03</span>
+                <span class="ch-title">业务场景验证</span>
+                <span class="ch-lead">业务真实操作能不能跑通，用截图说话。</span>
+                <span class="badges"><span class="ch-note">本轮需新增能力</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>3.1</b>业务场景清单</li>
+                <li><b>3.2</b>操作步骤与预期结果</li>
+                <li><b>3.3</b>实际结果与截图证据</li>
+                <li><b>3.5</b>未做场景与原因</li>
+              </ul>
+            </details>
+          </li>
+          <li class="node-ch" data-caps="new">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 04</span>
+                <span class="ch-title">需求与代码双向追溯</span>
+                <span class="ch-lead">需求有没有落到代码上，代码有没有超出需求。</span>
+                <span class="badges"><span class="ch-note">本轮需新增能力</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>4.1</b>需求条目 → 代码位置映射</li>
+                <li><b>4.2</b>需求覆盖度</li>
+                <li><b>4.3</b>需求外内容检查</li>
+                <li><b>4.4</b>需求 → 实现 → 验证证据追溯链</li>
+              </ul>
+            </details>
+          </li>
+          <li class="node-ch" data-caps="auto">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 05</span>
+                <span class="ch-title">代码改动清单</span>
+                <span class="ch-lead">这次动了哪些文件，波及到哪些入口。</span>
+                <span class="badges"><span class="ch-note">流程自动产出</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>5.1</b>新增文件清单</li>
+                <li><b>5.2</b>修改文件清单</li>
+                <li><b>5.3</b>复制文件清单</li>
+                <li><b>5.4</b>删除与迁移文件清单</li>
+                <li><b>5.5</b>改动波及的入口</li>
+              </ul>
+            </details>
+          </li>
+          <li class="node-ch" data-caps="auto">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 07</span>
+                <span class="ch-title">完备性</span>
+                <span class="ch-lead">测得够不够，边界与异常有没有兜住。</span>
+                <span class="badges"><span class="ch-note">流程自动产出</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>7.1</b>代码覆盖检查</li>
+                <li><b>7.2</b>边界条件处理</li>
+                <li><b>7.3</b>异常与错误路径</li>
+                <li><b>7.4</b>幂等与重复提交</li>
+                <li><b>7.5</b>死代码与未使用声明</li>
+                <li><b>7.6</b>已知未覆盖边界</li>
+              </ul>
+            </details>
+          </li>
+        </ul>
+      </details>
+
+      <!-- PART 02 · 非功能性验证 -->
+      <details class="node-part" open>
+        <summary>
+          <span class="caret"></span>
+          <span class="part-no">PART 02</span>
+          <h3>非功能性验证</h3>
+          <span class="desc">代码好不好、有没有隐患、并发与安全</span>
+          <span class="count">4 章</span>
+        </summary>
+        <p class="part-lead">
+          <strong>本篇的边界先说清</strong>：并发维度（线程安全、共享状态、锁与事务）与安全的三类检查
+          （注入类、鉴权越权、依赖清单）<strong>本轮有脚本规则覆盖形态</strong>（写法层面）——
+          语义层面的正确性仍需人工确认，本篇结论不能写成「无问题」。
+        </p>
+        <ul class="kids">
+          <li class="node-ch" data-caps="auto">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 06</span>
+                <span class="ch-title">代码质量与一致性</span>
+                <span class="ch-lead">写法与结构问题，以及命名、配置是否统一。</span>
+                <span class="badges"><span class="ch-note">流程自动产出</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>6.1</b>云应用架构转型问题</li>
+                <li><b>6.2</b>检视维度覆盖说明</li>
+                <li><b>6.3</b>问题清单</li>
+                <li><b>6.5</b>命名一致性</li>
+                <li><b>6.6</b>配置一致性</li>
+              </ul>
+            </details>
+          </li>
+          <li class="node-ch" data-caps="auto">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 08</span>
+                <span class="ch-title">并发与性能</span>
+                <span class="ch-lead">并发下安不安全、快不快。</span>
+                <span class="badges"><span class="ch-note">流程自动产出</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>8.1</b>共享可变状态与线程安全</li>
+                <li><b>8.2</b>异步与并发执行</li>
+                <li><b>8.3</b>数据库事务与锁</li>
+                <li><b>8.4</b>性能结论边界（无压测证据即写未执行）</li>
+                <li><b>8.5</b>本次未做的性能验证</li>
+              </ul>
+            </details>
+          </li>
+          <li class="node-ch" data-caps="auto">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 09</span>
+                <span class="ch-title">安全性</span>
+                <span class="ch-lead">敏感数据、危险写法、越权与依赖风险。</span>
+                <span class="badges"><span class="ch-note">流程自动产出</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>9.1</b>敏感信息处理</li>
+                <li><b>9.2</b>代码安全</li>
+                <li><b>9.4</b>鉴权与越权</li>
+                <li><b>9.5</b>依赖与供应链</li>
+                <li><b>9.6</b>架构红线核对</li>
+              </ul>
+            </details>
+          </li>
+          <li class="node-ch" data-caps="auto">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 10</span>
+                <span class="ch-title">风险与阻断控制</span>
+                <span class="ch-lead">有没有必须先解决、才谈得上合入的问题。</span>
+                <span class="badges"><span class="ch-note">流程自动产出</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>10.1</b>风险控制与阻断项</li>
+              </ul>
+            </details>
+          </li>
+        </ul>
+      </details>
+
+      <!-- PART 03 · 证据与差异 -->
+      <details class="node-part" open>
+        <summary>
+          <span class="caret"></span>
+          <span class="part-no">PART 03</span>
+          <h3>证据与差异</h3>
+          <span class="desc">说得清、查得到、还差什么</span>
+          <span class="count">3 章</span>
+        </summary>
+        <ul class="kids">
+          <li class="node-ch" data-caps="auto">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 11</span>
+                <span class="ch-title">可审计性与证据索引</span>
+                <span class="ch-lead">每条结论有没有证据，代码能不能追溯。</span>
+                <span class="badges"><span class="ch-note">流程自动产出</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>11.1</b>代码溯源</li>
+                <li><b>11.2</b>版本管理</li>
+                <li><b>11.3</b>证据索引</li>
+                <li><b>11.4</b>开发过程记录</li>
+              </ul>
+            </details>
+          </li>
+          <li class="node-ch" data-caps="auto">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 12</span>
+                <span class="ch-title">差异清单与遗留</span>
+                <span class="ch-lead">需求与实现差在哪，还剩什么没做完。</span>
+                <span class="badges"><span class="ch-note">流程自动产出</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>12.1</b>需求与实现的差异</li>
+                <li><b>12.2</b>与既有实现的差异</li>
+                <li><b>12.3</b>遗留项</li>
+                <li><b>12.4</b>后续动作</li>
+              </ul>
+            </details>
+          </li>
+          <li class="node-ch" data-caps="auto">
+            <details open>
+              <summary>
+                <span class="caret"></span>
+                <span class="ch-no">CH 13</span>
+                <span class="ch-title">用户澄清与确认记录</span>
+                <span class="ch-lead">问过什么、答复是什么、还有哪些没定。</span>
+                <span class="badges"><span class="ch-note">流程自动产出</span></span>
+              </summary>
+              <ul class="leafs">
+                <li><b>13.1</b>待用户确认事项</li>
+                <li><b>13.2</b>澄清记录</li>
+                <li><b>13.3</b>未答复事项及影响</li>
+              </ul>
+            </details>
+          </li>
+        </ul>
+      </details>
+
+    </div>
+  </section>
+
+  <section id="legend">
+    <div class="sec-head">
+      <svg class="sec-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 7.5v.01"/></svg>
+      <h2 class="serif">标记说明</h2>
+      <span class="en">legend</span>
+    </div>
+    <div class="principle" style="max-width:none">
+      <strong>产出方式分两类</strong>：一类是<strong>流程自动产出</strong>（由流程与检视直接生成，11 章），
+      另一类是<strong>本轮需新增能力</strong>（尚无规则或采集通道，2 章：CH 03 业务场景验证、CH 04 需求与代码双向追溯）。
+      <br>这是**开发口径** —— 报告产物（页面 / 落盘 Markdown / JSON）里不挂这两档标签，
+      读者看到的只有「这节写了什么」和「哪些确实没覆盖」。
+    </div>
+    <div class="principle" style="max-width:none;border-left-color:var(--primary);background:var(--surface-soft)">
+      <strong>没有"需人工补写"这一档</strong>：验收结论、单测、E2E、覆盖率、编译、压测、联调等，
+      拿不到就在对应条目写「未提供 / 未执行」，报告照样成立；补写通道只作为可选增强存在，不是章节的前提。
+    </div>
+    <div class="principle" style="max-width:none;border-left-color:var(--primary);background:var(--surface-soft)">
+      <strong>〔本轮未覆盖〕条目级为 0 处</strong>（5.3 已有复制候选检测）——
+      这些条目本轮没有规则或采集能力，报告写「未覆盖 / 未执行」，不写「无问题」。
+      <strong>整章都没有采集能力的章</strong>（CH 03 业务场景验证、CH 04 需求与代码双向追溯）
+      由各节正文首行的「本轮未覆盖」声明说明，不逐条重复挂标记。
+    </div>
+  </section>
+
+  <footer>
+    目录树定稿：<code>docs/AI代码交付可信报告-章节清单.md</code> 为实现口径与证据来源的详细版，
+    报告产物由 <code>hooks/run_review.py</code> 生成到 feature 目录。
+  </footer>
+
+</div>
+
+<script>
+(function () {
+  var btns = document.querySelectorAll('.ctrl[data-f]');
+  var parts = document.querySelectorAll('.node-part');
+  var chs = document.querySelectorAll('.node-ch');
+  var toggle = document.getElementById('toggle-all');
+  // 初始所有节点都是展开的 —— expanded 表示"当前是否展开"，不是"下次是否展开"
+  var expanded = true;
+
+  function tagsOf(ch) {
+    // 能力分类挂在 data-caps 上 —— 与显示用的说明文字分开，改文案不影响筛选
+    var raw = ch.getAttribute('data-caps') || '';
+    return raw.split(' ').filter(function (x) { return x; });
+  }
+
+  function applyFilter(f) {
+    chs.forEach(function (ch) {
+      var show = (f === 'all') || (tagsOf(ch).indexOf(f) !== -1);
+      ch.classList.toggle('hidden', !show);
+    });
+    // 篇里一章都不剩就把整篇收起来；章数徽标跟着筛选结果走
+    parts.forEach(function (part) {
+      var visible = part.querySelectorAll('.node-ch:not(.hidden)').length;
+      part.classList.toggle('hidden', visible === 0);
+      var counter = part.querySelector('.count');
+      if (counter) counter.textContent = visible + ' 章';
+    });
+  }
+
+  btns.forEach(function (btn) {
+    btn.addEventListener('click', function () {
+      btns.forEach(function (b) { b.classList.remove('on'); });
+      btn.classList.add('on');
+      applyFilter(btn.getAttribute('data-f'));
+    });
+  });
+
+  toggle.addEventListener('click', function () {
+    expanded = !expanded;
+    parts.forEach(function (p) { p.open = expanded; });
+    chs.forEach(function (c) {
+      var d = c.querySelector('details');
+      if (d) d.open = expanded;
+    });
+    toggle.textContent = expanded ? '全部收起' : '全部展开';
+  });
+})();
+</script>
+</body>
+</html>

@@ -1,7 +1,7 @@
 {
   "name": "AutobizDevOps_Plugin_Kanban_fullstack",
-  "version": "1.1.20",
-  "description": "面向通用前后端应用架构，构建覆盖 Biz、Dev、Ops 三阶段的 AI Coding 交付接管机制，通过阶段化流程、技能化执行和证据化校验，将 AI 代码生成能力转化为可管控、可验证、可持续优化的稳定交付能力。",
+  "version": "1.2.0",
+  "description": "面向通用前后端应用架构，构建覆盖 Biz、Dev、Test、Ops 四阶段的 AI Coding 交付接管机制，通过阶段化流程、技能化执行和证据化校验，将 AI 代码生成能力转化为可管控、可验证、可持续优化的稳定交付能力。1.2.0：把测试验证节点（Test）插到 Dev 与 Ops 之间 —— 迁入 board_core/review 检视与交付报告引擎、review 证据收编、Test 节点链技能（测试准备 / 定向测试 / 端到端验证 / 代码检视 / 验收收口）、测试节点子代理与节点总结门禁；编码完成由 Board 路由到 Test 节点链（test.prepare → test.runtime → test.e2e（可选）→ test.review（可选）→ dev.test），测试通过后才进入 CI/CD；测试节点选择与节点内选项统一落进 review/test-scope.json 的 testNodes，跳过必须写原因（workflowSkipReasons），dev.test 与 test.prepare 锁定不可跳过。",
   "author": {
     "name": "CmbCowork Team",
     "email": "cowork@example.com"

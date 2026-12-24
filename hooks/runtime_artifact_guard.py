@@ -17,6 +17,8 @@ ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from board_core.review import node_scope  # noqa: E402
+
 
 PROTECTED_ROOT_FILES = {
     "ARTIFACT_CATALOG.json",
@@ -326,7 +328,79 @@ def _guard_reason(reason):
     )
 
 
+#: 命令里出现这些词 → **可能**在改写产物（读一下不算）。
+_MUTATION_HINTS = (
+    ">", ">>", "write", "dump(", "shutil", "unlink", "remove",
+    "rm ", "mv ", "cp ", "tee", "sed -i", "truncate", "rename", "replace(",
+)
+
+#: **解释器里「确实在写」的判据** —— 只有命中这些才算改写产物。
+#:
+#: 以前是「解释器一律算写」：``python -m json.tool runtime-state.json``
+#: （**只是读**）也被拦下（实测踩过：读产物被迫绕道写脚本）。
+#: 现在按写法判断：读文件（``open(x)`` 不带模式）不算写，
+#: 带 ``w/a/x/+`` 模式、写文件、删文件才算。
+_WRITE_EVIDENCE = (
+    re.compile(r"open\([^)]*,\s*['\"][wax+]"),
+    re.compile(r"\.write\s*\("),
+    re.compile(r"\.write_text\s*\("),
+    re.compile(r"\.write_bytes\s*\("),
+    re.compile(r"\bjson\.dump\s*\("),
+    re.compile(r"\bshutil\."),
+    re.compile(r"\bos\.(remove|unlink|rmdir|rename|replace|makedirs|mkdir)\s*\("),
+    re.compile(r">\s*\S"),
+    re.compile(r"\btee\b"),
+)
+
+#: **明确只读的模块**（``python -m <模块>``）。
+_READ_ONLY_MODULES = frozenset((
+    "json.tool", "pydoc", "timeit", "base64", "difflib", "tokenize",
+    "this", "calendar", "statistics",
+))
+
+
+def _has_write_evidence(text):
+    """这段命令文本里有没有「确实在写」的迹象。"""
+    if not text:
+        return False
+    return any(pattern.search(text) for pattern in _WRITE_EVIDENCE)
+
+
+def _has_redirect(command):
+    """命令里有没有输出重定向（``>`` / ``>>``）。"""
+    return bool(re.search(r"(?:^|[\s;&|])(?:[012]?>>?)\s*\S", command or ""))
+
+
+def _python_mutates(words, command=""):
+    """``python`` 这条命令会不会改写产物。
+
+    **重定向也算写** —— ``python -c "print(1)" > 产物.json`` 照样改了文件。
+    """
+    if "-m" in words:
+        index = words.index("-m")
+        module = words[index + 1] if index + 1 < len(words) else ""
+        if module in _READ_ONLY_MODULES:
+            # `python -m json.tool x.json > y.json` 也是写。
+            return _has_redirect(command)
+        return True
+    if "-c" in words:
+        index = words.index("-c")
+        code = words[index + 1] if index + 1 < len(words) else ""
+        if _has_write_evidence(code):
+            return True
+        return _has_redirect(command)
+    # `python xxx.py` —— 脚本里干什么不知道，保守当写。
+    return True
+
+
 def _mutates(command):
+    """这条命令**会不会改写**产物。
+
+    **解释器不再一律算写** —— ``python -m json.tool <产物>``、
+    ``python -c "print(open(x).read())"`` 都是**只读**，
+    以前一律被拦（实测踩过：读 runtime-state.json 得绕道写脚本）。
+    现在按写法判断：**有明确的写迹象才算写**。
+    """
     words = _words(command)
     executable = Path(words[0]).name.lower() if words else ""
     mutators = {Path(item).name.lower() for item in words} & MUTATING_COMMANDS
@@ -334,7 +408,18 @@ def _mutates(command):
         return True
     if "sed" in mutators and any(item == "-i" or item.startswith("-i") for item in words[1:]):
         return True
-    if executable in {"python", "python3", "node", "ruby", "bash", "sh", "zsh"}:
+    if executable in {"python", "python3"}:
+        return _python_mutates(words, command)
+    if executable == "node":
+        # `node -e "<代码>"` —— 有写迹象才算写；`node script.js` 保守当写。
+        if "-e" in words or "--eval" in words:
+            index = words.index("-e" if "-e" in words else "--eval")
+            code = words[index + 1] if index + 1 < len(words) else ""
+            return _has_write_evidence(code)
+        return True
+    if executable in {"ruby"}:
+        return True
+    if executable in {"bash", "sh", "zsh"}:
         return True
     return bool(re.search(r"(?:^|[\s;&|])(?:[012]?>>?)\s*\S", command))
 
@@ -356,9 +441,142 @@ def _record_block(payload, error_code, target_path=None, command=""):
         pass
 
 
+def _current_node(feature_root, payload):
+    """**本会话负责哪个看板节点**（认不出来返回空串）。
+
+    认不出来 → **放行**：宁可少拦，也不能把正常流程卡死。
+    """
+    session_id = tool_session_id(payload)
+    if not session_id:
+        return ""
+    return node_scope.session_node(str(feature_root), session_id)
+
+
+def _foreign_artifact(feature_root, absolute_path, payload):
+    """这个路径是不是「别的节点的产物」→ ``(归属节点列表, 相对路径)``；不是就返回 None。
+
+    **判据是 ``board_config.json`` 的 ``artifacts.outputs`` 声明**
+    （归属事实源见 ``board_core/review/node_scope.py``）。
+
+    - 没有节点声明这份产物 → 不是看板产物，放行；
+    - 认不出本会话是哪个节点 → 放行；
+    - 本节点就是归属者之一 → 放行（**多写者产物不算越界**）。
+    """
+    if feature_root is None:
+        return None
+    try:
+        relative = absolute_path.relative_to(feature_root)
+    except ValueError:
+        return None
+    rel = relative.as_posix()
+    owners = node_scope.artifact_owner(rel)
+    if not owners:
+        return None
+    node_id = _current_node(feature_root, payload)
+    if not node_id:
+        return None
+    if node_id in owners:
+        return None
+    return owners, rel
+
+
+def _mutates_near(command, needle):
+    """命令里 ``needle`` 附近有没有"在改写"的迹象。
+
+    **读一下不算改写** —— 跨节点对账时读别的节点的产物是常事。
+    """
+    normalized = command.replace("\\", "/")
+    start = 0
+    while True:
+        index = normalized.find(needle, start)
+        if index < 0:
+            return False
+        window = normalized[max(0, index - 120): index + len(needle) + 120]
+        if any(hint in window for hint in _MUTATION_HINTS):
+            return True
+        if _has_write_evidence(window):
+            return True
+        start = index + len(needle)
+
+
+def _foreign_artifact_in_command(command, feature_root, payload):
+    """命令要改「别的节点的产物」→ ``(归属节点列表, 相对路径)``；不是就返回 None。
+
+    **只认「明确提到路径 + 明确在改」** —— 读一下别的节点的产物是允许的
+    （跨节点对账很常见）。
+    """
+    if feature_root is None:
+        return None
+    node_id = _current_node(feature_root, payload)
+    if not node_id:
+        return None
+    for path, owners in node_scope.artifact_owners().items():
+        if node_id in owners or "*" in path:
+            continue
+        base = path.rsplit("/", 1)[-1]
+        if path in command or (base and base in command):
+            if _mutates_near(command, path if path in command else base):
+                return owners, path
+    return None
+
+
+def _foreign_script(command, feature_root, payload):
+    """命令要跑「别的节点的破坏性脚本」→ ``(归属节点列表, 脚本名)``。
+
+    例：``hooks/prune_shots.py`` 会**直接删掉**端到端截图 ——
+    那是 ``test.e2e`` 的取证产物，别的节点跑它就是越界。
+    """
+    if feature_root is None:
+        return None
+    node_id = _current_node(feature_root, payload)
+    if not node_id:
+        return None
+    normalized = command.replace("\\", "/")
+    for script, owner in node_scope.SCRIPT_OWNERS.items():
+        if owner == node_id:
+            continue
+        if script in normalized:
+            return [owner], script
+    return None
+
+
+def _ownership_reason(owners, target):
+    """归属文案 —— 说清「这份产物归谁」，**不给补齐步骤**。"""
+    labels = []
+    for owner in owners:
+        label = node_scope.node_label(owner) or owner
+        text = "%s（%s）" % (owner, label) if label != owner else owner
+        if text not in labels:
+            labels.append(text)
+    return (
+        "NODE_ARTIFACT_OWNED: {} 属于 {} 节点，本节点不要改它"
+        "（各节点产物归属见 board_config.json 的 artifacts.outputs）。"
+        "修复：本节点只写自己的产物；这份产物留给它自己收口时处理。"
+        .format(target, "、".join(labels))
+    )
+
+
+def _ownership_reason(owners, target):
+    """归属文案 —— 说清「这份产物归谁」，**不给补齐步骤**。"""
+    labels = []
+    for owner in owners:
+        label = node_scope.node_label(owner) or owner
+        text = "%s（%s）" % (owner, label) if label != owner else owner
+        if text not in labels:
+            labels.append(text)
+    return (
+        "NODE_ARTIFACT_OWNED: {} 属于 {} 节点，本节点不要改它"
+        "（各节点产物归属见 board_config.json 的 artifacts.outputs）。"
+        "修复：本节点只写自己的产物；这份产物留给它自己收口时处理。"
+        .format(target, "、".join(labels))
+    )
+
+
+
 def guard(payload):
     name = tool_name(payload)
     tool_input = _tool_input(payload)
+    feature_root = _feature_root()
     if name in FILE_WRITE_TOOLS:
         try:
             paths = tool_write_paths(payload)
@@ -374,6 +592,11 @@ def guard(payload):
                 return _guard_reason(
                     "RUNTIME_ARTIFACT_OWNED: {} 只能由对应 Runtime writer 生成；修复：调用 hooks 下的专用 writer/runner。".format(path)
                 )
+            hit = _foreign_artifact(feature_root, candidate, payload)
+            if hit:
+                owners, rel = hit
+                _record_block(payload, "NODE_ARTIFACT_DIRECT_WRITE", target_path=path)
+                return _guard_reason(_ownership_reason(owners, rel))
     if name.lower() in {"execute", "bash", "shell"}:
         command = _command(tool_input, payload)
         if not command:
@@ -393,6 +616,16 @@ def guard(payload):
             return _guard_reason(
                 "RUNTIME_ARTIFACT_OWNED: 命令将修改 Runtime-owned 产物；修复：使用对应 Runtime writer/runner。"
             )
+        hit = _foreign_script(command, feature_root, payload)
+        if hit:
+            owners, script = hit
+            _record_block(payload, "NODE_ARTIFACT_SCRIPT_MUTATION", command=command)
+            return _guard_reason(_ownership_reason(owners, script))
+        hit = _foreign_artifact_in_command(command, feature_root, payload)
+        if hit:
+            owners, rel = hit
+            _record_block(payload, "NODE_ARTIFACT_COMMAND_MUTATION", command=command)
+            return _guard_reason(_ownership_reason(owners, rel))
     return None
 
 

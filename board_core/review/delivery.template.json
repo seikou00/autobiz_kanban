@@ -1,0 +1,92 @@
+{
+  "_说明": "**可选增强通道** —— 插件拿不到的证据由宿主 agent 写在这里，报告会自动并进对应章节。整个文件可以不写（该写的写「未提供」）；写了什么就显示什么，没写的不影响别的章节。字段都可省略。",
+  "_优先关系": "**人工写的内容优先于插件自动收编的结果** —— 人在这里写了就以它为准。插件会自动扫 <FEATURE_DIR>/review/evidence/ 下的约定产物（compile.txt / unit-test.junit.xml / e2e-results.json / coverage-summary.json …），能解析就自动并进报告；本文件写同一类时以本文件为准。",
+  "_怎么用": "把下面的示例值**改成这次真实发生的事**再存到 <FEATURE_DIR>/review/delivery.json。示例值一律留在 `_...示例` 里，正式字段留空 —— 原样复制等于让报告替没做的事盖章。",
+  "_章节对照": "acceptance → 2.1/2.4；scenarios → 3.1–3.3；traceability → 4.1/4.2/4.3/4.4；independentReview / compile / unitTest / e2eTest / browserTest / coverage / performance / integration / qualityFloor / freshVerification / testEffectiveness / runtimeCheck / autoRun / performanceBaseline / securityScan / boundaryTestPlan / copyFiles / releaseRecord / observabilityCheck / nextActions → 0.4/5.3/7.1/7.2/7.4/8.4/9.5/11.2/12.4；verification → 0.4；environment / knowledge → 报告元信息；signoff → 仅留在 JSON 产物里，不进正文。",
+  "_只写事实": "没有的证据就别写 —— 空着比编着强。写「未提供」不会被当成「已通过」，报告也不代表人工批准合入。**写「未执行」也不等于证据已提供** —— 它只说明这一类本轮没做（门禁按「已如实说明」放行，但报告与后续动作仍把它算缺证据）；要真正让门禁认这次豁免，去写 skipped-tests.json 的 blockedClasses 或 not-applicable.json。",
+
+  "_自动收编说明": "**插件会自动收编**这些证据产物（放 <FEATURE_DIR>/review/evidence/，文件名固定）：compile.txt / unit-test.junit.xml / unit-test.json / e2e-results.json / **browser-test.json** / **env-probe.json** / **skipped-tests.json** / coverage-summary.json / coverage.xml / environment.md / acceptance.json / scenarios.json / traceability.json / property-test.json / differential-test.json / independent-review.md / independent-review.json / quality-floor.json / verification.json / test-effectiveness.json / runtime-check.json / changed-line-coverage.json / auto-run.json / integration.json / performance-baseline.json / security-scan.json / traceability-candidates.json / boundary-test-plan.json / copy-files.json / release-record.json / observability-check.json / next-actions.json。放进去就不用在这里再写一遍 —— 这里的同名字段优先级更高。**data-probe.json 与 browser-mode.json 不在收编名单里**：它们是**前置检查逐条核对的过程记录**（查数/造数记录、宿主回放能力探测记录），不放进报告正文，但缺了会被点名。**differential-test.json 的形状**：旧形状 `{'cases': 50, 'diffs': []}` 仍显示原结论；版本回归测试脚本写的新形状再加 `comparisons`（逐接口新旧状态码 / 响应体差异字段 / 新旧耗时）与 `timing`（总耗时、`slower` 变慢接口、阈值），报告 12.2 会据此展开逐接口对比表；`outcome` 不是「完成」时 `reason` 必填（没跑完不写「通过」）。",
+  "_不适用说明": "**本项目压根不会有**的证据类别（整类不出现，而不是显示「未提供」）：在 <FEATURE_DIR>/review/evidence/not-applicable.json 里写 {\"classes\": [\"e2eTest\"], \"reason\": \"...\"}，或用下面的 hiddenEvidence。两种写法都算，门禁也认。可声明的类别：static / compile / unitTest / e2eTest / integration / independentReview / browserTest / acceptance / qualityFloor / freshVerification / testEffectiveness / runtimeCheck / autoRun / performanceBaseline / securityScan / boundaryTestPlan / copyFiles / releaseRecord / observabilityCheck / nextActions。",
+  "_门禁说明": "门禁模式在 <FEATURE_DIR>/review/gate.json 里配：{\"mode\": \"off|observe|enforce\"}。**默认 observe**（只记录不拦）；切成 enforce 后，缺编译 / 单测 / E2E，或独立审查未通过、质量底线失败、test_done 缺新鲜证据会拦住收工与提交。同一个会话被拦两次后放行 —— 别靠重试刷过，也不要为了过门禁编证据。**因资源没建好、代码缺口或编排原因而正当未执行**的，在 review/evidence/skipped-tests.json 里写 blockedClasses：键是**证据类别名**（compile / unitTest / e2eTest / runtimeCheck / abCompare / browserTest），门禁类别**必须**带 blockedBy（env:<类型>:<资源名> 指回未就绪资源，或 code:missing-writer / code:missing-data-template / code:dependency-failed / code:budget-exceeded）—— 门禁会核对资源确实未就绪才认这次豁免；abCompare / browserTest 不是门禁必需类，写清 reason 就行。",
+  "_前置条件说明": "**启动方式 / 接口权限控制 / 认证信息 / 被测代码版本 / 要手工创建的环境资源**写 <FEATURE_DIR>/review/test-targets.json（不是这个文件）—— 那是测试节点交互时问用户后落的盘，插件只读不猜。形状：{\"backend\": {\"path\": \"...\", \"launch\": \"...\", \"baseUrl\": \"...\", \"auth\": {\"enabled\": true, \"type\": \"jwt\", \"howToGet\": \"...\"}}, \"frontend\": {...}, \"browser\": {\"enabled\": true, \"manualLogin\": true, \"note\": \"...\"}, \"codeRef\": {\"branch\": \"...\", \"commit\": \"...\"}, \"envName\": \"...\", \"envResources\": [{\"type\": \"ddl\", \"name\": \"t_xxx 表\", \"howToCreate\": \"手工跑流水线\", \"check\": \"只读探测方式\", \"probe\": {\"kind\": \"cmd\", \"cmd\": [\"mysql\", \"-e\", \"select …\"], \"expect\": \"contains\", \"value\": \"1\"}}]}。envResources 是应用账号权限不够、只能走流水线建的资源（DDL / ES 索引 / Kafka topic…，type 自由字符串可扩展）；**清单里不写「已就绪」** —— 就绪状态以 <FEATURE_DIR>/review/evidence/env-probe.json 的探测结果为准，没探测过一律按未就绪算，报告标「资源未就绪」，受影响用例记「未执行」（逐条写进 skipped-tests.json），不 mock。**probe 是机器可读的探测定义**（cmd 或 http）：跑 `python hooks/env_probe.py --feature <feature>` 就按它逐条只读探测并落 env-probe.json；没写 probe 的资源脚本探不了（会点名），要么补 probe，要么手工查完写进 env-probe.json。",
+  "_测试方案说明": "**本次测试方案**写 <FEATURE_DIR>/review/test-plan.md（不是这个文件）—— 跑之前定下的「测什么 / 判定标准 / 明确不测 / 回归范围 / 阻塞项」。报告 0.4 会指到这份文件；没写就如实写「未提供」。骨架可由 `python hooks/test_plan.py --feature <feature>` 生成（有事实的自动填，要人判断的标 〔待补〕；默认不覆盖人写过的）。",
+  "_未执行用例说明": "**哪些用例没跑、为什么**写 <FEATURE_DIR>/review/evidence/skipped-tests.json：{\"cases\": [{\"name\": \"...\", \"reason\": \"...\", \"blockedBy\": [\"env:ddl:<资源名>\"]}], \"blockedClasses\": {\"unitTest\": {\"reason\": \"...\", \"blockedBy\": [\"env:ddl:<资源名>\"]}}}。blockedClasses 的键是**证据类别名**（compile / unitTest / e2eTest / runtimeCheck / abCompare / browserTest）；**门禁类别必须带 blockedBy**（env:<类型>:<资源名> 指回 test-targets.json 的 envResources，门禁会核对资源确实未就绪；或 code:missing-writer / code:missing-data-template / code:dependency-failed / code:budget-exceeded 写清代码缺口或编排原因），只写 reason 不算正当未执行；abCompare / browserTest 不是门禁必需类，写清 reason 就行。**浏览器用例没跑成**，原因写进 <FEATURE_DIR>/review/browser-cases.json 那条用例的 ``reason``（标「未执行」时必填）—— 报告会把它收进 3.5「未做场景与原因」；只写一个状态词，前置检查会点名。",
+  "_自检说明": "**收工前先自检**：`python hooks/evidence_check.py --feature <feature>` —— 四类确定性检查（浏览器产物字段、未执行用例的豁免依据、证据齐不齐、总结数字对账）以及代码后验证（质量底线、新鲜验证、测试有效性、运行时检查），结果落 <FEATURE_DIR>/review/selfcheck.json。**只报事实、不改证据**。",
+  "_浏览器端到端说明": "**浏览器端到端测试用宿主 agent 的内置浏览器跑**，遇登录由**用户手动完成**。产物放 <FEATURE_DIR>/review/evidence/browser-test.json，把手动步骤写进 manualSteps —— 报告里会写明这一步是人做的，插件**不碰凭据**。这不是门禁必需类：没跑就写「未执行」，不算缺证据；目标工程没有 UI 的话可以在 hiddenEvidence 里整类声明不适用。**跑之前先探测宿主有没有脚本回放工具**（脚本模式是默认路径），结论写进 <FEATURE_DIR>/review/evidence/browser-mode.json（``mode`` / ``recordingTools`` / ``probe`` / ``probeResult``）；走逐步模式而没写这份记录，前置检查会点名。",
+  "_浏览器用例截图说明": "**每条用例的截图要写清要完成的页面**（报告的 0.6 逐条列出来）：`page` = **要完成的页面**（路径或 URL），`shot` = 截图（相对 review/evidence/ 的路径）。旧格式的 `evidence` 字段仍然认（当截图路径用）。**遮挡不用写进产物** —— 弹窗 / 遮罩层 / 悬浮提示 / cookie 横幅 / 骨架屏 / 开发者工具面板压着页面，**都要在截图时避开**：能关的先关，关不掉的换个画面，实在避不开就别拿这张当证据。插件没有视觉能力、报告里也没有「遮挡」这一栏 —— **画面干不干净是你截图时保证的**。插件自己会查的是确定性事实：文件存在、可解码、尺寸正常。",
+
+  "hiddenEvidence": [],
+
+  "acceptance": [],
+  "_acceptance示例": [
+    {"id": "FR1-1", "status": "通过", "evidence": "UNIT_TEST_REPORT.md · UT-01"},
+    {"id": "FR1-2", "status": "未执行", "evidence": "", "reason": "依赖的数据在共享 dev ClickHouse 里查不到，也无写权限（本轮未造）"}
+  ],
+  "_acceptance说明": "**``reason`` 是可选的** —— 写它，报告 3.5 那张「验收标准没场景证据」的表就会逐条给出本轮未覆盖的原因；不写就写「本轮未安排端到端覆盖」（**不编原因**）。**``status`` 只认三个词**：通过 / 未通过 / 待人工确认（写别的词一律按「待人工确认」处理）。**``input`` / ``expected`` / ``actual`` 是可选的** —— 填了才会出现在报告 2.2「数据处理逻辑验证」那张「输入 → 预期 → 实际」表里，不填那格写「未提供」。",
+  "_acceptance来源说明": "**优先写 `review/evidence/acceptance.json`**（插件自动收编，与其它证据产物同目录）—— 那份是宿主 agent 按「事实底稿」写的逐条判定，**结论与测试证据矛盾时会被降级并点名**（写了「通过」却没有关联到任何通过的用例 → 降级为「待人工确认」）。写在这里（delivery.json）的是**人工补写**，插件不替人改结论，但同样会清洗不存在的证据文件名。",
+
+  "_scenarios说明": "业务场景验证（CH 03）—— 插件没有 UI 自动化采集通道，没写就是「未覆盖」。steps / expected / actual / evidence 都能省，省了的字段在报告里写「—」。",
+  "scenarios": [],
+  "_scenarios示例": [
+    {
+      "name": "人员分页查询",
+      "steps": "1. 打开人员列表\n2. 传 pageNo=2",
+      "expected": "返回第二页 10 条",
+      "actual": "返回第二页 10 条",
+      "evidence": "review/evidence/screenshots/list-p2.png"
+    }
+  ],
+
+  "_traceability说明": "需求与代码双向追溯（CH 04）—— 映射表走 `review/evidence/traceability.json`（插件自动收编）；**``code`` 必须是仓库里真实存在的路径**，插件会逐条核对，对不上的剔除并在 4.1 点名。requirement / code / evidence / note 都能省（code 不能省）。",
+  "traceability": [],
+  "_traceability示例": [
+    {"requirement": "FR1-1", "code": "src/main/java/PersonController.java:42", "evidence": "UT-01", "note": ""}
+  ],
+
+  "independentReview": {},
+  "qualityFloor": {},
+  "freshVerification": {},
+  "testEffectiveness": {},
+  "runtimeCheck": {},
+  "autoRun": {},
+  "performanceBaseline": {},
+  "securityScan": {},
+  "boundaryTestPlan": {},
+  "copyFiles": {},
+  "releaseRecord": {},
+  "observabilityCheck": {},
+  "nextActions": {},
+  "compile": {},
+  "unitTest": {},
+  "e2eTest": {},
+  "browserTest": {},
+  "coverage": {},
+  "performance": {},
+  "integration": {},
+  "verification": {},
+
+  "_证据示例": {
+    "independentReview": {"status": "PASS", "evidence": "REQUIREMENTS_EVAL.md"},
+    "qualityFloor": {"status": "通过", "evidence": "review/evidence/quality-floor.json"},
+    "freshVerification": {"status": "通过", "evidence": "review/evidence/verification.json"},
+    "testEffectiveness": {"status": "通过", "evidence": "review/evidence/test-effectiveness.json"},
+    "runtimeCheck": {"status": "通过", "evidence": "review/evidence/runtime-check.json"},
+    "compile": {"status": "通过", "evidence": "build.log"},
+    "unitTest": {"status": "24 通过 / 0 失败 / 0 跳过", "evidence": "UNIT_TEST_REPORT.md、test-output.log"},
+    "e2eTest": {"status": "6 通过 / 0 失败 / 0 跳过", "evidence": "E2E_REPORT.md、e2e-run.log"},
+    "browserTest": {"status": "3 通过 / 0 失败 / 0 跳过", "evidence": "review/evidence/browser-test.json", "manualSteps": ["登录（用户在宿主内置浏览器里手动完成）"]},
+    "coverage": {"status": "变更行覆盖率 87%", "evidence": "coverage-report"},
+    "performance": {"status": "未执行", "evidence": "本次不做生产吞吐与并发容量的结论"},
+    "integration": {"status": "未执行", "evidence": "本次使用模拟服务，未做真实环境联调"},
+    "verification": {"status": "verify_done", "evidence": "VERIFY_REPORT.md"}
+  },
+
+  "environment": "",
+  "_environment说明": "验证环境，字符串或 {\"text\": \"...\"} 都可以。",
+
+  "knowledge": {},
+  "_knowledge说明": "拟沉淀的规则与口径，形如 {\"text\": \"...\"}；只进报告元信息，不进正文。",
+
+  "_signoff说明": "人工审查签署位 —— 不进正文，只留在 AI_DELIVERY_REPORT.json 的 override 里。",
+  "signoff": {}
+}

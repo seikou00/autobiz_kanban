@@ -252,7 +252,8 @@ class BoardConfigInvariantsTest(unittest.TestCase):
         transitions = config["workflow"]["transitions"]
         transition_ids = {transition["id"] for transition in transitions}
         self.assertEqual(
-            {"prd-to-specs", "specs-to-design", "design-to-plan", "plan-to-code", "code-to-cicd", "cicd-to-archive"},
+            {"prd-to-specs", "specs-to-design", "design-to-plan", "plan-to-code",
+             "code-to-test", "test-to-cicd", "cicd-to-archive"},
             transition_ids,
         )
 

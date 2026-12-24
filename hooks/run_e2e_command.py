@@ -11,6 +11,7 @@ import re
 import shutil
 import subprocess
 import sys
+import time
 import uuid
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -258,6 +259,89 @@ def _resolve_command_cwd(code_workspace: Path, cwd: Optional[str]) -> Tuple[Path
             "cwd 不存在：{}。修复：传入被测仓库内的现有目录。".format(resolved)
         )
     return root, resolved
+
+
+#: 单条 E2E 用例的默认超时（秒）。原来 900s —— 一条卡死的用例足以吃掉整轮预算；
+#: 从 180s 调到 300s：完整业务链路（登录态 + 多步筛选 + 断言 + 截图）180s 经常不够。
+#: 需要更久的用例用 ``--timeout`` 显式覆盖。
+DEFAULT_E2E_TIMEOUT = 300
+#: E2E 阶段总预算（秒）—— 同一 feature 下所有 verdict 运行累计；``0`` 表示不限。
+#: 从 1800s 调到 3600s：数据探索、脚本回放、截图对账与重试常超 30 分钟。
+DEFAULT_E2E_STAGE_BUDGET = 3600
+#: E2E 预算账本（相对 feature_dir）。
+E2E_BUDGET_FILE = "e2e-budget.json"
+
+
+def _e2e_budget_seconds(explicit: Optional[int] = None) -> int:
+    """阶段预算 —— 显式参数 > 环境变量 ``AUTOBIZ_E2E_BUDGET_SECONDS`` > 默认。"""
+    if explicit is not None:
+        return max(0, int(explicit))
+    raw = os.environ.get("AUTOBIZ_E2E_BUDGET_SECONDS")
+    if raw is not None and raw.strip():
+        try:
+            return max(0, int(raw.strip()))
+        except ValueError:
+            pass
+    return DEFAULT_E2E_STAGE_BUDGET
+
+
+def _budget_path(feature_dir: Path) -> Path:
+    return feature_dir / "review" / "evidence" / E2E_BUDGET_FILE
+
+
+def _load_budget_record(feature_dir: Path, budget_seconds: Optional[int]) -> Dict[str, Any]:
+    path = _budget_path(feature_dir)
+    raw: Dict[str, Any] = {}
+    try:
+        raw = load_json_object(path, "E2E budget") if path.is_file() else {}
+    except Exception:
+        raw = {}
+    budget = _e2e_budget_seconds(budget_seconds)
+    if budget <= 0:
+        stored_budget = raw.get("budgetSeconds")
+        budget = int(stored_budget) if isinstance(stored_budget, (int, float)) and stored_budget > 0 else 0
+    elapsed = raw.get("elapsedSeconds")
+    elapsed = float(elapsed) if isinstance(elapsed, (int, float)) and elapsed > 0 else 0.0
+    return {
+        "schemaVersion": 1,
+        "budgetSeconds": budget,
+        "elapsedSeconds": round(elapsed, 3),
+        "remainingSeconds": None if budget <= 0 else max(0.0, budget - elapsed),
+        "runs": raw.get("runs") if isinstance(raw.get("runs"), list) else [],
+    }
+
+
+def _save_budget_record(feature_dir: Path, record: Dict[str, Any]) -> None:
+    payload = dict(record)
+    payload["updatedAt"] = utc_now()
+    try:
+        target = _budget_path(feature_dir)
+        target.parent.mkdir(parents=True, exist_ok=True)
+        atomic_write_json(target, payload)
+    except Exception:
+        pass
+
+
+def _record_budget_usage(
+    feature_dir: Path,
+    budget_seconds: Optional[int],
+    elapsed_delta: Optional[float] = None,
+    exhausted_note: str = "",
+) -> Dict[str, Any]:
+    """读-改-写预算账本（文件锁内），返回最新记录。"""
+    with FileLock(feature_dir / DIAGNOSTICS_DIR / "e2e-budget.lock"):
+        record = _load_budget_record(feature_dir, budget_seconds)
+        if elapsed_delta is not None and elapsed_delta > 0:
+            record["elapsedSeconds"] = round(record["elapsedSeconds"] + float(elapsed_delta), 3)
+            record["runs"].append({"elapsedSeconds": round(float(elapsed_delta), 3), "at": utc_now()})
+            record["runs"] = record["runs"][-50:]
+        if record["budgetSeconds"] > 0:
+            record["remainingSeconds"] = max(0.0, record["budgetSeconds"] - record["elapsedSeconds"])
+        if exhausted_note:
+            record["exhaustedAt"] = utc_now()
+            record["exhaustedNote"] = exhausted_note
+        _save_budget_record(feature_dir, record)
+    return record
 
 
 def _run(argv: Sequence[str], cwd: Path, timeout: int, env: Optional[Dict[str, str]] = None) -> Tuple[int, str, str, bool]:
@@ -910,7 +994,8 @@ def execute_e2e_command(
     entry_url: Optional[str] = None,
     auth_status: str = "not_required",
     browser_annotation: Optional[str] = None,
-    timeout: int = 900,
+    timeout: int = DEFAULT_E2E_TIMEOUT,
+    stage_budget: Optional[int] = None,
 ) -> Dict[str, Any]:
     if not isinstance(timeout, int) or timeout <= 0:
         raise E2ECommandError("timeout 必须为正整数。修复：传入正秒数。")
@@ -925,6 +1010,21 @@ def execute_e2e_command(
     artifact_workspace = resolve_workspace(workspace)
     resolved_feature = resolve_feature(feature)
     feature_dir = _feature_dir(artifact_workspace, resolved_feature)
+    budget = _load_budget_record(feature_dir, stage_budget)
+    if budget["budgetSeconds"] > 0 and budget["remainingSeconds"] is not None and budget["remainingSeconds"] <= 0:
+        _record_budget_usage(
+            feature_dir, stage_budget, exhausted_note="E2E_STAGE_BUDGET_EXHAUSTED: case={}".format(case_id)
+        )
+        raise E2ECommandError(
+            "E2E_STAGE_BUDGET_EXHAUSTED: E2E 阶段预算已耗尽（已耗时 {:.0f}s / 预算 {:.0f}s）。"
+            "修复：停止执行剩余 E2E 用例，把未跑用例写入 skipped-tests.json 并如实报告未完成原因；"
+            "确需继续时显式提高 --stage-budget / AUTOBIZ_E2E_BUDGET_SECONDS。".format(
+                budget["elapsedSeconds"], budget["budgetSeconds"]
+            )
+        )
+    effective_timeout = int(timeout)
+    if budget["budgetSeconds"] > 0 and budget["remainingSeconds"] is not None:
+        effective_timeout = max(1, int(min(effective_timeout, budget["remainingSeconds"])))
     _, current, case = _read_result_context(feature_dir, case_id)
     if case.get("taskId") != task_id or list(case.get("specRefs", [])) != list(spec_refs):
         raise E2ECommandError(
@@ -979,9 +1079,11 @@ def execute_e2e_command(
     from hooks.e2e_reuse import capture_binding, binding_matches
     reuse_before = capture_binding(feature_dir, code_root, case, entry_url=entry_url, auth_status=auth_status)
     started_at = utc_now()
+    run_started = time.monotonic()
     process_code, stdout, stderr, process_blocked = _run(
-        command_argv, command_cwd, timeout, env=child_env
+        command_argv, command_cwd, effective_timeout, env=child_env
     )
+    _record_budget_usage(feature_dir, stage_budget, time.monotonic() - run_started)
     finished_at = utc_now()
     report: Dict[str, Any] = {}
     report_errors: List[str] = []
@@ -1210,7 +1312,9 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
     run.add_argument("--entry-url")
     run.add_argument("--auth-status", default="not_required")
     run.add_argument("--browser-annotation")
-    run.add_argument("--timeout", type=int, default=900)
+    run.add_argument("--timeout", type=int, default=DEFAULT_E2E_TIMEOUT)
+    run.add_argument("--stage-budget", type=int, default=None,
+                     help="E2E 阶段总预算秒数（0=不限；默认取 AUTOBIZ_E2E_BUDGET_SECONDS 或 3600）")
     run.add_argument("--argv-json")
     run.add_argument("command_argv", nargs=argparse.REMAINDER)
 
@@ -1254,6 +1358,7 @@ def main(argv: Optional[Sequence[str]] = None) -> int:
                 auth_status=args.auth_status,
                 browser_annotation=args.browser_annotation,
                 timeout=args.timeout,
+                stage_budget=args.stage_budget,
             )
     except (E2ECommandError, ValueError) as exc:
         print("run_e2e_command_failed: {}".format(exc), file=sys.stderr)

@@ -230,6 +230,17 @@ def _normalize_record(
         # whose producer is absent are dropped by the compiler instead.
     if workflow_skipped:
         record["workflowSkippedNodes"] = list(workflow_skipped)
+    # 跳过原因（Test 节点「为什么没做」）：与跳过节点一起保留，
+    # 否则后续任何一次 checkpoint 更新都会把原因冲掉，报告只能写「未做」。
+    raw_skip_reasons = raw_record.get("workflowSkipReasons")
+    if isinstance(raw_skip_reasons, dict):
+        skip_reasons = {
+            str(node_id): str(reason).strip()
+            for node_id, reason in raw_skip_reasons.items()
+            if str(reason).strip()
+        }
+        if skip_reasons:
+            record["workflowSkipReasons"] = skip_reasons
     if workflow_template == LITE_WORKFLOW_TEMPLATE and "litePlanSha256" in raw_record:
         digest = raw_record["litePlanSha256"]
         if not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest):

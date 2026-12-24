@@ -1,0 +1,8 @@
+# 复现脚本每次运行都会重建的工作区（不是产物，不进版本库）
+_repro_workspace/
+_repro_runtime/
+_repro_profile/
+
+# 诊断期的临时脚本与备份（下划线开头的一律不进版本库）
+_*.py
+_*.txt

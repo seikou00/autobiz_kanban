@@ -206,7 +206,19 @@ def resolve_route(workspace: Path, feature: str) -> tuple[dict, int]:
     workflow_skipped = normalize_workflow_skipped_nodes(record.get("workflowSkippedNodes"))
     try:
         skip_policy = configured_skip_policy(read_json(BOARD_CONFIG_PATH))
-        skippable = skippable_node_ids(list(nodes), checkpoint, locked_nodes=skip_policy["lockedNodes"])
+        required_nodes = ()
+        try:
+            from board_core.review import testselection
+            feature_dir = workspace / ".autobizdevops" / "features" / feature
+            required_nodes = tuple(testselection.required_nodes(
+                testselection.read(str(feature_dir))))
+        except Exception:
+            required_nodes = ()
+        skippable = skippable_node_ids(
+            list(nodes), checkpoint,
+            locked_nodes=skip_policy["lockedNodes"],
+            required_nodes=required_nodes,
+        )
     except WorkflowCompileError:
         skippable = []
     lite = workflow_template == LITE_WORKFLOW_TEMPLATE

@@ -1,23 +1,27 @@
 ---
 name: autobizdevops
-description: 完成项目研发的全流程，按 biz / dev / ops 三个可独立起步的阶段组织
-version: v1.1.08311
+description: 完成项目研发的全流程，按 biz / dev / test / ops 四个可独立起步的阶段组织
+version: v1.4.0
 ---
 
 # 核心工作原则
 
-- 根工作目录总入口，分为 `biz`、`dev`、`ops` 三个阶段。用户请求完整链路时，`biz -> dev -> ops` 按状态自动续跑，不因内部阶段切换反复确认；仅在存在关键歧义、真实方案取舍、外部授权或不可逆操作时暂停。用户明确只请求某个阶段时，完成该阶段后直接汇报，不追问是否继续。
+- 根工作目录总入口，分为 `biz`、`dev`、`test`、`ops` 四个阶段。用户请求完整链路时，`biz -> dev -> test -> ops` 按状态自动续跑，不因内部阶段切换反复确认；仅在存在关键歧义、真实方案取舍、外部授权或不可逆操作时暂停。用户明确只请求某个阶段时，完成该阶段后直接汇报，不追问是否继续。
 - Specs、Design、Plan 默认在主会话执行，局部问题定向查证；只有范围明确且有独立检索价值时才使用 `Explore-autodev`。Design 独立审查用于用户要求或高风险变更；Plan 保留一次聚焦的语义回检，修复后按影响范围复核；Code 按固定 Workflow 执行。
 - 所有阶段启动 Python 脚本时统一使用 `python -X utf8 <script.py>`；它等效于设置 `PYTHONUTF8=1`，并兼容 Windows、macOS 与 Linux。不得裸运行 `python <script.py>`，也不得只依赖 `PYTHONIOENCODING`。
+- **命令一条一条跑**：不要用 `cd <目录> && <命令>` 把多条命令拼成一条，也不要随手接管道或 `2>&1`。宿主会直接拒掉这种复合写法（`Command forbidden: unsupported or dynamic shell syntax`），被拒后改成单命令形态重跑，不要重试原命令。脚本路径写绝对路径（`"<插件根目录>/hooks/xxx.py"`）。详见 `<插件根目录>/skills/references/command-execution.md`。
+- **节点完成必须交总结**：每个节点推进到"完成"checkpoint 后，把这一节写到 `<FEATURE_DIR>/summaries/<节点 id>.json`（形状与口径见 `SUMMARY-CONTRACT.md`）；`update_checkpoint.py` 的返回里带 `summaryRequired`，写着欠哪一节、文件在哪、写成什么样。收工时 `hooks/stop_summary_gate.py` 会拦下缺总结的一轮 —— 别把这当提示，它是门禁。
 
 ## 目录结构与路径约定
+
+路径约定：`<插件根目录>` 与 `<特性名>` 都是**占位符**，执行前要换成**字面值** —— `<插件根目录>` 换成插件的**字面绝对路径**（正斜杠，本文件所在目录的上两级就是插件根），`<特性名>` 换成当前 feature 名。**不要用环境变量**（`$PLUGIN_ROOT` / `$env:PLUGIN_ROOT` / `$FEATURE_ID`）：宿主会拒掉含环境变量展开的命令，实测报错 `Command forbidden: unsupported or dynamic shell syntax`。
 
 ### 本仓库目录功能速览
 
 | 目录 | 用途                                                                        |
 |------|---------------------------------------------------------------------------|
 | `autobiz/` | Biz 阶段技能集合。存放需求澄清、PRD 生成等                                                 |
-| `autodev/` | Dev 阶段技能集合。存放计划、编码、单测、评审、验证、E2E 等                                         |
+| `autodev/` | Dev / Test 阶段技能集合。存放计划、编码、评审、单测、验证、E2E、测试验证等                             |  
 | `autoops/` | Ops 阶段技能集合。当前含 CI/CD 流水线相关技能和归档技能。                                        |
 | `templates/` | 标准产物模板。当前产物模板分布在各阶段 skill 内，供 Biz / Dev 阶段生成 `PRD.md`、`proposal.md`、`specs/**/*.md`、`design.md`、`PLAN.md` 时读取。 |
 
@@ -28,7 +32,7 @@ version: v1.1.08311
 
 任何技能准备使用 `request_user_input` 前，必须先读取并遵循 `${pluginPath}/skills/references/ask-user-question.md`。业务技能中定义的问题和选项继续有效；阶段门只有在符合共享协议的必要提问条件时才生效。工具字段、问题数量、Other 处理、自动继续和文本降级方式以该共享协议为准。
 
-以下三个为 `autobizdevops` 阶段流程的直接入口。所有 Biz / Dev / Ops 阶段工作均应通过这些统一入口进入，各阶段内部子技能由对应入口按 checkpoint 路由，不允许跳过前置准入直接调用子技能。
+以下为 `autobizdevops` 阶段流程的直接入口。所有 Biz / Dev / Test / Ops 阶段工作均应通过这些统一入口进入，各阶段内部子技能由对应入口按 checkpoint 路由，不允许跳过前置准入直接调用子技能。
 
 横切回退使用独立技能 `/autobizdevops-rollback`，其全部状态、产物清理、Code 执行态重置和可选源码恢复逻辑集中在 `hooks/rollback_stage.py`；不要在其他 workflow stage 中复制回退逻辑。
 
@@ -41,12 +45,17 @@ version: v1.1.08311
 |---------------------|------------|-------------------------------------|
 | autobiz             | `/autobiz` | `autobiz/SKILL.md`                  |
 | autodev             | `/autodev` | `autodev/SKILL.md`                  |
+| test（Test 节点链）   | 按节点：`/autodev-test-prepare` → `/autodev-test-runtime` → `/autodev-test-e2e`（可选）→ `/autodev-test-review`（可选）→ `/autodev-test-verify` | `autodev/autodev-test-prepare/SKILL.md`、`autodev-test-runtime/SKILL.md`、`autodev-test-e2e/SKILL.md`、`autodev-test-review/SKILL.md`、`autodev-test-verify/SKILL.md` |  
 | autoops             | `/autoops` | `autoops/SKILL.md`                  |
+
+> `/autodev-test` 已降级为**手动一次跑完整 Test** 的总控与文档索引（保留用于旧习惯/旧测试）；看板与托管流程按当前 Test 节点直接进入对应节点技能，不经过它。  
 
 
 ### Checkpoint 路由映射
 
 完成前置准入后，根入口必须先读取 State 快照，再调用 `resolve_next_skill.py --json`。完整版由 `/autobiz`、`/autodev`、`/autoops` 继续路由。`lite-v1` 直接按 `nextAction.slashSkill` 调用两个 Lite 技能及原有 Ops 技能。
+
+**Test 阶段**按 `resolve_next_skill.py --json` 的 `nextAction.slashSkill`（当前节点技能；节点完成态看 `recommendedNextSkill`）直接进入对应 Test 节点技能（`/autodev-test-prepare`、`/autodev-test-runtime`、`/autodev-test-e2e`、`/autodev-test-review`、`/autodev-test-verify`），不得直接跳入阶段内部子技能；`/autodev-test` 仅是手动整段总控，看板/托管流程不得再选它。
 
 ### State 快照读取
 
@@ -75,7 +84,8 @@ python -X utf8 "${pluginPath}/hooks/resolve_next_skill.py" --json
 - `workflowTemplate` 为 `lite-v1` 时，以 `nextAction.slashSkill` 为准。完成归档后只汇报状态。若提示归档待完成，调用 `/autoops-archive` 按原迭代继续移动产物。
 - 其他模板的 `currentNodeId` 所属 group 为 `Biz` 时，进入 `/autobiz`。
 - `currentNodeId` 所属 group 为 `Dev`，或 `checkpoint` 为 `prd_done` 且脚本返回 Dev profile 选择时，进入 `/autodev`。
-- `currentNodeId` 所属 group 为 `Ops`，或 `checkpoint` 为 `code_done` / `cicd_done` 时，进入 `/autoops`。
+- `currentNodeId` 所属 group 为 `Test`，或 `checkpoint` 为 `code_done` 时，进入脚本给出的 Test 节点技能：节点内用 `nextAction.slashSkill`，节点完成态用 `recommendedNextSkill`（起点 `code_done` → `/autodev-test-prepare`，随后依次为 `/autodev-test-runtime`、`/autodev-test-e2e`（可选）、`/autodev-test-review`（可选）、`/autodev-test-verify`）；不要进入旧总控 `/autodev-test`。  
+- `currentNodeId` 所属 group 为 `Ops`，或 `checkpoint` 为 `test_done` / `cicd_done` 时，进入 `/autoops`。  
 - `ok: false`、checkpoint 为空/未知，或无法唯一确定当前 Feature 时，必须停止并提示用户选择或修复状态。
 
 ### Checkpoint 更新命令

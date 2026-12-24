@@ -25,6 +25,7 @@ from common import (
     task_count,
     task_statuses,
     validate_required_files,
+    warn,
 )
 from board_core.contracts import (  # noqa: E402
     BoardConfigError,
@@ -2827,6 +2828,444 @@ def validate_lite_delivery_contract(ctx: HookContext) -> int:
     return 0
 
 
+# ── 测试验证节点（dev.test）──────────────────────────────────────────────
+#
+# **dev.test 原来 `validators: []`、两个输出都非必需** —— 于是"跳过测试"
+# 与"测试通过"在状态机里长得一模一样：都只是把 checkpoint 推到 test_done。
+# 下面两个校验器把这两件事分开，判定口径与报告侧对齐
+# （``board_core/review/evcheck.check_fresh_verification`` 只有 ``outcome=pass``
+# 才认这份新鲜验证），避免出现"节点绿了、报告说没验证"的分裂。
+
+#: verification.json 的 outcome 闭集 —— 与 ``board_core/review/evidence._outcome_section``
+#: 同一份枚举，多一个值就说明写产物的一方和读产物的一方已经走岔了。
+TEST_VERIFICATION_OUTCOMES = (
+    "pass", "fail", "incomplete", "pending", "planned", "partial", "blocked")
+
+#: 只有这一档才算"验证成立"。
+TEST_VERIFICATION_PASS = "pass"
+
+#: 「本项目不适用」声明里**能被认下来的证据类别**（白名单）。
+#:
+#: **不是万能逃生口** —— 声明的类别不在这个名单里，就不作为豁免依据。
+#: 否则 ``{"classes": ["随便一个词"], "reason": "..."}`` 就能让一份空的
+#: verification.json 跳过命令证据校验。名单按**本节点关心的证据类别**定：
+#: 新鲜验证 / 单测 / 编译 / E2E / 浏览器端到端 / 版本回归测试。
+#:
+#: 老文件里写这些类别的声明**照旧认**（向后兼容）；只有名单外的类别
+#: 才不再作为豁免依据。
+TEST_NOT_APPLICABLE_CLASSES = (
+    "freshVerification", "unitTest", "compile",
+    "e2eTest", "browserTest", "abCompare",
+)
+
+#: 工作区指纹的形状 —— sha256 十六进制（``postverify.workspace_fingerprint``）。
+_FINGERPRINT_RE = re.compile(r"^[0-9a-f]{64}$", re.IGNORECASE)
+
+
+def _read_json_file(path: Path):
+    """读 JSON 文件；读不到 / 解析失败返回 ``None``（不编内容）。"""
+    try:
+        return json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return None
+
+
+def _normalize_command(text) -> str:
+    """命令文本归一 —— 只比"是不是同一条命令"，不比排版。"""
+    if not isinstance(text, str):
+        return ""
+    return " ".join(text.split())
+
+
+def _repo_root_candidates(ctx: HookContext) -> list[Path]:
+    """本次验证对应的**代码仓库根**候选（按可信度排序）。
+
+    两个来源：各节总结里记的 ``repoRoot``（验证产物就是拿它算的指纹），
+    以及 ``review/test-targets.json`` 的 ``backend.path``。
+
+    **认不出来就返回空列表** —— 调用方据此把核对降级为警告，不误杀。
+    """
+    roots: list[Path] = []
+
+    def add(value) -> None:
+        if not isinstance(value, str) or not value.strip():
+            return
+        path = Path(value.strip())
+        try:
+            if path.is_dir() and path not in roots:
+                roots.append(path)
+        except OSError:
+            return
+
+    summaries = ctx.feature_dir / "summaries"
+    if summaries.is_dir():
+        for path in sorted(summaries.glob("*.json")):
+            payload = _read_json_file(path)
+            if not isinstance(payload, dict):
+                continue
+            body = payload.get("section")
+            if not isinstance(body, dict):
+                body = payload
+            add(body.get("repoRoot"))
+    targets = _read_json_file(ctx.file("review/test-targets.json"))
+    if isinstance(targets, dict):
+        backend = targets.get("backend")
+        if isinstance(backend, dict):
+            add(backend.get("path"))
+    return roots
+
+
+def _current_code_fingerprints(ctx: HookContext) -> dict:
+    """当前工作区指纹 → ``{仓库根: 指纹}``。
+
+    指纹算法与写产物那一方**完全一致**（``postverify.workspace_fingerprint``）——
+    两边算法不同就永远对不上，比出来的结论没有意义。
+    """
+    try:
+        from board_core.review import postverify
+    except Exception:
+        return {}
+    result = {}
+    for root in _repo_root_candidates(ctx):
+        try:
+            result[str(root)] = postverify.workspace_fingerprint(str(root))
+        except Exception:
+            continue
+    return result
+
+
+def _check_verification_fingerprint(ctx: HookContext, data: dict) -> int:
+    """``verification.json`` 记录的代码指纹 ↔ 当前工作区指纹。
+
+    **只验形状不看来源，空壳就能混过去** —— 手写一份
+    ``{"outcome": "pass"}`` 形状完全合法，但它什么也没证明。这里把产物里
+    记录的 ``codeFingerprint`` 与当前工作区指纹对一次：对不上说明
+    **验证之后代码又动了**，旧证据不能代表当前代码。
+
+    **拿不到指纹 / 认不出仓库根时降级为警告** —— 环境差异不该误杀正常流程，
+    但原因里要写明"无法核对指纹"，不能让人以为核对过了。
+    """
+    name = "review/evidence/verification.json"
+    recorded = data.get("codeFingerprint")
+    if not isinstance(recorded, str) or not _FINGERPRINT_RE.match(recorded.strip()):
+        warn(ctx, "test_verification_fingerprint_missing",
+             f" item={name} —— 无法核对指纹：产物里没有可用的 codeFingerprint")
+        return 0
+    fingerprints = _current_code_fingerprints(ctx)
+    if not fingerprints:
+        warn(ctx, "test_verification_fingerprint_unavailable",
+             f" item={name} —— 无法核对指纹：认不出代码仓库根")
+        return 0
+    wanted = recorded.strip().lower()
+    if wanted in {value.strip().lower() for value in fingerprints.values()}:
+        return 0
+    return fail_line(
+        ctx,
+        "stale_test_verification_fingerprint",
+        f" item={name} recorded={recorded.strip()[:12]}",
+        target=name,
+        repair=("验证之后代码又变了 —— verification.json 记录的工作区指纹与当前代码"
+                "对不上，旧证据不能代表当前代码：重跑受影响的验证并刷新 "
+                "review/evidence/verification.json（若只是重写了报告/日志文件，"
+                "重新生成一次 verification.json 即可）。"),
+    )
+
+
+def _recorded_run_commands(ctx: HookContext):
+    """本次运行记录（``review/evidence/test-runs.json``）里的命令文本集合。
+
+    读不到 / 一条都没有 → 返回 ``None``，表示**核对不了**（调用方降级为警告）。
+    """
+    payload = _read_json_file(ctx.file("review/evidence/test-runs.json"))
+    if not isinstance(payload, dict):
+        return None
+    commands = set()
+    for phase in ("compile", "tests", "coverage"):
+        group = payload.get(phase)
+        if not isinstance(group, dict):
+            continue
+        for item in group.get("commands") or []:
+            if not isinstance(item, dict):
+                continue
+            text = _normalize_command(item.get("command"))
+            if text:
+                commands.add(text)
+    return commands or None
+
+
+def validate_test_verification_json(ctx: HookContext) -> int:
+    """测试验证证据：必须在、必须能解析、结论必须是"通过"、指纹必须对得上。
+
+    **"没验证"不能算"验证通过"** —— 产物缺失、outcome 是
+    ``incomplete``/``blocked``/``pending`` 时一律拦住并把原因回给 agent，
+    而不是让它把节点推到 test_done 就算交差。
+
+    **光看形状还不够** —— 手写的空壳（``{"outcome": "pass"}``）形状完全合法。
+    这里额外核对产物里记录的**代码指纹**与当前工作区是否一致：验证之后
+    代码又动过，旧证据不能继续代表当前代码。
+    """
+    name = "review/evidence/verification.json"
+    data, failures = load_json_artifact(
+        ctx, name, required=ctx.requires_artifact(name))
+    if data is None:
+        return failures
+    raw_outcome = data.get("outcome")
+    outcome = raw_outcome.strip().lower() if isinstance(raw_outcome, str) else ""
+    if outcome not in TEST_VERIFICATION_OUTCOMES:
+        return failures + fail_line(
+            ctx,
+            "invalid_test_verification_outcome",
+            f" item={name} outcome={raw_outcome!r}",
+            target=name,
+            repair=("按 review/evidence 约定补齐 outcome（%s）后再重跑测试，"
+                    "不要留空或用其它词代替。" % "/".join(TEST_VERIFICATION_OUTCOMES)),
+        )
+    if outcome != TEST_VERIFICATION_PASS:
+        reason = data.get("reason") or data.get("summary") or ""
+        detail = f" item={name} outcome={outcome}"
+        if isinstance(reason, str) and reason.strip():
+            detail += f" reason={reason.strip()}"
+        failures += fail_line(
+            ctx,
+            "non_terminal_test_verification",
+            detail,
+            target=name,
+            repair=("测试未得出通过结论时不能标记测试验证完成："
+                    "重新跑受影响验证并刷新产物；若被环境/认证/路由阻塞，"
+                    "先解决阻塞再重跑，不要用 incomplete/blocked 当通过。"),
+        )
+        return failures
+    failures += _check_verification_fingerprint(ctx, data)
+    return failures
+
+
+def _declared_not_applicable(ctx: HookContext):
+    """``review/evidence/not-applicable.json`` 声明了哪些类别「本项目不适用」。
+
+    返回 ``{"classes": [...], "reason": "..."}``；**声明不成立时返回 ``None``。
+
+    **成立要三样齐**：
+    1. ``classes`` 非空（老写法给字符串也认）；
+    2. ``reason`` 非空 —— 没有原因的"不适用"就是跳过；
+    3. 至少一个类别在 :data:`TEST_NOT_APPLICABLE_CLASSES` 白名单里 ——
+       名单外的类别**不作为豁免依据**（否则随便写个词就能开免检通道）。
+
+    名单外的类别会在调用方那里点成提醒，但**不影响**其它合法类别继续生效。
+    """
+    path = ctx.file("review/evidence/not-applicable.json")
+    if not is_nonempty(path):
+        return None
+    payload = _read_json_file(path)
+    if not isinstance(payload, dict):
+        return None
+    classes = payload.get("classes")
+    if isinstance(classes, str):
+        classes = [classes]
+    if not isinstance(classes, list):
+        return None
+    names = []
+    for item in classes:
+        if isinstance(item, str) and item.strip() and item.strip() not in names:
+            names.append(item.strip())
+    if not names:
+        return None
+    reason = payload.get("reason")
+    if not isinstance(reason, str) or not reason.strip():
+        return None
+    known = [name for name in names if name in TEST_NOT_APPLICABLE_CLASSES]
+    if not known:
+        return None
+    return {"classes": names, "accepted": known, "reason": reason.strip()}
+
+
+def validate_test_evidence_commands(ctx: HookContext) -> int:
+    """证据不能是空壳 —— 声明通过就必须留下真跑过的命令与退出码。
+
+    ``{"outcome": "pass"}`` 这样的空壳文件在报告里会被读成"新鲜验证通过"，
+    但它没证明任何东西。这里要求 ``commands`` 非空、每条都有命令文本和退出码，
+    并且结论为通过时不允许出现非 0 退出码（自相矛盾）。
+
+    **命令还要能在本次运行记录里对上** —— ``review/evidence/test-runs.json``
+    是"这一轮真跑过什么"的留痕；对不上说明命令是补写的，不是跑出来的。
+    读不到运行记录时**降级为提醒**（核对不了就明说核对不了）。
+    """
+    name = "review/evidence/verification.json"
+    data, failures = load_json_artifact(
+        ctx, name, required=ctx.requires_artifact(name))
+    if data is None:
+        return failures
+    commands = data.get("commands")
+    if not isinstance(commands, list) or not commands:
+        # **"本项目这类验证不适用"有正式出口** —— ``not-applicable.json``
+        # 是框架认的不适用声明（``board_core/review/evidence.collect_not_applicable``）。
+        # 写了它、带原因、类别在白名单里，就不拦，只提示；空壳 pass 没有这个出口。
+        declared = _declared_not_applicable(ctx)
+        if declared:
+            unknown = [item for item in declared["classes"]
+                       if item not in declared["accepted"]]
+            if unknown:
+                warn(ctx, "test_not_applicable_unknown_class",
+                     f" item={name} classes={','.join(unknown)}"
+                     " —— 这些类别不在白名单里，不作为豁免依据")
+            info(ctx, "test_evidence_commands_empty_not_applicable",
+                 f" item={name} classes={','.join(declared['accepted'])}")
+            return failures
+        return failures + fail_line(
+            ctx,
+            "test_evidence_commands_empty",
+            f" item={name}",
+            target=name,
+            repair=("在 verification.json 的 commands 里逐条记录本次真正执行过的验证命令"
+                    "（phase / command / exitCode）；没有执行过的命令不要凭空补。"
+                    "整类验证确实不适用时，用 review/evidence/not-applicable.json 声明并写原因。"),
+        )
+    recorded = _recorded_run_commands(ctx)
+    for index, item in enumerate(commands):
+        context = f"commands[{index}]"
+        if not isinstance(item, dict):
+            failures += fail_line(ctx, "invalid_test_evidence_command",
+                                  f" item={name} context={context}")
+            continue
+        command = item.get("command")
+        if not isinstance(command, str) or not command.strip():
+            failures += fail_line(ctx, "test_evidence_command_text_missing",
+                                  f" item={name} context={context}",
+                                  target=name)
+        elif recorded is not None:
+            if _normalize_command(command) not in recorded:
+                failures += fail_line(
+                    ctx,
+                    "test_evidence_command_not_recorded",
+                    f" item={name} context={context} command={command.strip()[:80]}",
+                    target=name,
+                    repair=("这条命令在本次运行记录（review/evidence/test-runs.json）里"
+                            "找不到 —— 补写的命令不算证据：重跑这条命令并刷新产物，"
+                            "或者按实际执行结果改写记录。"),
+                )
+        exit_code = item.get("exitCode")
+        if isinstance(exit_code, bool):
+            exit_code = None
+        elif isinstance(exit_code, str) and exit_code.strip().lstrip("-").isdigit():
+            exit_code = int(exit_code.strip())
+        if not isinstance(exit_code, int):
+            failures += fail_line(ctx, "test_evidence_exit_code_missing",
+                                  f" item={name} context={context}", target=name)
+        elif exit_code != 0 and str(data.get("outcome") or "").strip().lower() == TEST_VERIFICATION_PASS:
+            failures += fail_line(
+                ctx,
+                "test_evidence_pass_with_failed_command",
+                f" item={name} context={context} exitCode={exit_code}",
+                target=name,
+                repair=("outcome=pass 与命令退出码自相矛盾：要么修正退出码，"
+                        "要么把 outcome 改成与实际执行一致的值。"),
+            )
+    if recorded is None:
+        warn(ctx, "test_evidence_commands_not_cross_checked",
+             f" item={name} —— 无法核对命令：读不到 review/evidence/test-runs.json")
+    return failures
+
+
+def validate_evidence_integrity(ctx: HookContext) -> int:
+    if not ctx.requires_artifact("evidence/EVIDENCE.jsonl"):
+        info(ctx, "evidence_not_in_contract_degrade")
+        return 0
+    failures = 0
+    for error in check_integrity(ctx.feature_dir, require_index=True):
+        failures += fail_line(ctx, "invalid_evidence_stream", f" detail={error}")
+    if is_nonempty(plan_json_path(ctx.feature_dir)):
+        for error in check_plan_evidence_refs(ctx.feature_dir):
+            failures += fail_line(ctx, "invalid_evidence_trace", f" detail={error}")
+    return failures
+
+
+def validate_evidence_detail_quality(ctx: HookContext) -> int:
+    evidence_stream = stream_path(ctx.feature_dir)
+    if not is_nonempty(evidence_stream):
+        info(ctx, "evidence_detail_quality_no_stream_degrade")
+        return 0
+
+    try:
+        records = read_records(evidence_stream)
+    except EvidenceStoreError as exc:
+        return fail_line(ctx, "invalid_evidence_stream", f" detail={exc}")
+
+    failures = 0
+    for index, record in enumerate(records, start=1):
+        if "detailVersion" not in record:
+            continue
+        evidence_id = record.get("evidenceId")
+        evidence_label = evidence_id if isinstance(evidence_id, str) and evidence_id.strip() else f"line{index}"
+        for error in validate_detail_fields(record):
+            failures += fail_line(
+                ctx,
+                "invalid_evidence_detail",
+                f" evidence={evidence_label} detail={error}",
+            )
+    return failures
+
+
+def validate_e2e_cases_contract(ctx: HookContext) -> int:
+    """``E2E_TEST_CASES.yaml`` 与运行日志的形状检查。
+
+    与 ``e2e_result_json`` 分工：那个查执行结果的 JSON 结构，这个查用例文件
+    本身——每个用例带得上 E2E/REQ/SCN 三种 ID、声明了执行方式与 UI 需求、
+    并且真有一份运行日志。结果 JSON 合法不代表用例文件写全了。
+    """
+    cases = ctx.file("E2E_TEST_CASES.yaml")
+    log = ctx.file("e2e-run.log")
+
+    if not is_nonempty(cases):
+        if not ctx.requires_artifact("E2E_TEST_CASES.yaml"):
+            info(ctx, "e2e_cases_not_in_contract_degrade")
+            return 0
+        return fail_line(ctx, "missing_e2e_cases")
+
+    failures = 0
+    if not is_nonempty(log):
+        failures += fail_line(ctx, "missing_e2e_run_log")
+
+    cases_text = read_text(cases)
+    if not E2E_ID.search(cases_text):
+        failures += fail_line(ctx, "missing_e2e_case_id")
+    if not REQ_ID.search(cases_text):
+        failures += fail_line(ctx, "missing_e2e_requirement_id")
+    if not SCN_ID.search(cases_text):
+        failures += fail_line(ctx, "missing_e2e_scenario_id")
+    if "execution_mode:" not in cases_text:
+        failures += fail_line(ctx, "missing_e2e_execution_mode")
+    if "ui_required:" not in cases_text:
+        failures += fail_line(ctx, "missing_e2e_ui_required")
+    yaml_case_ids = set(E2E_ID.findall(cases_text))
+    result_path = ctx.file("E2E_RESULT.json")
+    if is_nonempty(result_path):
+        try:
+            result_data = json.loads(result_path.read_text(encoding="utf-8"))
+        except json.JSONDecodeError:
+            result_data = None
+        result_cases = result_data.get("cases") if isinstance(result_data, dict) else None
+        if isinstance(result_cases, list):
+            result_case_ids = {
+                case.get("caseId")
+                for case in result_cases
+                if isinstance(case, dict) and isinstance(case.get("caseId"), str)
+            }
+            missing_in_result = yaml_case_ids - result_case_ids
+            missing_in_yaml = result_case_ids - yaml_case_ids
+            if missing_in_result:
+                failures += fail_line(
+                    ctx,
+                    "e2e_case_ids_missing_in_result",
+                    f" ids={','.join(sorted(missing_in_result))}",
+                )
+            if missing_in_yaml:
+                failures += fail_line(
+                    ctx,
+                    "e2e_case_ids_missing_in_yaml",
+                    f" ids={','.join(sorted(missing_in_yaml))}",
+                )
+    return failures
+
+
 VALIDATORS = {
     "lite_spec_contract": validate_lite_spec_contract,
     "lite_delivery_contract": validate_lite_delivery_contract,
@@ -2849,6 +3288,8 @@ VALIDATORS = {
     "frontend_route_gate": validate_frontend_route_gate,
     "evidence_detail_quality": validate_evidence_detail_quality,
     "code_done_gate": validate_code_done_gate,
+    "test_verification_json": validate_test_verification_json,
+    "test_evidence_commands": validate_test_evidence_commands,
     "evidence_integrity": validate_evidence_integrity,
     "specs_review_verdict": validate_specs_review_verdict,
     "requirements_eval_verdict": validate_requirements_eval_verdict,

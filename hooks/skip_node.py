@@ -21,7 +21,9 @@ if str(ROOT) not in sys.path:
 
 from hooks.paths import get_plugin_output_workspace  # noqa: E402
 from hooks.update_checkpoint import (  # noqa: E402
+    prepare_enable_update,
     prepare_skip_update,
+    write_enable_hook_logs,
     write_result_json,
     write_skip_hook_logs,
 )
@@ -53,8 +55,22 @@ def main(argv: list[str] | None = None) -> int:
         "--skip-node",
         action="append",
         default=[],
-        required=True,
-        help="要跳过的工作流节点 id（如 dev.code）；可重复",
+        help="要跳过的工作流节点 id（如 test.e2e）；可重复",
+    )
+    parser.add_argument(
+        "--enable-node",
+        action="append",
+        default=[],
+        help="重新启用之前跳过、尚未开始的节点 id（如 test.e2e）；可重复",
+    )
+    parser.add_argument(
+        "--reason",
+        dest="reason",
+        default="",
+        help=("跳过原因（会写进 feature 记录的 workflowSkipReasons）。"
+              "跳过 test.review / test.e2e 这类节点必须说清为什么 —— "
+              "没有原因时报告只能写「未做」，读者分不清是主动跳过还是没扫到文件。"
+              "本参数对本次跳过的所有节点生效。"),
     )
     parser.add_argument("--dry-run", action="store_true", help="只校验不写入")
     parser.add_argument(
@@ -71,6 +87,11 @@ def main(argv: list[str] | None = None) -> int:
         help="改为输出人类可读文本（默认 JSON）",
     )
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
+    if bool(args.skip_node) == bool(args.enable_node):
+        print("skip 失败: 必须且只能提供 --skip-node 或 --enable-node 之一", file=sys.stderr)
+        return 0
+    enabling = bool(args.enable_node)
+    target_nodes = args.enable_node if enabling else args.skip_node
 
     try:
         workspace = get_plugin_output_workspace(
@@ -95,11 +116,24 @@ def main(argv: list[str] | None = None) -> int:
         if pause := batch_fix_checkpoint_pause(workspace, feature):
             print(f'batch_fix_paused: {pause["fixId"]}', file=sys.stderr)
             return 1
-        result = prepare_skip_update(
-            workspace=workspace,
-            feature=feature,
-            skip_nodes=args.skip_node,
-        )
+        if enabling:
+            result = prepare_enable_update(
+                workspace=workspace,
+                feature=feature,
+                enable_nodes=args.enable_node,
+            )
+        else:
+            skip_reasons = {}
+            reason_text = str(args.reason or "").strip()
+            if reason_text:
+                for node_id in args.skip_node:
+                    skip_reasons[node_id] = reason_text
+            result = prepare_skip_update(
+                workspace=workspace,
+                feature=feature,
+                skip_nodes=args.skip_node,
+                skip_reasons=skip_reasons or None,
+            )
 
         if args.json:
             write_result_json(
@@ -107,7 +141,8 @@ def main(argv: list[str] | None = None) -> int:
                 feature=feature,
                 checkpoint=result.new_checkpoint or "",
                 dry_run=args.dry_run,
-                skip_nodes=args.skip_node,
+                skip_nodes=None if enabling else args.skip_node,
+                enable_nodes=args.enable_node if enabling else None,
                 errors_as_message=True,
             )
         elif not result.ok:
@@ -116,22 +151,28 @@ def main(argv: list[str] | None = None) -> int:
                 print(f"  - {error}", file=sys.stderr)
         elif args.dry_run:
             print(
-                f"DRY_RUN skip: feature={feature} nodes={','.join(args.skip_node)} "
-                f"checkpoint={result.new_checkpoint}"
+                f"DRY_RUN {'enable' if enabling else 'skip'}: feature={feature} "
+                f"nodes={','.join(target_nodes)} checkpoint={result.new_checkpoint}"
             )
         else:
             print(
-                f"workflow nodes skipped: feature={feature} nodes={','.join(args.skip_node)} "
-                f"checkpoint={result.new_checkpoint}"
+                f"workflow nodes {'enabled' if enabling else 'skipped'}: feature={feature} "
+                f"nodes={','.join(target_nodes)} checkpoint={result.new_checkpoint}"
             )
 
         if not result.ok:
             if not args.dry_run:
-                write_skip_hook_logs(result, workspace=workspace, feature=feature, skip_nodes=args.skip_node)
+                if enabling:
+                    write_enable_hook_logs(result, workspace=workspace, feature=feature, enable_nodes=args.enable_node)
+                else:
+                    write_skip_hook_logs(result, workspace=workspace, feature=feature, skip_nodes=args.skip_node)
             return 0
         if not args.dry_run:
             write_state_records(workspace, result.records)
-            write_skip_hook_logs(result, workspace=workspace, feature=feature, skip_nodes=args.skip_node)
+            if enabling:
+                write_enable_hook_logs(result, workspace=workspace, feature=feature, enable_nodes=args.enable_node)
+            else:
+                write_skip_hook_logs(result, workspace=workspace, feature=feature, skip_nodes=args.skip_node)
         return 0
 
 

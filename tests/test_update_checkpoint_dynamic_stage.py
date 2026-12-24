@@ -144,7 +144,7 @@ class UpdateCheckpointFixedWorkflowTest(unittest.TestCase):
         self.assertEqual(records[self.feature]["checkpoint"], "code_done")
         route, exit_code = resolve_route(self.project, self.feature)
         self.assertEqual(exit_code, 0, route)
-        self.assertEqual(route["recommendedNextSkill"], "autoops-cicd")
+        self.assertEqual(route["recommendedNextSkill"], "autodev-test-prepare")
 
     def test_code_done_respects_the_bound_workflow_status(self) -> None:
         self._enter_code()

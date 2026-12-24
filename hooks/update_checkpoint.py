@@ -45,6 +45,7 @@ from board_core.state_store import (  # noqa: E402
 )
 from board_core.workflow import (  # noqa: E402
     landing_checkpoint_after_skip,
+    validate_enable_request,
     validate_skip_request,
 )
 from board_core.workflow_compiler import (  # noqa: E402
@@ -320,6 +321,7 @@ def prepare_checkpoint_update(
         "workflowTemplate": resolved_template,
         "workflowNodes": (old_record or {}).get("workflowNodes"),
         "workflowSkippedNodes": (old_record or {}).get("workflowSkippedNodes"),
+        "workflowSkipReasons": (old_record or {}).get("workflowSkipReasons"),
     }
     try:
         contracts = load_record_workflow_contracts(ROOT, workflow_record, workspace=workspace)
@@ -452,12 +454,27 @@ def prepare_checkpoint_update(
     )
 
 
+def _feature_review_dir(workspace: Path, feature: str) -> Path:
+    return workspace / ".autobizdevops" / "features" / feature
+
+
+def _required_test_nodes(workspace: Path, feature: str) -> tuple[str, ...]:
+    """当前 feature 的动态必需节点（Test 节点选择 > 预设）。"""
+    try:
+        from board_core.review import testselection
+        selection = testselection.read(str(_feature_review_dir(workspace, feature)))
+        return tuple(testselection.required_nodes(selection))
+    except Exception:
+        return ()
+
+
 def prepare_skip_update(
     *,
     workspace: Path,
     feature: str,
     skip_nodes: list[str],
     updated_at: str | None = None,
+    skip_reasons: dict[str, str] | None = None,
 ) -> CheckpointUpdate:
     """Atomically skip workflow nodes for one feature.
 
@@ -465,6 +482,11 @@ def prepare_skip_update(
     skipped node's postcheck, but still runs the landing skill's precheck under
     the post-skip contracts (inputs dropped by the skip are no longer part of
     the landing contract).
+
+    ``skip_reasons`` → ``{节点 id: 原因}`` 写进 feature 记录的
+    ``workflowSkipReasons``：**跳过 test.review 这类节点必须说清为什么**，
+    否则报告只能写「本次没有真正检视」，读者分不清是「主动跳过」还是
+    「没扫到文件」。
     """
     workspace = workspace.resolve()
     state_path = workspace / STATE_RELATIVE_PATH
@@ -545,6 +567,7 @@ def prepare_skip_update(
         old_checkpoint,
         list(requested_skips),
         locked_nodes=policy["lockedNodes"],
+        required_nodes=_required_test_nodes(workspace, feature),
     )
     if skip_errors:
         return failed(*skip_errors, old_checkpoint=old_checkpoint, profile=profile, decisions=decisions)
@@ -557,6 +580,19 @@ def prepare_skip_update(
         [*(old_record.get("workflowSkippedNodes") or []), *requested_skips]
     )
     new_record["workflowSkippedNodes"] = list(merged_skips)
+    # **跳过原因** —— 与跳过节点一起落在 feature 记录里。
+    reasons = dict(old_record.get("workflowSkipReasons") or {})
+    for node_id, reason in (skip_reasons or {}).items():
+        text = str(reason or "").strip()
+        if text:
+            reasons[str(node_id)] = text
+    for node_id in list(reasons):
+        if node_id not in merged_skips:
+            reasons.pop(node_id, None)
+    if reasons:
+        new_record["workflowSkipReasons"] = reasons
+    else:
+        new_record.pop("workflowSkipReasons", None)
     new_record["checkpoint"] = new_checkpoint
     new_record["updated_at"] = updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
 
@@ -622,6 +658,187 @@ def prepare_skip_update(
         workflow_profile=profile,
         workflow_decisions=decisions,
         raw_records=sync_result.raw_records,
+    )
+
+
+def prepare_enable_update(
+    *,
+    workspace: Path,
+    feature: str,
+    enable_nodes: list[str],
+    updated_at: str | None = None,
+) -> CheckpointUpdate:
+    """Re-enable previously skipped future nodes (removes from workflowSkippedNodes).
+
+    Only nodes after the current node may be re-enabled; completed / current
+    nodes are rejected. Checkpoint does not move.
+    """
+    workspace = workspace.resolve()
+    state_path = workspace / STATE_RELATIVE_PATH
+    state_json_path = workspace / STATE_JSON_RELATIVE_PATH
+    raw_records: dict[str, object] = {}
+
+    def failed(
+        *transition_errors: str,
+        old_checkpoint: str | None = None,
+        new_checkpoint: str | None = None,
+        profile: str = BASE_WORKFLOW_PROFILE,
+        decisions: dict[str, str] | None = None,
+    ) -> CheckpointUpdate:
+        return CheckpointUpdate(
+            ok=False,
+            state_path=state_path,
+            state_json_path=state_json_path,
+            content="",
+            state_json_content="",
+            records={},
+            transition_errors=tuple(transition_errors),
+            lifecycle_errors=(),
+            old_checkpoint=old_checkpoint,
+            new_checkpoint=new_checkpoint,
+            workflow_profile=profile,
+            workflow_decisions=decisions or {},
+            raw_records=raw_records,
+        )
+
+    if not feature.strip():
+        return failed("feature 不能为空")
+    enables = [str(item).strip() for item in (enable_nodes or []) if str(item).strip()]
+    if not enables:
+        return failed("--enable-node 不能为空")
+
+    sync_result = check_or_fix_state_sync(workspace, fix=True)
+    raw_records = sync_result.raw_records
+    if not sync_result.state_exists:
+        return failed(f"state.json 不存在且无法从 STATE.md 迁移: {state_json_path}")
+    if sync_result.errors:
+        return failed(*sync_result.errors)
+    if sync_result.record_errors.get(feature):
+        return failed(*sync_result.record_errors[feature])
+    old_records = sync_result.records
+    old_record = old_records.get(feature)
+    if old_record is None:
+        return failed(f"Feature '{feature}' 不存在，无法重新启用节点")
+
+    old_checkpoint = old_record.get("checkpoint", "")
+    profile = normalize_workflow_profile(old_record.get("workflowProfile", BASE_WORKFLOW_PROFILE))
+    decisions = normalize_workflow_decisions(old_record.get("workflowDecisions", {}))
+    try:
+        old_contracts = load_record_workflow_contracts(ROOT, old_record, workspace=workspace)
+    except BoardConfigError as exc:
+        return failed(
+            f"workflow 配置无法编译: {exc}",
+            old_checkpoint=old_checkpoint, profile=profile, decisions=decisions,
+        )
+    try:
+        policy = configured_skip_policy(load_board_config(ROOT / "board_core" / "board_config.json"))
+    except WorkflowCompileError as exc:
+        return failed(
+            f"skipPolicy 无效: {exc}",
+            old_checkpoint=old_checkpoint, profile=profile, decisions=decisions,
+        )
+    nodes = list(old_contracts.nodes)
+    errors = validate_enable_request(
+        nodes,
+        old_checkpoint,
+        enables,
+        locked_nodes=policy["lockedNodes"],
+        required_nodes=_required_test_nodes(workspace, feature),
+    )
+    if errors:
+        return failed(*errors, old_checkpoint=old_checkpoint, profile=profile, decisions=decisions)
+
+    enable_set = set(enables)
+    old_skips = normalize_workflow_skipped_nodes(old_record.get("workflowSkippedNodes"))
+    remaining = [node_id for node_id in old_skips if node_id not in enable_set]
+    new_record = dict(old_record)
+    new_record["workflowSkippedNodes"] = remaining
+    # 重新启用的节点不再算跳过 —— 它的跳过原因也一并清掉。
+    reasons = dict(old_record.get("workflowSkipReasons") or {})
+    for node_id in list(reasons):
+        if node_id in enable_set or node_id not in remaining:
+            reasons.pop(node_id, None)
+    if reasons:
+        new_record["workflowSkipReasons"] = reasons
+    else:
+        new_record.pop("workflowSkipReasons", None)
+    new_record["updated_at"] = updated_at or datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+
+    try:
+        new_contracts = load_record_workflow_contracts(ROOT, new_record, workspace=workspace)
+    except BoardConfigError as exc:
+        return failed(
+            f"重新启用后的 workflow 配置无法编译: {exc}",
+            old_checkpoint=old_checkpoint, new_checkpoint=old_checkpoint,
+            profile=profile, decisions=decisions,
+        )
+    if old_checkpoint not in new_contracts.known_checkpoints:
+        return failed(
+            f"重新启用后当前 checkpoint 不在流程中: {old_checkpoint or 'empty'}",
+            old_checkpoint=old_checkpoint, new_checkpoint=old_checkpoint,
+            profile=profile, decisions=decisions,
+        )
+    new_record["stage"] = new_contracts.stage_labels.get(old_checkpoint, old_record.get("stage", ""))
+
+    new_records: StateRecords = {slug: dict(record) for slug, record in old_records.items()}
+    new_records[feature] = new_record
+    try:
+        content = render_state_md(new_records, workspace=workspace)
+        state_json_content = state_json_content_from_records_preserving_raw(
+            new_records,
+            raw_records=sync_result.raw_records,
+            workspace=workspace,
+        )
+    except ValueError as exc:
+        return failed(
+            *str(exc).splitlines(),
+            old_checkpoint=old_checkpoint, new_checkpoint=old_checkpoint,
+            profile=profile, decisions=decisions,
+        )
+    return CheckpointUpdate(
+        ok=True,
+        state_path=state_path,
+        state_json_path=state_json_path,
+        content=content,
+        state_json_content=state_json_content,
+        records=new_records,
+        transition_errors=(),
+        lifecycle_errors=(),
+        old_checkpoint=old_checkpoint,
+        new_checkpoint=old_checkpoint,
+        workflow_profile=profile,
+        workflow_decisions=decisions,
+        raw_records=sync_result.raw_records,
+    )
+
+
+def write_enable_hook_logs(
+    result: CheckpointUpdate,
+    *,
+    workspace: Path,
+    feature: str,
+    enable_nodes: list[str],
+) -> None:
+    label = "节点启用"
+    enabled_text = ", ".join(enable_nodes)
+    transition = f"{result.old_checkpoint or 'empty'} -> {result.new_checkpoint or result.old_checkpoint or 'empty'}"
+    errors = list(result.errors)
+    message = (
+        f"enable {enabled_text}: {transition}: {label} 通过"
+        if result.ok
+        else f"enable {enabled_text}: {transition}: " + "\n".join(errors)
+    )
+    append_checkpoint_hook_logs(
+        workspace,
+        [(feature, result.old_checkpoint, result.new_checkpoint or result.old_checkpoint)],
+        event_id="node-enable",
+        label=label,
+        errors=errors,
+        event_status="success" if result.ok else "blocked",
+        exit_code=0 if result.ok else 1,
+        message=message,
+        workflow_profiles={feature: result.workflow_profile},
+        workflow_decisions={feature: result.workflow_decisions or {}},
     )
 
 
@@ -711,6 +928,7 @@ def write_result_json(
     checkpoint: str,
     dry_run: bool,
     skip_nodes: list[str] | None = None,
+    enable_nodes: list[str] | None = None,
     errors_as_message: bool = False,
 ) -> None:
     payload = {
@@ -732,6 +950,8 @@ def write_result_json(
         payload["errors"] = list(result.errors)
     if skip_nodes:
         payload["skip_nodes"] = list(skip_nodes)
+    if enable_nodes:
+        payload["enable_nodes"] = list(enable_nodes)
     print(json.dumps(payload, ensure_ascii=False, indent=2))
 
 
@@ -754,6 +974,12 @@ def main(argv: list[str] | None = None) -> int:
         action="append",
         default=[],
         help="skip a workflow node mid-flight (node id, e.g. dev.code); may be repeated",
+    )
+    parser.add_argument(
+        "--enable-node",
+        action="append",
+        default=[],
+        help="re-enable a previously skipped future node (node id, e.g. test.e2e); may be repeated",
     )
     parser.add_argument("--stage", help="stage column override")
     parser.add_argument(
@@ -778,10 +1004,11 @@ def main(argv: list[str] | None = None) -> int:
     if args.expected_lite_plan_sha256 is not None and args.checkpoint != "lite_plan_done":
         parser.error("--expected-lite-plan-sha256 requires --checkpoint lite_plan_done")
 
-    if bool(args.skip_node) == bool(args.checkpoint):
-        print("checkpoint 更新失败: 必须且只能提供 --checkpoint 或 --skip-node 之一", file=sys.stderr)
+    modes = int(bool(args.skip_node)) + int(bool(args.enable_node)) + int(bool(args.checkpoint))
+    if modes != 1:
+        print("checkpoint 更新失败: 必须且只能提供 --checkpoint、--skip-node 或 --enable-node 之一", file=sys.stderr)
         return 1
-    if args.skip_node and any(
+    if (args.skip_node or args.enable_node) and any(
         [
             args.stage,
             args.owner,
@@ -793,7 +1020,7 @@ def main(argv: list[str] | None = None) -> int:
         ]
     ):
         print(
-            "checkpoint 更新失败: --skip-node 不能与 --stage/--owner/--iteration/"
+            "checkpoint 更新失败: --skip-node/--enable-node 不能与 --stage/--owner/--iteration/"
             "--workflow-profile/--workflow-decision/--allow-create/"
             "--needs-fix-from-checkpoint 同时使用",
             file=sys.stderr,
@@ -863,6 +1090,12 @@ def _update_checkpoint_unlocked(args: argparse.Namespace, workspace: Path, featu
             feature=feature,
             skip_nodes=args.skip_node,
         )
+    elif args.enable_node:
+        result = prepare_enable_update(
+            workspace=workspace,
+            feature=feature,
+            enable_nodes=args.enable_node,
+        )
     else:
         workflow_decision_updates, decision_arg_errors = parse_workflow_decision_args(args.workflow_decision)
         if decision_arg_errors:
@@ -924,6 +1157,7 @@ def _update_checkpoint_unlocked(args: argparse.Namespace, workspace: Path, featu
             checkpoint=requested_checkpoint,
             dry_run=args.dry_run,
             skip_nodes=args.skip_node or None,
+            enable_nodes=args.enable_node or None,
         )
     elif not result.ok:
         print("checkpoint 更新失败:", file=sys.stderr)
@@ -940,12 +1174,19 @@ def _update_checkpoint_unlocked(args: argparse.Namespace, workspace: Path, featu
             f"workflow nodes skipped: feature={feature} nodes={','.join(args.skip_node)} "
             f"checkpoint={result.new_checkpoint}"
         )
+    elif args.enable_node:
+        print(
+            f"workflow nodes enabled: feature={feature} nodes={','.join(args.enable_node)} "
+            f"checkpoint={result.new_checkpoint}"
+        )
     else:
         print(f"checkpoint updated: feature={feature} checkpoint={args.checkpoint}")
 
     def _write_logs() -> None:
         if args.skip_node:
             write_skip_hook_logs(result, workspace=workspace, feature=feature, skip_nodes=args.skip_node)
+        elif args.enable_node:
+            write_enable_hook_logs(result, workspace=workspace, feature=feature, enable_nodes=args.enable_node)
         else:
             write_hook_logs(result, workspace=workspace, feature=feature)
 
