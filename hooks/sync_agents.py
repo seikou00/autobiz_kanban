@@ -16,7 +16,7 @@ board_config.json 注册::
 
 行为：每次都删掉旧 ``<pluginPath>/sys/``（已 .gitignore）再重新克隆，始终拿到远端
 最新内容；HTTPS 的两种 clone 方式都失败时，以 ``sshUrl`` 兜底重试相同 ref。同步完成后
-优先调用 ``collect-knowledge.js --listDeployUnits`` 获取部署单元；调用失败时回退解析
+优先从 Markdown 头信息提取部署单元；调用失败时回退解析
 ``agents.manifest.json``。清单仍用于补充系统信息。
 
 输出（stdout，宿主据此把 supported_deploy_units 合并进 board.json）::
@@ -29,8 +29,8 @@ board_config.json 注册::
       "systems": [ {"systemId","systemName","agentsReady","agentsPath","deployUnits":[...]} ] }
 
 ``--write-board-config``（已写进注册的 pull_knowledge 命令，UI 每次拉取即触发）：同步结束后
-若 sys 中有知识内容，再次合并 JS 扫描与 agents.manifest.json 的部署单元并去重。
-本次刷新不安装依赖，JS 最多执行 5 秒，缺依赖时只使用 JSON；两者均不可用则不采用本次刷新。
+若 sys 中有知识内容，合并收集器扫描结果与 agents.manifest.json 的部署单元并去重。
+扫描预算为 5 秒，失败时只使用清单；两者均不可用则不采用本次刷新。
 即使克隆失败/超时，只要本地刷新可用也会尝试写回，保留 ok:false 和原始同步错误，
 通过 localKnowledgeRefreshed:true 与 boardConfigWritten:true 单独报告刷新及写入成功。
 把 ``supported_deploy_units`` 定点写回 board_config.json 顶层同名字段，并把知识库路径写回
@@ -40,7 +40,7 @@ board_config.json 注册::
 只读安装环境可从命令里去掉该参数、改为打包前手动 bake 一次。
 
 ``--prefer-manifest``：克隆完成后仅从 agents.manifest.json 解析部署单元，
-不运行 collect-knowledge.js；清单不可用时直接返回失败。
+写回配置时仍合并本地扫描结果；清单不可用时保留同步失败信息。
 
 UI 直调约定：逻辑失败也输出 ok:false 的 JSON 并 exit 0，绝不让 UI 收到非 JSON。
 """
@@ -57,7 +57,6 @@ import stat
 import subprocess
 import sys
 import time
-from concurrent.futures import ThreadPoolExecutor
 from contextlib import redirect_stderr
 from pathlib import Path
 from typing import List, Optional, Tuple
@@ -75,19 +74,16 @@ from hooks.agents_repo import (  # noqa: E402
     platform_key,
 )
 from board_core.contracts import BoardConfigError, load_board_config  # noqa: E402
-from hooks.render_collected_session_context import (  # noqa: E402
-    NPM_INSTALL_TIMEOUT_SECONDS,
+from hooks.collect_knowledge import (  # noqa: E402
     KnowledgeCollectorError,
     list_supported_deploy_units,
-    prepare_collector_dependencies,
 )
 from hooks.list_supported_deploy_ids import _manifest_deploy_ids  # noqa: E402
 
 BOARD_CONFIG_PATH = ROOT / "board_core" / "board_config.json"
-KNOWLEDGE_COLLECTOR_PATH = ROOT / "hooks" / "collect-knowledge.js"
+COLLECTOR_NAME = "collect-knowledge.py"
 DEFAULT_REF = "main"
 KNOWLEDGE_SYNC_TIMEOUT_SECONDS = 10
-SYNC_COLLECTOR_TIMEOUT_SECONDS = 5
 # 超时杀掉进程树后，最多再等这么久收尾读取输出，避免被残留进程的管道拖住。
 KILL_REAP_SECONDS = 1
 # 同步在后台运行，不能停在凭据输入/GCM 弹窗上：无凭据时直接失败。
@@ -358,15 +354,6 @@ def sync_repo(
     return {"commit": commit, "transport": _transport_for_url(url)}
 
 
-def _collector_supported_units(knowledge_path: Path, deadline: float, dependency_error: Optional[str]) -> List[str]:
-    return list_supported_deploy_units(
-        str(KNOWLEDGE_COLLECTOR_PATH),
-        knowledge_path=str(knowledge_path),
-        deadline=min(deadline, time.monotonic() + SYNC_COLLECTOR_TIMEOUT_SECONDS),
-        dependency_error=dependency_error,
-    )
-
-
 def _collector_payload(
     units: List[str],
     *,
@@ -376,11 +363,11 @@ def _collector_payload(
     return {
         "ok": True,
         "schemaVersion": SYNC_SCHEMA_VERSION,
-        "message": f"agents 仓库已同步：collect-knowledge.js 识别 {len(units)} 个部署单元",
+        "message": "agents 仓库已同步",
         "repo": repo_info,
         "knowledge_path": str(knowledge_path),
         "supported_deploy_units": units,
-        "supported_deploy_units_source": "collect-knowledge.js",
+        "supported_deploy_units_source": COLLECTOR_NAME,
         "systems": [],
     }
 
@@ -398,9 +385,7 @@ def run(
     ssh_url: Optional[str] = None,
     prefer_manifest: bool = False,
 ) -> dict:
-    started = time.monotonic()
-    git_deadline = started + KNOWLEDGE_SYNC_TIMEOUT_SECONDS
-    collector_deadline = started + NPM_INSTALL_TIMEOUT_SECONDS
+    git_deadline = time.monotonic() + KNOWLEDGE_SYNC_TIMEOUT_SECONDS
     _log_environment()
     try:
         url, resolved_ref, resolved_ssh_url = _resolve_repo(repo_url, ref, ssh_url)
@@ -414,23 +399,16 @@ def run(
         )
 
     dest = get_agents_root()
-    with ThreadPoolExecutor(max_workers=1) as executor:
-        dependencies = None
-        if not prefer_manifest:
-            dependencies = executor.submit(
-                prepare_collector_dependencies, str(KNOWLEDGE_COLLECTOR_PATH), deadline=collector_deadline,
-            )
-        try:
-            repo_info = sync_repo(url, resolved_ref, dest, resolved_ssh_url, deadline=git_deadline)
-        except FileNotFoundError:
-            return _fail("未找到 git 可执行文件，请确认运行环境已安装 git")
-        except RuntimeError as exc:
-            return _fail(str(exc))
-        except OSError as exc:
-            return _fail(f"同步 agents 仓库失败: {exc}")
-        except subprocess.TimeoutExpired as exc:
-            return _fail(f"同步 agents 仓库超时: {exc}")
-        dependency_error = dependencies.result() if dependencies is not None else None
+    try:
+        repo_info = sync_repo(url, resolved_ref, dest, resolved_ssh_url, deadline=git_deadline)
+    except FileNotFoundError:
+        return _fail("未找到 git 可执行文件，请确认运行环境已安装 git")
+    except RuntimeError as exc:
+        return _fail(str(exc))
+    except OSError as exc:
+        return _fail(f"同步 agents 仓库失败: {exc}")
+    except subprocess.TimeoutExpired as exc:
+        return _fail(f"同步 agents 仓库超时: {exc}")
 
     repo_info = {
         "url": url,
@@ -452,7 +430,7 @@ def run(
     collector_units: Optional[List[str]] = None
     collector_error = ""
     try:
-        collector_units = _collector_supported_units(dest, collector_deadline, dependency_error)
+        collector_units = list_supported_deploy_units(dest)
     except KnowledgeCollectorError as exc:
         collector_error = str(exc)
 
@@ -476,9 +454,9 @@ def run(
                 knowledge_path=dest,
             )
             payload["supported_deploy_units"] = collector_units
-            payload["supported_deploy_units_source"] = "collect-knowledge.js"
+            payload["supported_deploy_units_source"] = COLLECTOR_NAME
             collector_message = (
-                f"collect-knowledge.js 识别 {len(collector_units)} 个支持的部署单元"
+                f"collect-knowledge.py 识别 {len(collector_units)} 个支持的部署单元"
             )
             base_message = str(payload.get("message", "") or "")
             payload["message"] = (
@@ -487,13 +465,13 @@ def run(
                 else collector_message
             )
             return payload
-        collector_error = "collect-knowledge.js 未识别到部署单元"
+        collector_error = "collect-knowledge.py 未识别到部署单元"
 
     if manifest_payload is not None:
         manifest_payload["supported_deploy_units_source"] = "agents.manifest.json"
         manifest_payload["collectorWarning"] = collector_error
         fallback_message = (
-            f"collect-knowledge.js 不可用，已回退清单解析: {collector_error}"
+            f"collect-knowledge.py 不可用，已回退清单解析: {collector_error}"
         )
         base_message = str(manifest_payload.get("message", "") or "")
         manifest_payload["message"] = (
@@ -503,15 +481,16 @@ def run(
         )
         return manifest_payload
 
-    detail = f"collect-knowledge.js: {collector_error}；agents.manifest.json: {manifest_error}"
+    detail = f"collect-knowledge.py: {collector_error}；agents.manifest.json: {manifest_error}"
     result = _fail(f"仓库已拉取但部署单元不可用: {detail}")
+    result["collectorWarning"] = collector_error
     result["repo"] = repo_info
     result["knowledge_path"] = str(dest)
     return result
 
 
 def refresh_local_supported_units(result: dict) -> bool:
-    """重新读取 sys 中的 JS + manifest；不安装依赖，不掩盖 Git 同步失败。"""
+    """合并本地扫描和清单，共用同步阶段的扫描结果或错误。"""
     dest = get_agents_root()
     try:
         # 仅有 .git 的未完成克隆不算可用知识内容。
@@ -524,13 +503,17 @@ def refresh_local_supported_units(result: dict) -> bool:
     units: List[str] = []
     sources: List[str] = []
     warnings: List[str] = []
-    try:
-        units.extend(_collector_supported_units(
-            dest, time.monotonic() + SYNC_COLLECTOR_TIMEOUT_SECONDS, "",
-        ))
-        sources.append("collect-knowledge.js")
-    except KnowledgeCollectorError as exc:
-        warnings.append(f"collect-knowledge.js: {exc}")
+    if "collectorWarning" in result:
+        warnings.append(result["collectorWarning"])
+    else:
+        try:
+            if result.get("supported_deploy_units_source") == COLLECTOR_NAME:
+                units.extend(result["supported_deploy_units"])
+            else:
+                units.extend(list_supported_deploy_units(dest))
+            sources.append(COLLECTOR_NAME)
+        except KnowledgeCollectorError as exc:
+            warnings.append(f"{COLLECTOR_NAME}: {exc}")
     try:
         units.extend(_manifest_deploy_ids(str(dest)))
         sources.append("agents.manifest.json")
@@ -540,7 +523,7 @@ def refresh_local_supported_units(result: dict) -> bool:
     if warnings:
         result["localRefreshWarnings"] = warnings
     if not sources:
-        result["localRefreshError"] = "本地知识库的 JS 和 JSON 均不可用，保留原配置"
+        result["localRefreshError"] = "本地知识库的收集器和清单均不可用，保留原配置"
         return False
     result["supported_deploy_units"] = list(dict.fromkeys(units))
     result["supported_deploy_units_source"] = " + ".join(sources)
@@ -641,13 +624,13 @@ def main(argv: Optional[List[str]] = None) -> int:
     parser.add_argument(
         "--prefer-manifest",
         action="store_true",
-        help="仅从 agents.manifest.json 读取部署单元，不运行 collect-knowledge.js",
+        help="同步阶段只读清单，写回配置时仍合并本地扫描结果",
     )
     parser.add_argument(
         "--write-board-config",
         dest="write_board_config",
         action="store_true",
-        help="合并本地 JS/JSON 部署单元并写回配置，克隆失败时也尝试本地兜底（不安装依赖）",
+        help="合并本地收集器和清单中的部署单元并写回配置，克隆失败时也尝试本地兜底",
     )
     args = parser.parse_args(list(sys.argv[1:] if argv is None else argv))
 

@@ -80,6 +80,7 @@ python -X utf8 "${pluginPath}/hooks/resolve_next_skill.py" --json
 ```
 
 - For `workflowTemplate=lite-v1`, use `nextAction.slashSkill`. After archiving, report the state only. If archive work remains, call `/autoops-archive` and continue the original iteration.
+- When `workflowTemplate` is `custom-v1` (Custom), the node set is fixed when the Feature is created (the backbone plus required `test.prepare` and `dev.test`, with Test-stage E2E validation, code review, and targeted testing included according to selection): skip any unselected Test nodes for this iteration—do not ask about them or request their summaries or evidence.
 - When `currentNodeId` belongs to Biz, enter `/autobiz`.
 - When `currentNodeId` belongs to Dev, or the checkpoint is `prd_done` and the script selects the Dev profile, enter `/autodev`.
 - When `currentNodeId` belongs to Test, or the checkpoint is `code_done`, enter the Test node skill returned by the script. Use `nextAction.slashSkill` inside a node and `recommendedNextSkill` after completion. The start point is `code_done` → `/autodev-test-prepare`, followed by runtime, optional E2E, optional review, and `dev.test` verification.

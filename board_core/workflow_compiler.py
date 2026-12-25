@@ -12,10 +12,14 @@ BASE_WORKFLOW_PROFILE = "standard"
 LEGACY_BASE_WORKFLOW_PROFILE = "base"
 BASE_WORKFLOW_TEMPLATE = "standard"
 LITE_WORKFLOW_TEMPLATE = "lite-v1"
+# 「自定义」工作流卡：主干固定 + Test 阶段节点自选（独立 id，避开旧 custom 语义）。
+CUSTOM_WORKFLOW_TEMPLATE = "custom-v1"
 LEGACY_CUSTOM_WORKFLOW_TEMPLATE = "custom"
 LEGACY_CUSTOM_REQUIRED_NODES = ("dev.code", "ops.archive")
 LEGACY_LEAN_WORKFLOW_TEMPLATE = "lean"
 LEGACY_LEAN_NODES = ("dev.specs", "dev.code", "ops.archive")
+# 走主干 Biz→Dev→Ops 链路的模板（产物形态与 standard 一致，只是节点集合可裁剪）。
+MAIN_CHAIN_WORKFLOW_TEMPLATES = frozenset({BASE_WORKFLOW_TEMPLATE, CUSTOM_WORKFLOW_TEMPLATE})
 ALLOWED_TEMPLATE_KINDS = frozenset({"profile", "nodeSubset", "custom", "fixed"})
 # 对外展示的模板类型名（内部 kind 保留编译语义，profile 对外呈现为 classical）。
 TEMPLATE_TYPE_BY_KIND = {"profile": "classical"}
@@ -144,6 +148,15 @@ def normalize_workflow_template(template: str | None) -> str:
         return BASE_WORKFLOW_TEMPLATE
     cleaned = str(template).strip()
     return cleaned or BASE_WORKFLOW_TEMPLATE
+
+
+def workflow_template_uses_main_chain(template: str | None) -> bool:
+    """Whether the template runs the main Biz→Dev→Ops chain instead of the lite fixed chain.
+
+    ``standard`` 与「自定义」（custom-v1）都产出主干产物（PRD.md / plan.json 等），
+    只是后者的节点集合可裁剪；因此区分「主干 vs 轻量版」的钩子对两者一视同仁。
+    """
+    return normalize_workflow_template(template) in MAIN_CHAIN_WORKFLOW_TEMPLATES
 
 
 def _legacy_custom_template_spec(template: str) -> dict | None:

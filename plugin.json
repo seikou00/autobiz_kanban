@@ -1,7 +1,7 @@
 {
   "name": "AutobizDevOps_Plugin_Kanban_fullstack",
-  "version": "1.2.0",
-  "description": "A controlled delivery framework for general frontend and backend applications across Biz, Dev, Test, and Ops. It turns AI code generation into a stable delivery capability through staged workflows, executable skills, and evidence-based validation.",
+  "version": "1.3.0",
+  "description": "A controlled delivery framework for general frontend and backend applications across Biz, Dev, Test, and Ops. It turns AI code generation into a stable delivery capability through staged workflows, executable skills, and evidence-based validation. It provides Standard, Lite, and Custom workflow templates, where the Custom template lets you select which Test nodes to run for the current iteration.",
   "author": {
     "name": "CmbCowork Team",
     "email": "cowork@example.com"

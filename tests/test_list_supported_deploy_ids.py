@@ -19,7 +19,7 @@ from hooks.list_supported_deploy_ids import (  # noqa: E402
     get_supported_deploy_ids,
     main,
 )
-from hooks.render_collected_session_context import KnowledgeCollectorError  # noqa: E402
+from hooks.collect_knowledge import KnowledgeCollectorError  # noqa: E402
 
 COLLECTOR_TARGET = "hooks.list_supported_deploy_ids.list_supported_deploy_units"
 
@@ -41,15 +41,10 @@ class ListSupportedDeployIdsTest(unittest.TestCase):
                 json.dumps(manifest), encoding="utf-8"
             )
             with patch(COLLECTOR_TARGET, return_value=["U1", "U2"]) as collector:
-                ids = get_supported_deploy_ids(
-                    "collector.js", knowledge_path=directory, node_command="node-custom"
-                )
+                ids = get_supported_deploy_ids(directory)
 
         self.assertEqual(ids, ["U1", "U2", "U3", "U4"])
-        collector.assert_called_once_with(
-            "collector.js", knowledge_path=directory,
-            node_command="node-custom", npm_command="npm",
-        )
+        collector.assert_called_once_with(directory)
 
     def test_supported_deploy_ids_uses_manifest_when_collector_fails(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -58,9 +53,9 @@ class ListSupportedDeployIdsTest(unittest.TestCase):
                 encoding="utf-8",
             )
             with patch(
-                COLLECTOR_TARGET, side_effect=KnowledgeCollectorError("node unavailable"),
+                COLLECTOR_TARGET, side_effect=KnowledgeCollectorError("collector unavailable"),
             ):
-                ids = get_supported_deploy_ids("collector.js", knowledge_path=directory)
+                ids = get_supported_deploy_ids(directory)
         self.assertEqual(ids, ["U1"])
 
     def test_cli_outputs_array_and_fails_if_both_sources_fail(self):
@@ -71,13 +66,11 @@ class ListSupportedDeployIdsTest(unittest.TestCase):
                 code = main(["--knowledge-path", directory])
             self.assertEqual(code, 0)
             self.assertEqual(json.loads(stdout.getvalue()), ["U1"])
-            self.assertEqual(
-                collector.call_args.args[0], str(ROOT / "hooks" / "collect-knowledge.js")
-            )
+            collector.assert_called_once_with(directory)
 
             stdout = io.StringIO()
             with patch(
-                COLLECTOR_TARGET, side_effect=KnowledgeCollectorError("node unavailable"),
+                COLLECTOR_TARGET, side_effect=KnowledgeCollectorError("collector unavailable"),
             ), contextlib.redirect_stdout(stdout):
                 code = main(["--knowledge-path", directory])
             self.assertEqual(code, 1)

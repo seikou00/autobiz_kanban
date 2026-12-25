@@ -30,6 +30,7 @@ from board_core.workflow_compiler import (  # noqa: E402
     read_json,
     resolve_template_subset,
 )
+from hooks.init_workspace import create_feature, init_workspace  # noqa: E402
 
 BOARD_CONFIG = ROOT / "board_core" / "board_config.json"
 
@@ -87,6 +88,57 @@ class CustomTemplateTests(unittest.TestCase):
         options = configured_template_options(read_json(BOARD_CONFIG))
         self.assertEqual(options[0]["id"], "standard")
         self.assertEqual(options[0]["templateType"], "classical")
+
+
+class CustomCardTests(unittest.TestCase):
+    """「自定义」卡（``custom-v1``）：独立 id，必选集照搬源项目。"""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.project = Path(self.tmp.name).resolve() / "demo"
+        self.project.mkdir()
+        init_workspace(self.project)
+        self.addCleanup(self.tmp.cleanup)
+
+    def _records(self):
+        with open(self.project / ".autobizdevops" / "state.json", "r", encoding="utf-8") as handle:
+            return json.load(handle)["features"]
+
+    def test_注册表里有这张卡(self):
+        options = configured_template_options(read_json(BOARD_CONFIG))
+        by_id = {option["id"]: option for option in options}
+        self.assertIn("custom-v1", by_id)
+        card = by_id["custom-v1"]
+        self.assertEqual(card["templateType"], "custom")
+        self.assertEqual(card["label"], "自定义")
+        self.assertEqual(tuple(card["requiredNodes"]), EXPECTED_REQUIRED)
+        for node_id in OPTIONAL_TEST_NODES:
+            self.assertNotIn(node_id, card["requiredNodes"])
+
+    def test_默认创建只带必选节点(self):
+        create_feature(self.project, "demo-custom", workflow_template="custom-v1")
+        record = self._records()["demo-custom"]
+        self.assertEqual(record["workflowTemplate"], "custom-v1")
+        self.assertEqual(tuple(record["workflowNodes"]), EXPECTED_REQUIRED)
+
+    def test_勾选可选节点后写进流程(self):
+        create_feature(
+            self.project, "demo-custom-pick", workflow_template="custom-v1",
+            workflow_nodes=["test.e2e", "test.review"],
+        )
+        record = self._records()["demo-custom-pick"]
+        self.assertEqual(
+            set(record["workflowNodes"]),
+            set(EXPECTED_REQUIRED) | {"test.e2e", "test.review"},
+        )
+
+    def test_旧custom仍是feature_fix口径(self):
+        """新卡不占用旧 ``custom`` id —— 旧模板的必选集只有两个节点。"""
+        subset = resolve_template_subset(
+            read_json(BOARD_CONFIG), "custom",
+            workflow_nodes=["dev.code", "ops.archive"],
+        )
+        self.assertEqual(["dev.code", "ops.archive"], subset)
 
 
 class WorkflowScopeTests(unittest.TestCase):

@@ -12,6 +12,7 @@ if __package__ in (None, ""):
     sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from board_core.state_store import load_state_json_records_result
+from board_core.workflow_compiler import workflow_template_uses_main_chain
 from hooks import lite_delivery as lite
 from hooks.code_dialogue_ownership import active_batch_fix, read_batch_fix, read_code_dialogues
 from hooks.evidence_kernel import FileLock, _atomic_write_bytes
@@ -266,7 +267,7 @@ def _build(workspace, base, cache, payload):
         if record["checkpoint"] not in {"lite_code_in_progress", "lite_code_done", "cicd_in_progress", "cicd_done"}:
             raise ValueError("精简版尚未进入编码阶段")
         lite_view(base, record, report)
-    elif mode == "standard":
+    elif workflow_template_uses_main_chain(mode):
         ledger = read_code_dialogues(base)
         if cache.get("session") != ledger.get("id"):
             cache.clear()

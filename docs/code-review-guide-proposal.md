@@ -65,6 +65,9 @@ flowchart TD
 
 从 [Feature 状态读取逻辑](../board_core/state_store.py#L166-L183) 获取规范化的 `workflowTemplate`，按[模板定义](../board_core/workflow_compiler.py#L10-L18)和当前执行节点选择数据来源。符合旧格式且缺省模板的记录沿用现有 `standard` 默认值。历史 `lean`、`custom` 不冒充 `lite-v1`，只使用能确认的现有数据，缺项明确提示。不能根据目录内是否残留 plan.json 或 LITE_SPEC.md 猜测模式。
 
+> **2026-12-24 补充**：新增「自定义」模板 `custom-v1` —— 它与 `standard` 同属主干链路（产物形态一致，只是节点集合可裁剪），
+> 因此检视走 `standard` 适配器；判定口径统一走 `board_core.workflow_compiler.workflow_template_uses_main_chain`。
+
 ```mermaid
 flowchart TD
     S["读取当前 Feature 和流程模板"] --> L["精简版 · lite.code"]
