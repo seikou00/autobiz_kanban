@@ -167,6 +167,22 @@ class ReviewLogicTest(unittest.TestCase):
             self.assertEqual(scan.call_count, 2)
             self.assertNotIn("locations", json.dumps(file))
 
+    def test_range_note_covers_rule_hits_inside_related_lines(self):
+        report = dict(
+            files=[dict(repo="R", path="src/Access.java", kind="修改", reason="", version="v", key="f",
+                        units=[], hunks=[[[0, 1, "if (tenant) return deny();"],
+                                         [0, 2, "checkAccessible();"],
+                                         [0, 3, "throw PBE0341;"]]])],
+            items=[], units=[], criteria=[], revision="r",
+        )
+        payload = {"revision": "r", "notes": [{
+            "repo": "R", "path": "src/Access.java", "version": "v", "side": "new", "line": 1,
+            "label": "访问范围", "question": "越权是否被拒绝？", "before": "全部可访问",
+            "after": "只允许当前登录人范围", "anchor": {"side": "new", "startLine": 1, "endLine": 3},
+        }]}
+        _items(report, {}, payload)
+        self.assertEqual([i["source"] for i in report["items"]], ["AI 说明"])
+
     def test_shared_clues_are_partitioned_once_with_independent_evidence(self):
         report = report_with_units()
         report["files"][0]["units"].append("U2")

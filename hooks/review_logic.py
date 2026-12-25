@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 import re
 
 from hooks.review_changes import analysis_for, clean
+from hooks.review_anchors import _anchor_index, anchor_needs_range, infer_anchor_range
 
 # Use literal statements only. Never infer a call across files or an else branch.
 _ROUTE = re.compile(r'@(Get|Post|Put|Delete|Patch|Request)Mapping\(\s*(?:(?:path|value)\s*=\s*)?"([/\w.{}-]+)"')
@@ -56,7 +57,8 @@ def _clues(files, indices):
         if f.get("reason") or f.get("stale"):
             continue
         suffix = PurePosixPath(f["path"]).suffix.lower()
-        lines = analysis_for(f).lines
+        analysis = analysis_for(f)
+        lines = analysis.lines
         consumed = -1
         for pos, row in enumerate(lines):
             if not row or pos == consumed:
@@ -81,8 +83,18 @@ def _clues(files, indices):
             if identity in seen:
                 continue
             seen.add(identity)
-            buckets[side, kind].append(dict(file=idx, side=side, line=line, kind=kind,
-                                            label=clean(label), result=clean(result)))
+            clue = dict(file=idx, side=side, line=line, kind=kind,
+                        label=clean(label), result=clean(result))
+            anchor = analysis.anchors.get((side, line))
+            if anchor is None and anchor_needs_range(text):
+                if analysis.anchor_index is None:
+                    analysis.anchor_index = _anchor_index(f)
+                anchor = infer_anchor_range(f, line, side, indexed=analysis.anchor_index)
+                if anchor:
+                    analysis.anchors[side, line] = anchor
+            if anchor:
+                clue["anchor"] = anchor
+            buckets[side, kind].append(clue)
     return [c for side in ("new", "old") for kind in _ACTIONS for c in buckets[side, kind]]
 
 

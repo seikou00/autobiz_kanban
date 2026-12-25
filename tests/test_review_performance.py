@@ -91,6 +91,16 @@ class ReviewPerformanceTest(unittest.TestCase):
         self.assertTrue(all(set(f) == {"repo", "path", "version", "changedLines"} for f in data["files"]))
         self.assertEqual(len(report["files"]), 23)
 
+    def test_compact_anchor_candidates_are_opt_in_and_metadata_only(self):
+        report = build(visit_inputs())
+        default = json.loads(compact_output(report, "--target", "R01:Visit.java"))
+        self.assertEqual(set(default["files"][0]), {"repo", "path", "version", "changedLines"})
+        opted = json.loads(compact_output(report, "--anchors", "--target", "R01:Visit.java"))
+        self.assertIn("anchorCandidates", opted["files"][0])
+        for candidate in opted["files"][0]["anchorCandidates"]:
+            self.assertTrue(set(candidate) <= {"side", "startLine", "endLine", "symbol", "role"})
+        self.assertNotIn("authentication.check();", json.dumps(opted["files"][0]))
+
     def test_compact_note_ack_is_bounded(self):
         out = compact_output(build(visit_inputs()), "--notes", payload=dict(notes=[{}]*21))
         self.assertLess(len(out), 1024)
@@ -144,6 +154,14 @@ class ReviewPerformanceTest(unittest.TestCase):
         reading = json.dumps(payload["reading"], ensure_ascii=False)
         for key in ("hunks", "before", "after", "question", "clues", "review"):
             self.assertNotIn('"' + key + '":', reading)
+
+    def test_anchor_metadata_does_not_duplicate_hunk_source(self):
+        report = build(visit_inputs())
+        report["items"][0]["anchor"] = {"side": "new", "startLine": 19, "endLine": 24, "symbol": "visit"}
+        payload = render._html_payload(report)
+        encoded = json.dumps(payload, ensure_ascii=False)
+        self.assertEqual(encoded.count('"hunks"'), len(report["files"]))
+        self.assertEqual(encoded.count("authentication.check();"), 1)
 
 
 @unittest.skipUnless(os.environ.get("REVIEW_BENCHMARK") == "1", "set REVIEW_BENCHMARK=1 to time rendering")

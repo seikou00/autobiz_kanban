@@ -6,6 +6,7 @@ from pathlib import PurePosixPath
 import re
 
 from hooks.review_changes import analysis_for, analyzed_hunks
+from hooks.review_anchors import effective_behavior
 from hooks.review_logic import _graph_quality, logic_view
 
 _DIALECTS = {"h2", "mysql", "postgres", "postgresql", "mariadb", "oracle", "sqlite", "sqlserver"}
@@ -132,8 +133,12 @@ def _select_highlights(items, files, routine, gaps, families):
             continue
         idx = item["file"]
         question = " ".join((item.get("question") or "").split())
-        if (files[idx].get("stale") or not question or not item.get("before") or not item.get("after")
-                or item["before"] == item["after"]):
+        behavior = effective_behavior(item, files[idx])
+        has_behavior = ((behavior == "added" and bool(item.get("after"))) or
+                        (behavior == "removed" and bool(item.get("before"))) or
+                        (behavior == "changed" and bool(item.get("before")) and bool(item.get("after"))
+                         and item["before"] != item["after"]))
+        if files[idx].get("stale") or not question or not has_behavior:
             continue
         entry = candidates.setdefault(question, dict(itemKeys=[], tier="decision"))
         entry["itemKeys"].append(item["key"])

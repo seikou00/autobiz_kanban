@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from hooks import lite_delivery as lite
 from hooks.evidence_kernel import _redact_output
 from hooks.git_runtime import git_command
+from hooks.review_anchors import _anchor_index, infer_anchor_range
 
 MAX_FILE = 256 * 1024
 MAX_TOTAL = 4 * 1024 * 1024
@@ -159,6 +160,10 @@ class _Analysis:
     ranges: dict = field(default_factory=lambda: {"new": [], "old": []})
     locations: set = field(default_factory=set)
     hits: dict = field(default_factory=dict)
+    anchors: dict = field(default_factory=dict)
+    anchor_candidates: object = None
+    anchor_index: object = None
+    source_file: object = None
     contract: bool = False
     enum: bool = False
     complex_enum: bool = False
@@ -253,6 +258,7 @@ def _reviewable_lines(file):
 
 def _analyze_file(file):
     result = _Analysis()
+    result.source_file = file
     sql = file.get("path", "").lower().endswith(".sql")
     for row in _reviewable_lines(file):
         if row is None:
@@ -294,6 +300,34 @@ def analyzed_hunks(file):
     return hunks
 
 
+def anchor_candidates_for(file, limit=64):
+    """Compute bounded anchor metadata only for an explicit anchor request."""
+    analysis = analysis_for(file)
+    if analysis.anchor_candidates is not None:
+        return analysis.anchor_candidates[:limit]
+    if analysis.anchor_index is None:
+        analysis.anchor_index = _anchor_index(file)
+    candidates, seen = [], set()
+    for rows in analysis.hits.values():
+        if len(candidates) >= limit:
+            break
+        for _, side, number in rows:
+            if len(candidates) >= limit:
+                break
+            if (side, number) in seen:
+                continue
+            seen.add((side, number))
+            anchor = analysis.anchors.get((side, number))
+            if anchor is None:
+                anchor = infer_anchor_range(file, number, side, indexed=analysis.anchor_index)
+                if anchor:
+                    analysis.anchors[side, number] = anchor
+            if anchor:
+                candidates.append(anchor)
+    analysis.anchor_candidates = candidates
+    return candidates[:limit]
+
+
 def rule_hits(analysis, covered=()):
     """Pick the strongest still-unexplained location per category, preferring new ties."""
     for rank, (level, label, _, question) in enumerate(RULES):
@@ -303,7 +337,17 @@ def rule_hits(analysis, covered=()):
         best = max(candidates, key=lambda hit: hit[0], default=None)
         if best:
             _, side, number = best
-            yield dict(level=level, label=label, question=question, line=number, side=side)
+            hit = dict(level=level, label=label, question=question, line=number, side=side)
+            anchor = analysis.anchors.get((side, number))
+            if anchor is None and analysis.source_file is not None:
+                if analysis.anchor_index is None:
+                    analysis.anchor_index = _anchor_index(analysis.source_file)
+                anchor = infer_anchor_range(analysis.source_file, number, side, indexed=analysis.anchor_index)
+                if anchor:
+                    analysis.anchors[side, number] = anchor
+            if anchor:
+                hit["anchor"] = dict(anchor)
+            yield hit
 
 
 def _focus(file):
