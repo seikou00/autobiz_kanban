@@ -1,5 +1,7 @@
 """Durable Code Batch ownership and TASK run provenance."""
 
+from __future__ import annotations
+
 import hashlib
 import json
 import re

@@ -2,7 +2,7 @@
 # -*- coding: utf-8 -*-
 """PreToolUse ownership guard for Runtime-owned Feature artifacts."""
 
-from __future__ import print_function
+from __future__ import annotations
 
 import json
 import os

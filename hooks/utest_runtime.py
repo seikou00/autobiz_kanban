@@ -421,7 +421,7 @@ trap 'exit 143' TERM
     content += " ".join(shell_quote(v) for v in record) + ' --exit-code "$test_exit" --log-exit-code "$log_exit" -- ' + " ".join(shell_quote(v) for v in argv) + "\n"
     content += 'record_exit=$?\nif [ "$record_exit" -ne 0 ]; then exit "$record_exit"; fi\nrm -f "$RAW_OUTPUT" "$RAW_OUTPUT.timeout" "$RAW_OUTPUT.status"\nexit 0\n'
     script.parent.mkdir(parents=True, exist_ok=True)
-    script.write_text(content, encoding="utf-8", newline="\n")
+    script.write_bytes(content.encode("utf-8"))
     command["scriptPath"] = str(script)
     command["scriptSha256"] = hashlib.sha256(content.encode()).hexdigest()
     atomic_write_json(path, state)
