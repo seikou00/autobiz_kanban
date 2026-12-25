@@ -39,7 +39,7 @@
       "dynamic_workflow": "python3 -X utf8 ${pluginPath}/hooks/inspect_workflow_templates.py",
       "skip_node": "python3 -X utf8 ${pluginPath}/hooks/skip_node.py --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --skip-node ${nodeId}",
       "pull_knowledge": "python3 -X utf8 ${pluginPath}/hooks/sync_agents.py --prefer-manifest --write-board-config",
-      "session_context_inject": "python3 -X utf8 ${pluginPath}/hooks/render_collected_session_context.py --platform darwin --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --selected-deployUnit ${selectedDeployUnits} --session-workspace-path ${sessionWorkspacePath} --knowledge-collector ${pluginPath}/hooks/collect-knowledge.js --knowledge-path \"${pluginPath}/sys\" --knowledge-path-platform \"${knowledgePath}\" --collector-timeout-seconds 60 --npm-install-timeout-seconds 15"
+      "session_context_inject": "python3 -X utf8 ${pluginPath}/hooks/render_collected_session_context.py --platform darwin --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --selected-deployUnit ${selectedDeployUnits} --session-workspace-path ${sessionWorkspacePath} --knowledge-path \"${pluginPath}/sys\" --knowledge-path-platform \"${knowledgePath}\" --collector-timeout-seconds 60"
     },
     "linux": {
       "knowledge_path": "${pluginPath}/sys",
@@ -53,7 +53,7 @@
       "dynamic_workflow": "python -X utf8 ${pluginPath}/hooks/inspect_workflow_templates.py",
       "skip_node": "python -X utf8 ${pluginPath}/hooks/skip_node.py --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --skip-node ${nodeId}",
       "pull_knowledge": "python3 -X utf8 ${pluginPath}/hooks/sync_agents.py --prefer-manifest --write-board-config",
-      "session_context_inject": "python3 -X utf8 ${pluginPath}/hooks/render_collected_session_context.py --platform linux --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --selected-deployUnit ${selectedDeployUnits} --session-workspace-path ${sessionWorkspacePath} --knowledge-collector ${pluginPath}/hooks/collect-knowledge.js --knowledge-path \"${pluginPath}/sys\" --knowledge-path-platform \"${knowledgePath}\" --collector-timeout-seconds 60 --npm-install-timeout-seconds 15"
+      "session_context_inject": "python3 -X utf8 ${pluginPath}/hooks/render_collected_session_context.py --platform linux --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --selected-deployUnit ${selectedDeployUnits} --session-workspace-path ${sessionWorkspacePath} --knowledge-path \"${pluginPath}/sys\" --knowledge-path-platform \"${knowledgePath}\" --collector-timeout-seconds 60"
     },
     "win32": {
       "knowledge_path": "${pluginPath}\\sys",
@@ -66,8 +66,8 @@
       "dialog_tips": "**您正在开发${projectCode} 项目**\n请描述要新增或修改的特性，并说明验收标准。当前产物目录：`${pluginWorkspace}/${projectDir}`",
       "dynamic_workflow": "python ${pluginPath}\\hooks\\inspect_workflow_templates.py",
       "skip_node": "python ${pluginPath}\\hooks\\skip_node.py --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --skip-node ${nodeId}",
-      "pull_knowledge": "python ${pluginPath}\\hooks\\sync_agents.py --prefer-manifest --write-board-config",
-      "session_context_inject": "python ${pluginPath}\\hooks\\render_collected_session_context.py --platform win32 --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --selected-deployUnit ${selectedDeployUnits} --session-workspace-path ${sessionWorkspacePath} --knowledge-collector ${pluginPath}\\hooks\\collect-knowledge.js --knowledge-path \"${pluginPath}\\sys\" --knowledge-path-platform \"${knowledgePath}\" --collector-timeout-seconds 60 --npm-install-timeout-seconds 15"
+      "pull_knowledge": "python -X utf8 ${pluginPath}\\hooks\\sync_agents.py --prefer-manifest --write-board-config",
+      "session_context_inject": "python -X utf8 ${pluginPath}\\hooks\\render_collected_session_context.py --platform win32 --plugin-workspace ${pluginWorkspace} --project ${projectDir} --feature ${feature} --selected-deployUnit ${selectedDeployUnits} --session-workspace-path ${sessionWorkspacePath} --knowledge-path \"${pluginPath}\\sys\" --knowledge-path-platform \"${knowledgePath}\" --collector-timeout-seconds 60"
     }
   },
   "workflow": {
@@ -86,7 +86,7 @@
       },
       "custom-v1": {
         "kind": "custom",
-        "label": "自定义",
+        "label": "自选测试环节",
         "description": "自选节点：主干流程固定，Test 阶段可按需勾选端到端验证 / 代码检视 / 定向测试（默认不勾）；未勾选的节点不进入本轮流程，也不要求对应证据。",
         "requiredNodes": [
           "biz.prd",

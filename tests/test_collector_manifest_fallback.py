@@ -84,15 +84,15 @@ class CollectorManifestFallbackTest(unittest.TestCase):
     ):
         prompts = prompts or {}
 
-        def deploy_prompt(_script, uid, **_kwargs):
+        def deploy_prompt(_results, uid, **_kwargs):
             response = prompts[uid]
             if isinstance(response, Exception):
                 raise response
             return response
 
         with patch(
-            f"{COLLECTOR_MODULE}.list_supported_deploy_units",
-            return_value=list(supported),
+            f"{COLLECTOR_MODULE}.collect_session",
+            return_value=(list(supported), {}),
             side_effect=list_error,
         ) as listing, patch(
             f"{COLLECTOR_MODULE}._deploy_unit_prompt", side_effect=deploy_prompt
@@ -100,7 +100,6 @@ class CollectorManifestFallbackTest(unittest.TestCase):
             result = render(
                 selected,
                 plugin_root=self.plugin_root,
-                collector_script="test-collector.js",
                 **kwargs,
             )
         return result, listing, deploy
