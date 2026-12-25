@@ -1,322 +1,320 @@
 ---
 name: html-parser
-description: 统一负责绝对定位高保真 HTML 路线的整页还原、结构定性、局部组件替换，并直接写入项目目标目录。组件来源优先走项目 architecture 中的公共组件说明，其次才是本地组件与项目已安装组件库；若缺少组件能力，按 frontend-policy.md 使用现有能力并记录准确缺口。
+description: The single owner for restoring full-page high-fidelity absolute-positioned HTML, classifying structure, replacing local component slots, and writing directly into the project target directory. Prefer public components documented in project architecture, then local components and installed project libraries. When capability is missing, follow frontend-policy.md, use existing capability, and record the exact gap.
 ---
 
-# HTML 解析器
+# HTML parser
 
-前端专业规则遵循上游已读取的 `frontend-policy.md`；调度、TASK 身份与写入时机遵循 code 根技能。
-本文件只能由 `../SKILL.md` 转交进入，是绝对定位高保真 HTML 主线里唯一负责“整页还原 + 局部组件替换 + 代码写入”的核心依赖。
+Frontend professional rules follow the upstream `frontend-policy.md` that has already been read. Scheduling, TASK identity, and write timing follow the code root skill.
+This file may be entered only when handed off by `../SKILL.md`. It is the sole core dependency for the absolute-positioned high-fidelity HTML path that owns full-page restoration, local component replacement, and code writes.
 
-## 1. 入口契约
+## 1. Entry contract
 
-| 项 | 规则 |
-| --- | --- |
-| 允许入口 | 仅允许由 `../SKILL.md` 转交进入 |
-| TASK 启动 | 上游已成功执行当前 TASK 的 `task_runner.py start` 并保存真实 `runId`；修复/恢复已有绑定正确的活动 run。分析产物、assets 和代码写入均在该 run 内完成，不在 parser 入口重新 start |
-| `task-stem` | 上游通过 `--task-stem` 传入；本文里的 `<task-stem>`、`use-detail-1` 都是它的具体取值 |
-| `hasManifest=true` | 已有 `.frontend/html-analysis/<task-stem>.md` 与 `<task-stem>.json`，后续步骤可读取脚本产物 |
-| `hasManifest=false` | Stage 1 脚本失败或走降级路径，后续直接以原始 HTML 为唯一视觉源继续 |
-| 口径 | `hasManifest=true` 不等于脚本更可信；脚本产物只是辅助理解材料 |
-| 冲突规则 | 原始 HTML 与 manifest / handoff / checklist 冲突时，原始 HTML 优先 |
+| Item | Rule |
+|---|---|
+| Allowed entry | Enter only through `../SKILL.md` |
+| TASK start | Upstream successfully ran `task_runner.py start` for the current TASK and saved the real `runId`. Repair or resume reuses the correct active run. Analysis artifacts, assets, and code writes all happen inside that run. Do not start again at the parser entry |
+| `task-stem` | Upstream passes it through `--task-stem`. `<task-stem>` and `use-detail-1` below mean its concrete value |
+| `hasManifest=true` | `.frontend/html-analysis/<task-stem>.md` and `<task-stem>.json` already exist. Later steps may read the script artifacts |
+| `hasManifest=false` | Stage 1 failed or used a fallback. Continue with the original HTML as the only visual source |
+| Meaning | `hasManifest=true` does not mean the script is more trustworthy. Script artifacts only help understanding |
+| Conflict rule | When original HTML conflicts with the manifest, handoff, or checklist, the original HTML wins |
 
-## 2. 可选参考
+## 2. Optional references
 
-| 文件 | 命中场景 |
-| --- | --- |
-| `../references/page-archetypes.md` | 需要先锁定 detail / list-table / report 等页面原型时 |
-| `../references/interaction-contracts.md` | 出现 `+N` 浮层、工具栏分组、紧凑表单、独立预览 HTML 等特殊交互时 |
-| `../references/components-match-rules.md` | 需要把区域语义映射到项目组件时 |
-| `../references/component-slot-map.md` | 需要快速核对组件槽位和高风险误替换时 |
-| `../references/html-templates/pure-div-core.md` | 纯 div / Figma / 绝对定位 HTML 的默认参考 |
-| `../references/html-templates/pure-div-converter.md` | 需要更重的坐标、边界、必填星号、原始层抑制规则时 |
-| `../references/html-templates/llm-prompt-template.md` | 只在把单个局部分区交给外部模型转换时 |
+| File | Read when |
+|---|---|
+| `../references/page-archetypes.md` | A detail, list-table, report, or other page archetype must be fixed first |
+| `../references/interaction-contracts.md` | The page has a `+N` overlay, toolbar grouping, compact form, standalone preview HTML, or another special interaction |
+| `../references/components-match-rules.md` | Region semantics must be mapped to project components |
+| `../references/component-slot-map.md` | Component slots and high-risk replacement errors need a quick check |
+| `../references/html-templates/pure-div-core.md` | The input is pure div, Figma, or absolute-positioned HTML |
+| `../references/html-templates/pure-div-converter.md` | Heavier coordinate, boundary, required-star, or raw-layer suppression rules are needed |
+| `../references/html-templates/llm-prompt-template.md` | A single local region is being handed to an external model for conversion |
 
-## 3. 总原则
+## 3. General rules
 
-### 3.1 HTML 视觉契约
+### 3.1 HTML visual contract
 
-| 项 | 规则 |
-| --- | --- |
-| 视觉优先级 | 只要用户给了高保真 HTML，字体、字号、颜色、背景、边框、圆角、阴影、渐变、不透明度和对齐关系都以 HTML 为准 |
-| token 作用 | 只补 HTML 没明确给出的交互态与默认组件细节 |
-| 冲突处理 | HTML 赢，不要为了“更像 AntD / 更工程化 / 更整齐”主动改掉原稿视觉结果 |
+| Item | Rule |
+|---|---|
+| Visual priority | When the user supplies high-fidelity HTML, use its font, size, color, background, border, radius, shadow, gradient, opacity, and alignment relationships |
+| Token role | Add only interaction states and default-component details that the HTML does not specify |
+| Conflict handling | HTML wins. Do not change the source visual result to make it “more like Ant Design”, “more engineered”, or “neater” |
 
-### 3.2 输出约定
+### 3.2 Output convention
 
-| HTML 类型 | 主输出 |
-| --- | --- |
-| 可直接映射的框架/组件 HTML | 目标项目页面/组件文件 + 样式文件 |
-| 原生语义 HTML | 目标项目页面/组件文件 + 样式文件 |
-| 纯 `div` / 绝对定位 / Figma 导出 | 分阶段分析结果 + 目标项目页面/组件文件 + 样式文件 |
-| 局部片段 | 目标项目中的局部代码修改 + 缺失区域说明 |
+| HTML type | Primary output |
+|---|---|
+| Framework/component HTML that maps directly | Target project page/component file plus style file |
+| Native semantic HTML | Target project page/component file plus style file |
+| Pure `div`, absolute-positioned, or Figma export | Phased analysis result plus target project page/component file and style file |
+| Local fragment | Local code change in the target project plus a description of missing regions |
 
-| 补充约束 | 规则 |
-| --- | --- |
-| 文件写入 | 默认直接写项目目标目录，不再默认产出 `output/transfer/<task-stem>.tsx`、`output/transfer/<task-stem>.less` |
-| 页面级抽取 | 页面级代码生成必须包含主线可维护性处理 |
-| 同页多片段 | 先统一页面级分区，再落到一个主页面和同目录局部组件 |
-| 主线边界 | 在本批实现阶段完成上述处理，再执行同一对话的 Review |
+| Additional constraint | Rule |
+|---|---|
+| File writes | Write directly to the project target directory by default. Do not default to `output/transfer/<task-stem>.tsx` or `output/transfer/<task-stem>.less` |
+| Page-level extraction | Page-level generation must include maintainability work on the main path |
+| Multiple fragments on one page | Unify page-level regions first, then implement one main page and local components in the same directory |
+| Main-path boundary | Complete the above work in the current Batch, then run the Review in the same conversation |
 
-| write_todos 页面模块清单 | 规则 |
-| --- | --- |
-| 模块级前置检查 | 在开始写入前，先按模块列出可见清单，确认每个页面 / 模块都被纳入实现范围 |
-| 页面模块拆解 | 清单必须至少包含主页面入口、各分区模块、局部组件、复用函数 / 常量 / type / hook、样式文件 |
-| 漏项防护 | 每个清单项都要和原始 HTML / manifest / 现有源码证据交叉核对，避免只还原视觉却遗漏模块 |
-| 同页多段 HTML | 对多片段输入，先把片段合并成页面级模块清单，再开始落文件 |
-| 交付要求 | 最终交付中必须能看出哪些模块已生成、哪些模块只保留为页面壳层、哪些模块仍需要后续补齐 |
-| 脚本阶段清单 | `prepare_html_analysis.py` 的参数确认、执行、产物检查、失败降级必须单独列出，不得并入页面模块清单 |
+| `write_todos` page-module checklist | Rule |
+|---|---|
+| Module pre-check | Before writing, list visible modules and confirm every page/module is in scope |
+| Page-module decomposition | The checklist must include at least the main page entry, every region, local components, reusable functions/constants/types/hooks, and style files |
+| Omission protection | Cross-check every item against original HTML, manifest, and current-source evidence so that visual restoration does not omit a module |
+| Multiple HTML fragments | Merge fragments into a page-level module checklist before writing files |
+| Delivery requirement | The final delivery must show which modules were generated, which remain page shells, and which still need follow-up |
+| Script checklist | List `prepare_html_analysis.py` parameter confirmation, execution, artifact checks, and fallback handling separately. Do not merge them into the page-module checklist |
 
-## 4. 读取输入
+## 4. Read inputs
 
-| 输入源 | 读取策略 |
-| --- | --- |
-| 用户提供的 HTML | 必读 |
-| code_task_context 返回的 specs / design / PLAN 正式流程产物 | 读取当前 TASK 的准确引用；不加载无关上游产物 |
-| 当前目标文件 | 增量修改时读取 |
-| 项目 `architecture/` 文档 | 与结构、技术栈、API、组件相关时读取 |
-| 项目组件源码 | 只有需要证据时再读 |
-| HTML URL | 如果拿不到实际内容，则停止并要求用户补 HTML |
+| Source | Reading strategy |
+|---|---|
+| User-provided HTML | Must read |
+| Formal specs, design, and PLAN returned by `code_task_context` | Read the exact references for the current TASK. Do not load unrelated upstream artifacts |
+| Current target files | Read for incremental changes |
+| Project `architecture/` documents | Read when structure, stack, API, or components require them |
+| Project component source | Read only when evidence is needed |
+| HTML URL | If actual content cannot be obtained, stop and request the HTML |
 
-### 4.1 Assets 资源处理
+### 4.1 Asset processing
 
-执行 `../../references/assets-processing-guide.md` 中定义的完整流程：
+Run the complete process defined in `../../references/assets-processing-guide.md`:
 
-1. 检查并扫描 assets 目录
-2. 提取 HTML 中所有 assets 引用（仅处理被引用的文件）
-3. 对每个被引用的 asset 执行四级优先级判定
-4. 创建 assets 使用映射表并写入 `.frontend/html-analysis/<task-stem>-assets-mapping.json`
-5. 复制必要的 assets 到项目目录
-6. 输出 assets 处理总结
+1. Check and scan the assets directory.
+2. Extract every asset reference from the HTML and process only referenced files.
+3. Apply the four-level priority decision to each referenced asset.
+4. Create the assets usage mapping and write `.frontend/html-analysis/<task-stem>-assets-mapping.json`.
+5. Copy required assets into the project directory.
+6. Output the asset-processing summary.
 
-**映射表位置：** `.frontend/html-analysis/<task-stem>-assets-mapping.json`
+**Mapping location:** `.frontend/html-analysis/<task-stem>-assets-mapping.json`
 
-Assets 处理总结将作为后续"编码前简报"的输入材料。映射表中包含每个 asset 的处理决策、替代方案和理由。
+The asset-processing summary is input to the pre-coding handoff. The mapping records each asset's decision, replacement option, and reason.
 
-### 4.2 脚本 / manifest 口径
+### 4.2 Script and manifest meaning
 
-### 4.2 脚本 / manifest 口径
+| Item | Rule |
+|---|---|
+| Script role | Run the script first by default after entering this route |
+| Script position | It accelerates analysis and is not the final visual judge |
+| Main uses | Inventory content, assist regioning, aggregate fragments, identify component candidates and replacement slots |
+| Artifact use | Handoff, checklist, and JSON inventory content, mark candidate regions, and expose icon, chart, interaction, and component signals |
+| Boundary | A manifest inventories and identifies. It does not replace original HTML for the final visual judgment |
+| Wrong classification | If the manifest is clearly wrong about page semantics, rail boundaries, icons, charts, or component slots, downgrade it to an auxiliary lookup |
+| Conservative mode | If `summary.componentizationMode.mode=conservative`, use script artifacts only for whole-section retention, omission checks, and local candidate hints. They must not drive large structural rewrites |
 
-| 项 | 规则 |
-| --- | --- |
-| 脚本角色 | 进入本路线后默认先执行脚本 |
-| 脚本定位 | 分析加速器，不是最终视觉判官 |
-| 主要作用 | 内容盘点、分区辅助、多片段聚合、组件候选与 replacement slots 识别 |
-| 产物用途 | handoff / checklist / json 负责：盘点内容、标记候选区域、暴露图标 / 图表 / 交互 / 组件信号 |
-| 使用边界 | manifest 的作用是”盘点和识别”，不是”替代原始 HTML 做最终视觉判断” |
-| 错判处理 | 如果 manifest 对页面语义、左右栏边界、图标 / 图表、组件槽位的判断明显不对，就把它降级为辅助点查材料 |
-| 保守模式 | 如果 `summary.componentizationMode.mode=conservative`，则脚本产物只能用于 whole-section 保留、缺项检查和局部候选提示，不能驱动大块结构重写 |
+## 5. Confirm the technology stack
 
-## 5. 技术栈确认
+| Step | Rule |
+|---|---|
+| 1 | Prefer the stack description in project `architecture/` |
+| 2 | Existing stack-scan results in the contract or project context may be read as supporting evidence |
+| 3 | If no result exists, scan the real project |
+| Scan commands | `rg '"(react|vue|antd|antd-mobile|element-plus|@ant-design/pro-components|@ant-design/icons|ahooks|@tanstack/react-query)"' package.json` / `rg --files -g "*.tsx" -g "*.jsx" -g "*.vue" src` |
+| React output | `.tsx` or `.jsx` plus the project's actual style system |
+| Vue output | `.vue` plus the project's actual style system |
+| Fallback | If unknown, use React plus `antd` for desktop and React plus `antd-mobile` for mobile, but do not output preview HTML only |
 
-| 步骤 | 规则 |
-| --- | --- |
-| 1 | 优先读取项目 `architecture/` 中的技术栈说明 |
-| 2 | 若契约或项目上下文中已有技术栈扫描结果，可作为辅助材料读取 |
-| 3 | 若仍无结果，再扫描真实项目 |
-| 扫描命令 | `rg '"(react|vue|antd|antd-mobile|element-plus|@ant-design/pro-components|@ant-design/icons|ahooks|@tanstack/react-query)"' package.json` / `rg --files -g "*.tsx" -g "*.jsx" -g "*.vue" src` |
-| React 输出 | `.tsx` / `.jsx` + 项目实际样式方案 |
-| Vue 输出 | `.vue` + 项目实际样式方案 |
-| 兜底 | 未知时桌面端按 React + `antd`，移动端按 React + `antd-mobile`，但不要只输出预览 HTML |
+## 6. Classify HTML
 
-## 6. 分类 HTML
+| Type | Recognition signal | Default handling |
+|---|---|---|
+| Framework/component HTML | Clear AntD, Element, or component-style tags | Preserve structure and map to project components |
+| Utility-class high-fidelity HTML | Obvious `w-[...]`, `h-[...]`, `flex`, `gap-*`, `rounded`, and similar classes | Restore styles first, then identify components |
+| Native semantic HTML | Contains `form`, `table`, `button`, `input`, `section`, and similar tags | Convert directly to framework components |
+| Pure div | Mostly `div` and `span` with many inline styles | Apply pure-div rules |
+| Figma or absolute-positioned export | High `position:absolute` ratio, dense coordinates, generated-looking class names | Restore in phases before generating code |
+| Local fragment | Shell incomplete or only a component fragment | Convert only the current region |
 
-| 类型 | 识别信号 | 默认处理 |
-| --- | --- | --- |
-| 框架/组件 HTML | AntD / Element / 组件式标签明显 | 保留结构并映射到项目组件 |
-| utility class 高保真 HTML | `w-[...]`、`h-[...]`、`flex`、`gap-*`、`rounded` 等明显 | 先恢复样式，再做组件识别 |
-| 原生语义 HTML | 有 `form`、`table`、`button`、`input`、`section` 等 | 直接转换为框架组件 |
-| 纯 div | `div` / `span` 为主、内联样式多 | 结合纯 div 规则处理 |
-| Figma / 绝对定位导出 | `position:absolute` 占比高、坐标密集、类名生成感强 | 先走分阶段恢复，再生成代码 |
-| 局部片段 | 壳层不完整或只是一段组件片段 | 只转换当前区域 |
+| High-fidelity supplement | Explanation |
+|---|---|
+| User explicitly says high fidelity | Treat as high fidelity even when the script classifies it as `html` |
+| Coordinate, `clip-path`, `data-svg`, funnel, or pixel-assembly signals | Treat directly as high fidelity |
+| Script artifacts are auxiliary | `.json` and `.md` must not override visual facts from original HTML |
+| Low-confidence signals | When regions are too few, charts are too few, or text is abnormally merged, increase the weight of original HTML and restrict component replacement |
 
-| 高保真补充规则 | 说明 |
-| --- | --- |
-| 用户明说高保真 | 即使脚本分类结果是 `html`，也仍按高保真处理 |
-| 坐标 / clip-path / data-svg / 漏斗 / 像素拼装信号 | 直接按高保真处理 |
-| 脚本产物只做辅助 | `.json` / `.md` 不得反过来覆盖原始 HTML 的视觉事实 |
-| 低置信度信号 | 区域太少、图表偏少、文本异常合并时，要提升原始 HTML 权重并收紧组件替换范围 |
+## 7. Detection signals
 
-## 7. 检测信号
+### 7.1 Icon signals
 
-### 7.1 图标信号
+| Signal category | Concrete signals |
+|---|---|
+| SVG or vector | `svg`, `path`, `use`, `symbol` |
+| Image icon | `img`, sprite sheet, or small icon in a background image |
+| Class icon | `i` tag, `icon-*`, `iconfont`, `anticon`, `el-icon` |
+| Interaction icon | Icon-only button, table action icon, input prefix/suffix icon, or status icon |
+| Semantic icon | A PRD or label gives only an operation word without a concrete graphic |
 
-| 信号类别 | 具体信号 |
-| --- | --- |
-| SVG / 向量 | `svg` / `path` / `use` / `symbol` |
-| 图片类图标 | `img`、雪碧图、背景图里的小图标 |
-| 类名类图标 | `i` 标签、`icon-*`、`iconfont`、`anticon`、`el-icon` |
-| 交互类图标 | 纯图标按钮、表格操作图标、输入框前后缀图标、状态图标 |
-| 语义类图标 | PRD / 文案中只有语义、没有具体图形的操作词 |
+| Icon handling rule | Explanation |
+|---|---|
+| Source order | Follow the icon-source order in `frontend-policy.md` |
+| Stage 1 record | Record key icon mappings in the handoff for Stage 2 and final code generation |
+| First choice | First find the closest real component icon in the project icon system or an installed icon library |
+| Keeping original `svg` | Only a real SVG asset may be a fallback |
+| Forbidden original `svg` | Placeholder geometry, decorative paths, and background fragments cannot be the final icon |
+| Special judgment | `sparkline`, miniature trend lines, and miniature area charts are charts even when small |
+| Delivery | Report the icon source level and key icon mappings |
 
-| 图标处理规则 | 说明 |
-| --- | --- |
-| 来源顺序 | 遵循 `frontend-policy.md` §图标来源顺序 |
-| Stage 1 记录 | handoff 中记录关键图标映射，供 Stage 2 和最终代码生成使用 |
-| 优先动作 | 先在项目图标体系或已安装图标库里找外观最接近的真实组件图标 |
-| 允许保留原始 `svg` | 只有“真实 svg 资产”才允许作为 fallback |
-| 禁止保留原始 `svg` | 占位几何、装饰 path、背景碎片等不能直接当最终 icon |
-| 特殊判断 | `sparkline`、迷你趋势线、迷你面积图即使尺寸小，也按图表处理 |
-| 交付要求 | 汇报里说明图标来源层级与关键图标映射 |
+### 7.2 Chart signals
 
-### 7.2 图表信号
+| Signal category | Concrete signals |
+|---|---|
+| Direct chart | `canvas`, chart `svg`, axes, legends, tooltips, series, data labels, trend lines |
+| Graphic structure | Bar, column, line, area, pie, donut, radar, funnel, scatter, or gauge |
+| Page structure | Statistic cards plus trend area, time-dimension switcher, chart filter, or chart tab |
+| Container name | `chart`, `graph`, `trend`, `analysis`, `echarts`, `g2`, `plot` |
+| Semantic signal | A PRD or label gives analysis semantics without a concrete graphic |
 
-| 信号类别 | 具体信号 |
-| --- | --- |
-| 直接图表信号 | `canvas`、图表 `svg`、坐标轴、图例、tooltip、series、数据标签、趋势线 |
-| 图形结构信号 | 柱状图、条形图、折线图、面积图、饼图、环图、雷达图、漏斗图、散点图、仪表盘 |
-| 页面结构信号 | 统计卡片 + 趋势区、时间维度切换、图表筛选器、图表 Tab |
-| 容器命名信号 | `chart`、`graph`、`trend`、`analysis`、`echarts`、`g2`、`plot` |
-| 语义信号 | PRD / 文案中只有语义、没有具体图形的分析类模块 |
+| Chart handling rule | Explanation |
+|---|---|
+| Multiple signals in one region | Score chart signals first. Treat `linearGradient` only as supporting evidence |
+| Multiple charts in a small region | Keep every chart's container, semantics, and relative position. Do not retain only one for simplicity |
+| Line, area, bar, pie, and funnel | Treat as chart semantics. Do not downgrade early to decorative background or progress bar |
+| Linear chart count | Implement line, area, sparkline, and miniature trend charts with the source's real trend-line or series count. Do not remove, merge, or replace multiple lines with a single decorative trend |
+| Multi-trend comparison | Implement every trend and retain legends, colors, and comparison relationships. Do not replace it with one trend |
+| Semantic-only chart | Record chart semantics and let the next stage implement it according to the chart-source order in `frontend-policy.md` |
+| Delivery | Record matched signals and chart-type mappings in the handoff |
 
-| 图表处理规则 | 说明 |
-| --- | --- |
-| 同区域多种信号 | 先按图表信号计分，`linearGradient` 只作为辅助线索 |
-| 小区域多图表 | 同一小区域内如果存在多个图表或多种图表组合，不能为了简化而只保留一个；要逐个保住其容器、语义和相对位置 |
-| 折线 / 面积 / 柱条 / 饼 / 漏斗 | 识别为图表语义，不要提前降级成装饰背景或进度条 |
-| 线性图表数量 | 折线图、面积图、sparkline、迷你趋势图等线性图表必须按原稿真实趋势线 / series 数量实现，不能少线、并线、偷换成单线，也不要把多线图误还原成单指标装饰趋势 |
-| 多趋势对比图 | 多个趋势的对比图表必须把每条趋势都实现出来，并保留图例、颜色和相对比较关系，不能偷换成单趋势图 |
-| 仅有语义无图形 | 仍按图表语义记录，由后续阶段按 `frontend-policy.md` §图表来源顺序 落地 |
-| 交付要求 | handoff 中至少记录信号命中和图表类型映射 |
+### 7.3 Page archetypes
 
-### 7.3 页面原型
+| Archetype | Typical page | Required constraint |
+|---|---|---|
+| `funnel-metric-dashboard` | 使用情况 | Preserve the funnel area. Keep the KPI and sparkline relationship in the same card |
+| `comparison-grid-with-inline-trends` | 价值情况 | Make the comparison matrix primary. Bind each metric to its inline trend. Do not aggregate into one large chart |
+| `list-table-with-kpis` | 报错统计 | Keep the top KPI, filter, table, and pagination regions complete |
+| `workflow-detail-with-compare-panels` | 任务详情 | Preserve shell, notice bar, left/right comparison, processing area, timeline, and upload area before replacing leaf controls |
 
-| archetype | 典型页面 | 强制约束 |
-| --- | --- | --- |
-| `funnel-metric-dashboard` | 使用情况 | 漏斗区整体保真；KPI + sparkline 同卡关系不可拆坏 |
-| `comparison-grid-with-inline-trends` | 价值情况 | 以比较矩阵为主；每列指标与其行内趋势绑定；禁止误聚成单一大图 |
-| `list-table-with-kpis` | 报错统计 | 顶部 KPI + 筛选区 + 表格区 + 分页区必须完整存在 |
-| `workflow-detail-with-compare-panels` | 任务详情 | 壳层、提醒条、左右对比、处理区、时间线、上传区先保真，再替换叶子控件 |
+When an archetype conflicts with component replacement, the archetype wins and component replacement is downgraded.
 
-原型与组件替换冲突时，**原型优先，组件替换降级**。
+## 8. Componentization strategy
 
-## 8. 组件化策略
+### 8.1 Choosing component sources
 
-### 8.1 组件来源选择
+| Item | Rule |
+|---|---|
+| Overall order | Follow the component-source order in `frontend-policy.md`, including the same order for icons and charts |
+| Replacement granularity | Replace one region at a time and evaluate each region |
+| Documentation match | First understand purpose, props, and examples from project documentation, then confirm the import path in real source |
+| Base-component layer | Enter the installed-library layer only when the project component system in the first three layers cannot cover the region |
+| New dependency | Reuse an existing component or native implementation and record a non-blocking downgrade |
+| Report | Record reuse or downgrade. New dependency must be `not applicable` |
+| Charts | Follow the chart-source order in `frontend-policy.md` uniformly |
 
-| 项 | 规则 |
-| --- | --- |
-| 总顺序 | 遵循 `frontend-policy.md` §组件来源优先级（图标 / 图表同表） |
-| 替换粒度 | 一次只对一个区域做组件替换，逐区评估 |
-| 文档层命中 | 先按项目文档理解用途 / props / 示例，再用真实源码确认导入路径 |
-| 基础组件层 | 项目自身组件体系（前 3 层）无法覆盖时才进入已安装组件库层 |
-| 新依赖 | 复用已有组件或原生实现，并记录非阻断降级 |
-| 汇报要求 | 记录复用或降级方案；新增依赖必须为“不涉及” |
-| 图表场景 | 统一按 `frontend-policy.md` §图表来源顺序 |
+### 8.2 Low-risk standard componentization
 
-### 8.2 低风险标准结构组件化口径
+| Item | Rule |
+|---|---|
+| General rule | For low-risk standard structures with a clear visual contract, do not stop at fidelity-only merely because project-private evidence is weak |
+| Base-component condition | The first three project layers have no usable component evidence, but the project has `antd` or `antd-mobile` installed and used in real code and the region is standard |
+| Default candidates | Button, input, textarea, dropdown, radio, checkbox, switch, search/filter form, table, pagination, tab strip, timeline, upload area, dialog, drawer |
+| Fallback condition | Fall back to fidelity-only only when componentization would directly damage main layout, region boundaries, inline atomic content, key visual hierarchy, or obvious interaction |
+| Complex-page exception | For high-fidelity pages with many charts, tables, timelines, uploads, pagination, or strong left/right comparison, first preserve layout, then componentize mature structures and leaf components rather than staying fidelity-only |
 
-| 项 | 规则 |
-| --- | --- |
-| 总原则 | 对低风险、标准结构、视觉契约清楚的区域，不要因为缺少很强的项目私有组件证据就停在 fidelity-only |
-| 基础组件层启用条件 | 项目前 3 层没有可用组件证据，但当前工程已安装并真实使用 `antd` / `antd-mobile`，且区域属于标准结构 |
-| 默认可积极组件化的区域 | 按钮、输入框、文本域、下拉选择、单选、多选、开关、搜索/筛选表单、表格、分页、标签页、时间线、上传区、弹窗、抽屉 |
-| 回退条件 | 只有当组件化会直接破坏主布局、区域边界、行内原子内容、关键视觉层次或明显交互时，才回退到 fidelity-only |
-| 复杂页例外 | 对图表多、表格多、时间线/上传/分页并存、左右对比强的高保真页面，上述积极组件化默认降级为“先保布局，后成熟结构组件化 + 叶子组件化”，而不是长期停在 fidelity-only |
+### 8.3 Stage 2 gates
 
-### 8.3 Stage 2 门槛
+| Gate | Rule |
+|---|---|
+| Component candidate | The candidate component must be explicit |
+| Key attributes | Key `props`, `mode`, and `layout` must be inferable |
+| Style patch | State which styles must be added to match the source |
+| Detail finish | After a component takes over, complete visible details including padding, border, radius, shadow, text color, font size, weight, line height, spacing, alignment, state colors, and text content |
+| Fallback | Provide a failure fallback when componentization is unsuitable |
+| Evidence | By default, provide source evidence, key props, style patch, and fallback together |
+| Low-risk relaxation | For low-risk standard structures, evidence may be satisfied by project components, similar pages, an installed and used `antd` or `antd-mobile`, or an HTML semantic and visual contract that maps stably to a base component |
 
-| 门槛 | 规则 |
-| --- | --- |
-| 组件候选 | 必须能明确候选组件 |
-| 关键属性 | 能反推出关键 `props / mode / layout` |
-| 样式补丁 | 明确需要补哪些样式才能贴近原稿 |
-| 细节收尾 | 组件接管后必须继续补齐 padding、边框、圆角、阴影、字色、字号、字重、行高、内外边距、对齐、状态色和文本内容等明显细节，保证一比一还原 |
-| 回退方案 | 若不适合组件化，要有失败回退 |
-| 来源证据 | 默认要求“来源证据 + 关键 props + 样式补丁 + 回退方案”同时具备 |
-| 低风险放宽 | 对低风险标准结构，来源证据可放宽为：项目自身组件 / 相似页面 / 已安装并真实使用的 `antd` / `antd-mobile` / HTML 语义和视觉契约足以稳定映射到基础组件 |
+### 8.4 Execution additions
 
-### 8.4 执行层补充规则
+| Structure | Default component tendency |
+|---|---|
+| Form controls | `Form`, `Form.Item`, `Input`, `Input.TextArea`, `Select`, `Radio.Group`, `Checkbox.Group`, `Switch` |
+| Lists and tables | `Table` or project table wrapper plus `Pagination` |
+| Ordinary action area | `Button`, `Space` |
+| Switching structure | `Tabs` |
+| Trail structure | `Timeline` |
+| Upload structure | `Upload` |
+| Overlay shell | `Modal`, `Drawer` |
 
-| 结构类型 | 默认组件倾向 |
-| --- | --- |
-| 表单控件 | `Form`、`Form.Item`、`Input`、`Input.TextArea`、`Select`、`Radio.Group`、`Checkbox.Group`、`Switch` |
-| 列表与表格 | `Table` / 项目表格封装 + `Pagination` |
-| 常规动作区 | `Button`、`Space` |
-| 切换结构 | `Tabs` |
-| 轨迹结构 | `Timeline` |
-| 上传结构 | `Upload` |
-| 浮层壳体 | `Modal`、`Drawer` |
+| Execution rule | Explanation |
+|---|---|
+| Script slot decision | Treat low-risk standard slots as active component candidates only when `componentizationMode.mode != conservative` and `analysisConfidence.level = high` |
+| Conservative slot meaning | When `componentizationMode.mode = conservative`, `table`, `chart`, `section`, `form`, `filter`, `tabs`, and `page-pattern` slots are reminders only until macro layout is stable. They must not drive large componentization |
+| Conservative second look | Once macro layout, region boundaries, and block order are stable, revisit `Tabs`, `Timeline`, `Table`, `Pagination`, `Upload`, `Modal`, and `Drawer` and prefer real mature components |
+| No arbitrary fallback | Do not fall back an entire block arbitrarily on ordinary pages. In conservative mode, it is acceptable to retain a fidelity block first and replace only leaf controls |
+| Only condition for overturning | Overturn the script's active decision only when you can show that componentization would damage main layout, region boundaries, atomic content, or key visual hierarchy |
 
-| 执行规则 | 说明 |
-| --- | --- |
-| 脚本 slot 决策 | 只有在 `componentizationMode.mode != conservative` 且 `analysisConfidence.level = high` 时，才把低风险标准结构 slot 视为“积极组件化候选” |
-| 保守模式下的 slot 口径 | 若 `componentizationMode.mode = conservative`，则 `table/chart/section/form/filter/tabs/page-pattern` 这类 slot 在宏观布局稳定前只作为提醒，不得直接驱动大块组件化 |
-| 保守模式下的二次回看 | 一旦宏观布局、分区边界和区块顺序已稳定，必须回看 `Tabs`、`Timeline`、`Table`、`Pagination`、`Upload`、`Modal`、`Drawer` 等成熟结构，优先把它们落成真实组件 |
-| 禁止随意回退 | 在普通页面里不要随意整块回退；但在保守模式里，允许优先保留 fidelity block，再只替换叶子控件 |
-| 唯一允许推翻条件 | 只有当你能明确证明该组件化会破坏主布局、区域边界、原子内容或关键视觉层次时，才允许推翻脚本的积极决策 |
+### 8.5 High-risk component error table
 
-### 8.5 高风险组件禁错表
+| Component or scenario | Allowed when | Forbidden |
+|---|---|---|
+| `Badge` / `Tag` | Use `Tag` only when the whole block is a backgrounded, bordered, rounded tag block | Do not map a colored dot plus status text directly to `Tag` |
+| `Descriptions` | `layout`, `column`, `bordered`, colon, and spacing can match the source | Do not apply default `Descriptions` to a vertical unbordered detail block |
+| `Progress` | Use `type="line"` for bar progress. Use `circle` or `dashboard` only for clear circular or gauge geometry | Do not make linear progress circular |
+| Funnel chart | Preserve level order, width differences, label/value relationship, and layer spacing | Do not downgrade it to ordinary vertical cards |
+| `Tabs` / `Timeline` / `Upload` | Once macro layout is stable, prefer real components when boundary, interaction role, orientation, and node structure match the source, then complete styles | Do not apply default appearance when it damages shell layout, node rhythm, border, background, or left/right relationship. Adjust props or styles |
+| Table borders and widths | Preserve bordered versus borderless form. Do not average away width differences or hard-code every width. Follow source proportions and reading rhythm |
+| Inline atomic content | Use `inline-flex`, `white-space: nowrap`, baseline alignment, and similar tools when needed | Do not split number plus unit, amount plus currency, or value plus `%` from one visual row into two |
+| Large layout container | Prefer flex, grid, percentages, and `minmax` | Do not hard-code `width` or `height` through every page and module layer |
+| Visible interaction | Add at least basic usable behavior even without a real API | Do not draw static appearance without state changes |
+| `cursor:pointer` | Treat it as an interaction contract and implement a real operation, switch, expand/collapse, navigation, or placeholder handler | Keeping only the hand-cursor style is forbidden |
 
-| 组件 / 场景 | 允许使用条件 | 禁止事项 |
-| --- | --- | --- |
-| `Badge` / `Tag` | 整块本身就是带背景、边框、圆角的标签块时才允许 `Tag` | 彩色小圆点 + 状态文本时不要直接替换成 `Tag` |
-| `Descriptions` | `layout`、`column`、`bordered`、冒号、间距都能贴近原稿时 | 上下布局且无边框的详情块不要直接套默认 `Descriptions` |
-| `Progress` | 条状进度优先 `type="line"`；只有明确圆形或仪表盘几何时才允许 `circle` / `dashboard` | 不要把线性进度误做成圆形进度 |
-| 漏斗图 | 必须保留层级顺序、宽度差、标签/数值关系和分层间距 | 不要降级成普通纵向卡片堆叠 |
-| `Tabs` / `Timeline` / `Upload` | 宏观布局稳定后，若边界、交互角色、朝向、节点结构与原稿一致，应优先使用真实组件，并补齐对应样式 | 若组件默认外观会改坏壳层布局、节点节奏、边框背景或左右关系，就不要直接套默认外观；必须继续补样式或调整 props |
-| 表格边框与列宽 | 表格若原稿是有边框表格，就不要还原成无边框；若原稿是无边框，就不要强加边框。列宽既不要平均瞎分，也不要全部写死；应尽量保留原稿的列宽占比与阅读节奏 |
-| 行内原子内容 | 必要时用 `inline-flex`、`white-space: nowrap`、基线对齐等方式保行 | 不要把数字 + 单位、金额 + 币种、数值 + `%` 等同一视觉行拆成两行 |
-| 大布局容器 | 优先用 `flex` / `grid` / 百分比 / `minmax` 等活动布局 | 不要整页和大模块层层写死 `width` / `height` |
-| 明显交互 | 至少补齐基础可用行为，即使没有真实接口 | 不要只画静态外观而不补状态切换 |
-| `cursor:pointer` | 只要原稿明确出现 `cursor:pointer` 或等价点击 affordance，就把它视为交互契约；不能只保留手型样式，必须落成真实可触发的操作、切换、展开/收起、跳转或占位 handler |
+## 9. Stage 1 and Stage 2
 
-## 9. Stage 1 / Stage 2
+| Stage | Goal | Main actions | Output |
+|---|---|---|---|
+| Stage 1 | Restore full-page visual structure first | Fix the shell, main columns, region order, and content completeness. Original HTML is the main source | Stable page skeleton |
+| Stage 2 | Replace component slots proven safe | Componentize slot by slot, prefer mature `Tabs`, `Timeline`, `Table`, `Pagination`, and `Upload`, and finish props, styles, and details for high-risk slots. **Read and apply the assets mapping** | Final project code |
 
-| 阶段 | 目标 | 主要动作 | 输出 |
-| --- | --- | --- | --- |
-| Stage 1 | 先恢复整页视觉与结构 | 定住主壳层、主分栏、分区顺序、内容完整性；原始 HTML 是主依据 | 稳定页面骨架 |
-| Stage 2 | 再替换已证明安全的组件槽位 | 逐槽位组件化，优先处理 `Tabs`、`Timeline`、`Table`、`Pagination`、`Upload` 等成熟结构，并为高风险槽位补齐 props、样式与细节收尾；**读取并应用 assets 映射表** | 最终项目代码 |
+| Shared stage rule | Explanation |
+|---|---|
+| Stage 1 first | If Stage 1 still visibly differs in structure, do not continue to Stage 2 componentization |
+| Multiple fragments | Unify the page shell, region boundaries, and shared data semantics before deciding which regions become local components |
+| Main-path extraction | Extract local components, functions, constants, helpers, types, hooks, and chart configuration on the main path |
+| Apply assets mapping | Before Stage 2, read `.frontend/html-analysis/<task-stem>-assets-mapping.json`, keep and connect real assets according to the current mapping, and require visual or component evidence for replacements |
+| Stage 2 finish | Recheck padding, border, radius, shadow, text color, font size, text content, spacing, and alignment before Stage 2 ends |
+| Final delivery | Write directly into the project target directory |
+| `write_todos` throughout | Stage 1 lists a page-module checklist and a separate script checklist. Stage 2 completes each module from the checklist to prevent omissions |
 
-| Stage 共通规则 | 说明 |
-| --- | --- |
-| Stage 1 先行 | 如果 Stage 1 结果与原稿还有明显结构偏差，禁止继续做 Stage 2 组件化 |
-| 同页多片段 | 先统一页面壳层、分区边界和共享数据语义，再决定哪些区域拆成局部组件 |
-| 主线抽取 | 在主线里完成局部组件、函数、常量、helper / type / hook / 图表配置抽取 |
-| Assets 映射表应用 | Stage 2 开始前必须读取 `.frontend/html-analysis/<task-stem>-assets-mapping.json`，按当前映射保留真实资源并接入项目；候选替换须有视觉/组件证据 |
-| Stage 2 收尾 | Stage 2 结束前完成 padding、边框、圆角、阴影、字色、字号、文本内容、间距和对齐的样式复核 |
-| 最终交付 | 直接写入项目目标目录 |
-| write_todos 贯穿 | Stage 1 先列页面级模块清单，并单独列脚本清单；Stage 2 再按清单逐项完成模块落盘，防止实现遗漏 |
+### 9.1 Multiple HTML fragments on one page
 
-### 9.1 同页多段 HTML 拆分策略
+| Step | Rule |
+|---|---|
+| 1 | Choose one unique main page entry file |
+| 2 | Merge fragments into a page-level region sketch such as filter, statistics, chart, table, dialog, and detail regions |
+| 3 | Write the visible `write_todos` list first, with a page-module checklist and script checklist that identify entry, regions, local components, reusable logic, and style files |
+| 4 | Keep the page shell, route entry, state orchestration, data fetching, and region assembly in the main page |
+| 5 | Split clear regions into local components in the same directory instead of multiple pseudo-page directories |
+| 6 | Extract functions, constants, state mappings, column definitions, chart configuration, local helpers, and types reused on the page nearby |
 
-| 步骤 | 规则 |
-| --- | --- |
-| 1 | 先确定唯一的主页面入口文件 |
-| 2 | 先合并成页面级分区草图，例如筛选区、统计区、图表区、表格区、弹窗区、详情区 |
-| 3 | 先写出 `write_todos` 可见清单（页面模块清单 + 脚本清单），按页面模块逐项列出入口、分区、局部组件、复用逻辑和样式文件 |
-| 4 | 主页面保留页面壳层、路由入口、状态编排、数据获取和分区装配 |
-| 5 | 清晰分区拆成同目录局部组件，而不是拆成多个伪页面目录 |
-| 6 | 同页复用的函数、常量、状态映射、列定义、图表配置、局部 helper / type 就近抽取 |
+### 9.1.1 Apply the assets mapping
 
-### 9.1.1 Assets 映射表应用
+Read the current mapping with `schemaVersion=2` and `assetsReady=true`. Connect real assets by `targetPath` and retain URL suffixes through `urlSuffix`. Follow project configuration for imports. Keep unknown resources. Treat replacement candidates as suggestions and prioritize visual evidence. Do not follow gray placeholders or horizontal-line replacements from an older mapping, and do not measure quality by asset retention rate. See `assets-processing-guide.md` for detail.
 
-读取当前输入的 schemaVersion=2 映射，assetsReady=true。真实资源按 targetPath 接入，URL 后缀按 urlSuffix 保留；实际 import 遵循项目配置。未知资源保留，替换候选仅作建议，视觉证据优先。不得服从旧版映射中的灰色占位/横线替换，也不以资源保留率衡量质量。详细规则见 assets-processing-guide.md。
+### 9.2 Low-confidence execution mode
 
-### 9.2 低置信度执行模式
+| Trigger | Rule |
+|---|---|
+| `analysisConfidence.level != high` | Enter low-confidence mode |
+| Too few regions | The source clearly has multiple large blocks but only a few regions were identified |
+| Missing obvious block | An obvious chart, pagination, timeline, or upload region was not identified |
+| Abnormal text | A text region contains a large abnormal merge |
+| `componentizationMode.mode = conservative` | Use the complex-page conservative mode even when scripts are available |
 
-| 触发条件 | 规则 |
-| --- | --- |
-| `analysisConfidence.level != high` | 进入低置信度模式 |
-| 区域过少 | 原稿明显有多个大块，但只识别出极少区域 |
-| 缺失明显区块 | 图表 / 分页 / 时间线 / 上传等明显区域没有被识别出来 |
-| 文本异常 | 文本区域出现大面积异常合并 |
-| `componentizationMode.mode = conservative` | 即使脚本可用，也默认按复杂页保守模式执行 |
+| Low-confidence action | Rule |
+|---|---|
+| Primary source | Original HTML is primary. Manifest is an auxiliary lookup |
+| Componentization scope | Forbid large-block componentization. Allow only leaf control or already-stable small-slot replacement |
+| Mature-structure exception | When boundaries, orientation, nodes, and interaction roles for `Tabs`, `Timeline`, `Table`, `Pagination`, or `Upload` are stable, still prefer real components |
+| Order | Complete page regions and macro layout first, then consider Stage 2 |
+| Fallback | When safe component replacement cannot be proved, keep the fidelity structure |
+| Tables/charts | Preserve block boundaries, header/column relationships, and chart/filter/legend/text positions. Do not let script slots decide the final component implementation |
 
-| 低置信度模式动作 | 规则 |
-| --- | --- |
-| 主依据 | 原始 HTML 是主依据，manifest 只做辅助点查 |
-| 组件化范围 | 禁止大块组件化，只允许叶子控件替换或已经稳定的小槽位替换 |
-| 成熟结构例外 | 当 `Tabs`、`Timeline`、`Table`、`Pagination`、`Upload` 等结构的边界、朝向、节点与交互角色已经稳定时，仍应优先落成真实组件 |
-| 顺序 | 先补整页分区和宏观布局，再考虑 Stage 2 |
-| 回退 | 某块无法证明组件替换安全时，直接保留 fidelity structure |
-| 表格/图表 | 先保住区块边界、表头/列关系、图表与筛选/图例/说明文字的相对位置；不要让脚本 slot 直接决定最终组件实现 |
+## 10. Happy-path example
 
-## 10. Happy Path 示例
+The compact example below aligns the process and does not replace the general rules.
 
-下面保留一个紧凑示例，只用于对齐流程，不再承担通用规则说明。
-
-### 10.1 输入
+### 10.1 Input
 
 ```html
 <div class="w-[780px] h-[160px] p-4 bg-white rounded border border-gray-300 flex flex-col gap-4">
@@ -335,59 +333,59 @@ Assets 处理总结将作为后续"编码前简报"的输入材料。映射表�
 </div>
 ```
 
-### 10.2 流程示例
+### 10.2 Process example
 
-| 阶段 | 结果示例 |
-| --- | --- |
-| Stage 0 | HTML 类型：utility class / Tailwind 高保真；视觉契约锁定：4px 圆角、28px KPI 字号、趋势色保留 |
-| Stage 1 | Panel / MetricCard / Tooltip / TrendDelta / Sparkline 槽位被识别出来 |
-| Stage 2 | `Card`、`Tooltip`、图标、图表等在不破坏视觉契约的前提下落成真实组件 |
-| Stage 3 | 按 §11 的通用校验与汇报模板执行 |
+| Stage | Example result |
+|---|---|
+| Stage 0 | HTML type: utility-class / Tailwind high fidelity. Visual contract fixed: 4px radius, 28px KPI size, and trend colors retained |
+| Stage 1 | Panel, MetricCard, Tooltip, TrendDelta, and Sparkline slots identified |
+| Stage 2 | `Card`, `Tooltip`, icons, and charts become real components without damaging the visual contract |
+| Stage 3 | Run the general checks and report template in §11 |
 
-## 11. 项目说明、写入、校验、汇报
+## 11. Project notes, writing, validation, and reporting
 
-### 11.1 项目说明优先级
+### 11.1 Project-document priority
 
-| 项 | 规则 |
-| --- | --- |
-| 优先级 | 遵循 `frontend-policy.md` §项目说明优先级 |
-| 默认读取 | 应用结构、API、技术栈、路由/菜单/权限、状态管理、样式体系都先看项目 `architecture/` |
-| 缺失时 | 回退到源码扫描 |
+| Item | Rule |
+|---|---|
+| Priority | Follow project-document priority in `frontend-policy.md` |
+| Default reads | Read application structure, API, stack, routes/menu/permissions, state management, and style system in project `architecture/` first |
+| When absent | Fall back to source scanning |
 
-### 11.2 写入文件
+### 11.2 Files to write
 
-| 项 | 规则 |
-| --- | --- |
-| 写入位置 | 默认直接写项目文件 |
-| 命名与样式 | 必须跟随项目真实命名与样式约定 |
+| Item | Rule |
+|---|---|
+| Location | Write project files directly by default |
+| Naming and styles | Follow the project's actual naming and style conventions |
 
-### 11.3 通用校验清单
+### 11.3 General validation checklist
 
-| 检查项 | 要求 |
-| --- | --- |
-| import | 路径可解析 |
-| 样式 | style class 存在 |
-| 模板残留 | 没有残留模板内容 |
-| JSX 注释 | JSX 中没有 HTML 注释 |
-| 分区数量 | 与原稿一致或可解释 |
-| 字段/按钮 | 必填字段和按钮文案没有丢失 |
-| 图标 | 图标导入与引用可解析；纯图标按钮补 `Tooltip` 和 `aria-label`；图标按原稿与项目证据处理，映射只辅助盘点 |
-| Assets 映射表应用 | 已读取映射表；映射表中的每个 asset 都在代码中被正确处理；真实资源已接入；采用的替换有证据；无未知资源占位 |
-| 图表 | 图表容器、数据结构、类型映射自洽；不退回假图表；sparkline 也是真图表；线性图表的趋势线 / series 数量与高保真一致 |
-| 多图表完整度 | 同一局部区域内的多图表 / 复合图表都已保留，没有漏掉小图表、辅助图、对比图或其中某条趋势 |
-| 高风险组件 | 没有发生模式误判，例如 dot status -> Tag、line progress -> circle progress、vertical plain detail -> default Descriptions |
-| 关键组件 | `props / mode / layout` 与源稿视觉一致 |
-| 组件化说明 | 能说明替换了哪个源区块、为何适合该组件、补了哪些 props 和样式 |
-| 样式细节 | padding、边框、圆角、阴影、字色、字号、字重、行高、内外边距、对齐、状态色、文本内容等用户一眼可见的细节已补齐 |
-| 成熟结构组件化 | `Tabs`、`Timeline`、`Table`、`Pagination`、`Upload`、`Modal`、`Drawer` 等标准成熟结构已优先落成真实组件；若未落成，已能明确说明原因 |
-| 表格还原 | 表格边框形态、列宽占比、列头节奏和内容密度与原稿一致或可解释 |
-| 交互契约 | `cursor:pointer`、展开/收起、Tab 切换、分页切换、上传入口、操作按钮等显性交互都已落成真实可触发行为，而不只是视觉占位 |
-| 原子内容 | 数字 + 单位、金额 + 币种、数值 + `%` 等没有被误拆成两行 |
-| 大布局 | 没有无意义地层层写死宽高；父子尺寸关系主要通过继承、flex、grid、百分比表达 |
-| 组件证据 | 复用组件都有真实项目证据；若用了项目文档中的组件，也确认过源码和导出方式 |
-| 同页多段 HTML | 已统一成一个页面级实现，并完成主线抽取 |
+| Check | Requirement |
+|---|---|
+| import | Path resolves |
+| styles | Style class exists |
+| template residue | No template content remains |
+| JSX comments | No HTML comments remain in JSX |
+| region count | Matches the source or is explained |
+| fields/buttons | Required fields and button copy are not lost |
+| icons | Icon imports and uses resolve. Icon-only buttons add `Tooltip` and `aria-label`. Handle icons through source and project evidence, with mappings used only for inventory |
+| assets mapping | Mapping was read. Every mapped asset is handled correctly in code. Real assets are connected, replacements have evidence, and there are no unknown-resource placeholders |
+| charts | Chart container, data structure, and type mapping are consistent. Do not fall back to fake charts. Sparklines are real charts. Linear chart trend-line and series counts match high fidelity |
+| multiple-chart completeness | Every chart and composite chart in the same local region remains, including small, auxiliary, comparison charts, and every trend |
+| high-risk components | No pattern misclassification such as dot status to `Tag`, line progress to circle, or plain vertical detail to default `Descriptions` |
+| key components | `props`, `mode`, and `layout` match source visuals |
+| componentization report | State which source region was replaced, why the component fits, and which props and styles were added |
+| style details | Visible details such as padding, borders, radius, shadow, colors, font size, weight, line height, spacing, alignment, state colors, and text content are complete |
+| mature componentization | `Tabs`, `Timeline`, `Table`, `Pagination`, `Upload`, `Modal`, and `Drawer` are real components where appropriate. If not, give a clear reason |
+| table fidelity | Borders, column proportions, header rhythm, and content density match or are explained |
+| interaction contract | `cursor:pointer`, expand/collapse, tab switching, pagination, upload entries, and action buttons are real triggerable behavior, not visual placeholders |
+| atomic content | Number plus unit, amount plus currency, and value plus `%` are not accidentally split into two lines |
+| large layout | No meaningless fixed width and height at every level. Parent/child sizing mainly uses inheritance, flex, grid, and percentages |
+| component evidence | Reused components have real project evidence. Documentation components were also checked in source with their export form |
+| multiple fragments | Multiple HTML fragments are unified into one page-level implementation and main-path extraction is complete |
 
-### 11.4 汇报格式
+### 11.4 Report format
 
 ```text
 【HTML 转换结果】
@@ -406,10 +404,10 @@ HTML 类型：<type>
 验证：通过 / 待修正
 ```
 
-### 11.5 汇报后的强制动作
+### 11.5 Required action after reporting
 
-| 动作 | 规则 |
-| --- | --- |
-| 1 | 输出完 `【HTML 转换结果】` 后，返回 `/autodev-code` 主流程执行项目级验证、统一前端回检，并按 code 节点收尾规则推进到 `code_done` |
-| 2 | 不发起额外回检选择，不询问是否进入独立回检流程 |
-| 3 | 禁止引用已移除的内部回检路线或其参考文件 |
+| Action | Rule |
+|---|---|
+| 1 | After outputting `【HTML 转换结果】`, return to the `/autodev-code` main flow for project validation and unified frontend review, then follow code-node closeout rules to `code_done` |
+| 2 | Do not start an additional review choice or ask whether to enter an independent review flow |
+| 3 | Do not reference removed internal review routes or their reference files |

@@ -1,123 +1,120 @@
-﻿# 纯 div 核心规则
+# Pure-div core rules
 
-本文中提到的 `SKILL.md` 均指 code 根技能 `../../../../../SKILL.md`。
+Every `SKILL.md` mentioned here refers to the code root skill at `../../../../../SKILL.md`.
 
-当处理纯 div 或绝对定位 HTML 时，把这份文件作为默认的小模型参考。
+Use this as the default small-model reference when handling pure-div or absolutely positioned HTML.
 
-只有当这份核心文件不足以解决当前失败模式时，才继续读取更重的 `pure-div-converter.md`。
+Continue to the heavier `pure-div-converter.md` only when this core file does not cover the current failure mode.
 
-## 核心目标
+## Core goal
 
-把纯 div 或 Figma 风格 HTML 转成与项目技术栈匹配的框架代码，同时保留布局，并避免自由发挥。
+Convert pure-div or Figma-style HTML into framework code that matches the project stack, preserves layout, and avoids free-form invention.
 
-## 默认流程
+## Default workflow
 
-1. 完成 HTML、项目资料与源码的只读准备，按 code 根技能的任务协议确认当前 TASK 已成功 `task_runner.py start` 并保存真实 `runId`；修复/恢复复用绑定正确的活动 run，不重复 start。start 前不得生成分析产物或复制项目 assets。
-2. 在 start 成功后运行 `prepare_html_analysis.py`（必填参数 `--project-root` / `--task-stem` / `--html-file`，完整命令以路线 `../../SKILL.md §4` 为准；已由上游生成产物时直接读取，不重复执行）：
-   - `autodev-code` 技能根目录：
+1. Complete read-only preparation for the HTML, project materials, and source. Follow the code root task protocol to confirm that the current TASK successfully ran `task_runner.py start` and save the real `runId`. Reuse the correct active run for repair or resume. Do not generate analysis artifacts or copy project assets before `start` succeeds.
+2. After `start` succeeds, run `prepare_html_analysis.py` with required `--project-root`, `--task-stem`, and `--html-file` arguments. Use the full command in `../../SKILL.md` §4. If upstream already generated the artifacts, read them instead of running the script again:
+   - From the `autodev-code` skill root:
      ```
      python -X utf8 references/frontend-html/with-absolute-html/scripts/prepare_html_analysis.py \
        --project-root <CODE_WORKSPACE> \
        --task-stem <task-stem> \
        --html-file <HTML_PATH>
      ```
-   - `references/frontend-html/with-absolute-html/` 目录：
+   - From `references/frontend-html/with-absolute-html/`:
      ```
      python -X utf8 scripts/prepare_html_analysis.py \
        --project-root <CODE_WORKSPACE> \
        --task-stem <task-stem> \
        --html-file <HTML_PATH>
      ```
-   - 脚本阶段要单独写成 `write_todos`，不要并入页面模块清单。
-3. 先读 `.frontend/html-analysis/<task-stem>-checklist.md`，再按需读 `.frontend/html-analysis/<task-stem>.md`。
-4. 以原始 HTML 加紧凑 handoff 作为视觉契约。
-5. 产出组件槽位计划：
-   - 用户组件
-   - 项目组件
-   - 相似页面模式
-   - UI 库原语
-   - fidelity-only
-6. 一次只转换一个区域。
-7. 优先输出框架代码。
+   Write the script phase as a separate `write_todos` item. Do not merge it into the page-module checklist.
+3. Read `.frontend/html-analysis/<task-stem>-checklist.md` first, then read `.frontend/html-analysis/<task-stem>.md` only as needed.
+4. Treat the original HTML plus the compact handoff as the visual contract.
+5. Produce a component-slot plan containing:
+   - User components
+   - Project components
+   - Similar-page patterns
+   - UI-library primitives
+   - Fidelity-only regions
+6. Convert one region at a time.
+7. Prefer framework code as the output.
 
-只有在以下情况才生成调试 HTML 或参考 HTML：
+Generate debug or reference HTML only in these cases:
 
-- 用户明确要求独立视觉回放 HTML
-- 本地视觉调试确实需要它
+- The user explicitly requests a standalone visual replay HTML.
+- Local visual debugging genuinely needs it.
 
-## 不可妥协项
+## Non-negotiable rules
 
-- 当 manifest 已存在时，不要把整份原始 HTML 直接传给弱模型。
-- 不要发明 section、字段、按钮或辅助区块。
-- 不要超出 HTML 或 PRD 明确给出的范围去改字段名。
-- 不要把整页重建成 Card/Grid/Tabs，除非用户明确要求组件优先重构。
-- 不要把 AntD / Element 组件默认 props 当成视觉事实。
-- 不要把原稿同一行的数字、单位、百分号、币种或短尾缀误拆成两行。
-- 不要把 `cursor:pointer` 只还原成手型样式而不补真实交互。
-- 不要漏掉同一小区域中的多个图表或多条趋势线。
-- 不要在大页面和大模块里层层写死 `width` / `height`。
-- 父容器已经是 `flex` 且子项明显等分时，不要在每个子项上继续写死宽度。
-- 明显上下排列的区域，不要误写成默认横向 `flex`；需要 `flex` 时显式写 `flex-direction: column`。
-- 对非组件区域，保持视觉忠实。
-- 对组件接管区域，抑制其中的原始层内容。
+- When a manifest exists, do not pass the entire original HTML to a weak model.
+- Do not invent sections, fields, buttons, or helper blocks.
+- Do not change field names beyond what the HTML or PRD explicitly gives.
+- Do not rebuild the entire page as Card, Grid, or Tabs unless the user explicitly requests component-first refactoring.
+- Do not treat default Ant Design or Element props as visual facts.
+- Do not accidentally split number, unit, percent sign, currency, or short suffix that appears on one source line into two lines.
+- Do not turn `cursor:pointer` into only a hand cursor style without adding real interaction.
+- Do not omit multiple charts or trend lines in the same small region.
+- Do not hard-code `width` and `height` at every level of a large page or module.
+- When the parent is already flex and its children are clearly equal, do not keep hard-coded widths on every child.
+- For clearly vertical regions, do not write the default horizontal flex direction. When flex is needed, set `flex-direction: column` explicitly.
+- Preserve visual fidelity for non-component regions.
+- For a region owned by a component, suppress its raw layer content.
 
-## 组件优先级
+## Component priority
 
-来源顺序遵循 `frontend-policy.md` §组件来源优先级。补充约束：只有当组件类型、关键 props / mode / layout 和补充样式都能从 HTML 反推出来时，才允许进入第 4 层（已安装 UI 库）。
+Follow the source order in `frontend-policy.md` under **Component sources**. Additional constraint: enter level 4, installed UI libraries, only when component type, key props, `mode`, `layout`, and supplemental styles can all be inferred from the HTML.
 
-布局约束（参见 `SKILL.md` §高保真 HTML 全局约束）：
+Layout constraints, also in the code root skill under high-fidelity HTML global constraints:
 
-- 父级已定义尺寸时子级优先继承 / 拉伸 / 比例，不重复写死整套宽高
-- 大容器优先 `flex` / `grid` / 百分比 / `minmax`；固定尺寸只留给局部稳定视觉盒子
-- 源 HTML 已有的 `display` / `flex-direction` / `justify-content` / `align-items` / `gap` / `overflow` 必须保留
-- 等分布局优先抽象成 `flex: 1` 或 grid 等分轨道，而不是保留一排重复的固定宽度
-- 明显纵向堆叠的结构优先保留块流或 `flex-direction: column`
+- When the parent defines dimensions, children should inherit, stretch, or use proportional layout instead of repeating a complete fixed width and height set.
+- Prefer flex, grid, percentages, and `minmax` for large containers. Keep fixed dimensions for stable local visual boxes.
+- Preserve `display`, `flex-direction`, `justify-content`, `align-items`, `gap`, and `overflow` already present in source HTML.
+- Abstract equal layouts into `flex: 1` or equal grid tracks instead of preserving repeated fixed widths.
+- Preserve block flow or `flex-direction: column` for clearly stacked structures.
 
-## 标准控件映射
+## Standard control mapping
 
-- label + 边框盒子 + placeholder -> `Input` / `TextArea`
-- 选项文字或下拉箭头 -> `Select`
-- radio/checkbox 标记 -> `Radio.Group` / `Checkbox.Group`
-- 重复的 chip/tab 行 -> `Tabs` 或本地 tabs
-- 重复规则行/表格行 -> 结构化列表或 `Table`
-- 类对话框浮层 -> `Modal` / `Drawer`
-- 操作盒子 -> `Button`
+- Label plus bordered box plus placeholder → `Input` or `TextArea`
+- Option text or dropdown arrow → `Select`
+- Radio or checkbox marker → `Radio.Group` or `Checkbox.Group`
+- Repeated chip or tab row → `Tabs` or local tabs
+- Repeated rule or table row → structured list or `Table`
+- Dialog-like overlay → `Modal` or `Drawer`
+- Action box → `Button`
 
-## 区域策略
+## Region strategy
 
-- 把 shell、tabs/chips、form、规则列表和 footer 分成独立区域处理。
-- 对每个区域，只传相关 manifest 行和最少的原始片段。
-- 如果某区域由组件接管，就抑制该区域中的原始文本和假控件。
+- Separate shell, tabs/chips, form, rule list, and footer into independent regions.
+- For each region, pass only the relevant manifest rows and the smallest source fragment.
+- If a region is owned by a component, suppress its raw text and fake controls.
 
-## 仅在需要时升级到完整参考
+## Upgrade to the full reference only when needed
 
-在以下情况读取 `pure-div-converter.md`：
+Read `pure-div-converter.md` in these cases:
 
-- 需要坐标映射检查点
-- 需要更细的 Tab 边界规则
-- 需要处理必填标记转换边界情况
-- 需要处理背景归属边界情况
-- 需要严格的失败案例
+- Coordinate mapping checkpoints are required.
+- More detailed tab-boundary rules are required.
+- Required-marker conversion boundaries need handling.
+- Background ownership boundaries need handling.
+- Strict failure cases need handling.
 
-## 混合保真异常处理
+## Mixed-fidelity exception handling
 
-只有在转换大型绝对定位 HTML 时，且出现重叠、文本溢出、原始文本重复，或组件与原始层冲突时才使用这一节。
+Use this section only when converting a large absolutely positioned HTML page and there is overlap, text overflow, duplicate source text, or conflict between components and the raw layer.
 
-核心规则：
+Core rules:
 
-1. 当某个区域由组件接管时，该区域的原始层必须被抑制（文本节点、placeholder、假控件、计数小盒等）。
-2. 装饰性背景块和大区域面板只有在组件后方确实需要时才保留。
-3. 部分替换时只抑制被接管的槽位，保留周围视觉盒子。
-4. 组件替换后原始层文本若溢出到目标区域边界外，视为错误，执行抑制或重映射。
+1. When a region is owned by a component, suppress its raw layer, including text nodes, placeholders, fake controls, and count boxes.
+2. Keep decorative background blocks and large panels only when the component genuinely needs them behind it.
+3. For partial replacement, suppress only the owned slots and keep surrounding visual boxes.
+4. If raw-layer text overflows the target boundary after component replacement, treat it as an error and suppress or remap it.
 
-常见区域：
+Common regions:
 
-- Chip / Tab 行：水平重复标签且有一项激活 → 使用 `Tabs` 或项目本地 tab 组件，挂载后抑制原始 chip 文本与对应小盒子。
-- card 风格、分段式、带边框卡片感的 tab 行，只要本质仍是切换内容面板，也按 `Tabs` 处理。
-- 概要 / 信息卡：重复面板含标题 + 内容或标题 + 输入对 → 使用小型 card / list 结构，渲染后抑制内部原始段落与 placeholder。
-- 规则列表 / 评分面板：序号 + 标题 + 分数 + 正文 + “添加规则”动作 → 作为结构化列表组件，抑制原始规则文本与小分数盒子。
+- Chip or tab row: a horizontal repeated label row with one active item. Use `Tabs` or the project's local tab component, then suppress the raw chip text and its small boxes.
+- Card-style, segmented, or bordered-card tab rows should also use `Tabs` when their essence is switching content panels.
+- Summary or information cards: repeated panels containing a title plus content or a title plus input pair. Use a small card or list structure, then suppress the original paragraphs and placeholders after rendering.
+- Rule list or scoring panel: index plus title plus score plus body plus an “add rule” action. Treat it as a structured list component and suppress the original rule text and small score boxes.
 
-弱模型分步流程：先决定区域归属（fidelity-only 还是组件接管）→ 只转换该归属区域 → 抑制该区域原始层 → 验证边界外无残留原始文本。
-
-
-
+For weak models, use this sequence: decide region ownership, fidelity-only or component-owned, convert only that region, suppress the raw layer for that region, and verify that no raw text remains outside its boundary.

@@ -1,94 +1,91 @@
-﻿# 组件槽位映射
+# Component slot mapping
 
-本文中提到的 `SKILL.md` 均指 code 根技能 `../../../../SKILL.md`。
+Every `SKILL.md` mentioned here refers to the code root skill at `../../../../SKILL.md`.
 
-当高保真 HTML 需要转成项目代码并使用常见 UI 组件时，读取这份参考。
+Read this reference when high-fidelity HTML must become project code and common UI components are available.
 
-替换顺序遵循 `frontend-policy.md` §组件来源优先级。补充约束：如果项目已经有组件库，就不要再额外引入新的 UI 库。
+Replacement order follows the component-source priority in `frontend-policy.md` under **Component sources**. Additional constraint: when the project already has a component library, do not introduce another UI library.
 
-## 三个门槛
+## Three gates
 
-每个组件槽位在替换前都要同时满足：
+Every component slot must satisfy all of these before replacement:
 
-| 门槛 | 通过条件 |
-| --- | --- |
-| 内容 | 源文本、值、状态、占位符、禁用态、计数、分页都还在 |
-| 布局 | 仍在原 section / bbox 内，不改主布局、不改左右关系、不改 rail/timeline 位置 |
-| 属性 | 能反推出关键 props / mode / layout，不靠组件默认值碰运气 |
-| 证据 | 项目组件、import、相似页面，或者组件语义很明确 |
+| Gate | Passing condition |
+|---|---|
+| Content | Source text, values, states, placeholders, disabled states, counts, and pagination remain present |
+| Layout | The slot remains inside the original section or bbox. Main layout, left/right relationship, and rail/timeline position do not change |
+| Props | Key `props`, `mode`, and `layout` can be inferred. Do not rely on component defaults by luck |
+| Evidence | There is project component, import, similar-page evidence, or unambiguous component semantics |
 
-如果任何门槛不过，就拆小槽位或者保留原始结构。
+If any gate fails, split the slot into smaller slots or keep the original structure.
 
-低风险放宽规则：
+Low-risk relaxation:
 
-- 对按钮、输入框、选择器、单选、多选、开关、表格、分页、Tabs、Timeline、Upload、Modal、Drawer 这类标准成熟结构，若当前工程已安装并真实使用 `antd` / `antd-mobile`，且布局与内容门槛已通过，则“证据”不必要求更强的项目私有组件命中。
-- 这类区域允许先落到标准基础组件，再通过 props 和样式补丁贴回原稿。
+- For standard mature structures such as buttons, inputs, selectors, radios, checkboxes, switches, tables, pagination, Tabs, Timeline, Upload, Modal, and Drawer, if the current project has `antd` or `antd-mobile` installed and uses it in real code, and the content and layout gates pass, the evidence gate does not require a project-private component match.
+- These regions may first use standard base components, then use props and style patches to match the source.
 
-## 还原优先
+## Fidelity first
 
-- 组件替换后如果按钮文字换行、label-value 节奏变化、边框背景变化或整体观感偏离原稿，必须继续做样式修正
-- 组件替换后，在实现阶段完成背景色、边框、圆角、阴影、字号、字重、行高、间距、对齐和状态色的样式复核。
-- 数字 + 单位、金额 + 币种、数值 + `%`、主值 + 短尾缀如果在原稿同一行，组件化后也必须保持同一行
-- 如果修正成本很高且仍难接近原稿，直接回退成高保真结构，不要强行组件化
-- 但对低风险标准结构，不要因为“不是项目私有组件”就直接放弃组件化；能稳定映射到 AntD / Element 基础组件时，应先组件化再补样式
-- 对 `Tabs`、`Timeline`、`Table`、`Pagination`、`Upload`、`Modal`、`Drawer` 这类成熟结构，宏观布局稳定后应优先落成真实组件，不要长期保留成手写 div 模拟结构
-- card 类型、带边框卡片感、分段胶囊感的 tabs 组合，只要本质仍是“切换不同内容面板”，也优先按 `Tabs` 识别，不要误判成普通卡片列表或独立标签块
-- 页面整体可以是录入页，但某个局部如果更像 `Descriptions` / `label + 内容`，就不要只因为全局语境而替换成输入控件
-- 无法安全使用组件库但存在重复内容或重复布局时，优先抽成局部函数、局部渲染器或遍历生成
-- 表格、列表、详情块在组件化后，字段/列/操作/状态不能少于源稿表达；如果覆盖不全，不能标记为组件化完成
-- 表格组件化后必须额外回查：原稿是否有边框、列宽占比是否明显不均、列头与列值是否有密度差；这些都要尽量贴回原稿
-- 同一小区域内如果存在多个图表或复合图表，不要只保留一个主图表；每个图表和每条趋势都要保住
-- 只要原稿出现 `cursor:pointer` 或等价点击 affordance，就不能只保留视觉样式；必须落成真实交互或显式的占位 handler
-- 如果组件默认值会改变方向、边框、状态形态、信息位置或几何外观，必须显式配置 props 和额外样式
-- 大页面和大模块优先使用 flex / grid / 百分比 / 拉伸布局，不要把每一层子节点都写死宽高
+- If component replacement causes button text to wrap, label-value rhythm to change, borders or backgrounds to change, or the overall appearance to diverge, continue correcting styles.
+- During implementation, recheck background color, borders, radius, shadow, font size, weight, line height, spacing, alignment, and state colors after component replacement.
+- If number plus unit, amount plus currency, value plus `%`, or a primary value plus a short suffix are on one source line, keep them on one line after componentization.
+- If correction cost is high and the result still cannot approach the source, revert to the high-fidelity structure instead of forcing componentization.
+- For low-risk standard structures, do not abandon componentization only because the component is not project-private. If it maps reliably to an Ant Design or Element base component, componentize first and then patch styles.
+- For `Tabs`, `Timeline`, `Table`, `Pagination`, `Upload`, `Modal`, and `Drawer`, once macro layout is stable, prefer real components instead of retaining hand-written `div` simulations.
+- Card-like, bordered-card, or segmented-pill tab combinations should still be recognized as `Tabs` when their essence is switching content panels. Do not misclassify them as ordinary card lists or independent tag blocks.
+- A page may be an entry form overall, but a local area that resembles `Descriptions` or a label-plus-content block should not become an input control only because of the page-wide context.
+- If the component library cannot be used safely but repeated content or layout exists, first extract a local function, local renderer, or loop-generated structure.
+- After componentization, tables, lists, and detail blocks must retain every field, column, action, and state expressed by the source. If coverage is incomplete, componentization is not complete.
+- After componentizing a table, recheck borders, clearly unequal column-width proportions, and density differences between headers and values. Match them to the source as closely as possible.
+- If a small region contains multiple charts or a composite chart, do not keep only one main chart. Preserve every chart and every trend line.
+- If the source contains `cursor:pointer` or an equivalent click affordance, do not keep only visual styling. Implement real interaction or an explicit placeholder handler.
+- If component defaults change direction, border, state shape, information position, or geometry, configure props and additional styles explicitly.
+- For large pages and modules, prefer flex, grid, percentages, and stretch layouts. Do not hard-code width and height on every child node.
 
-## 常见槽位
+## Common slots
 
-| 源信号 | 语义 | React / antd | Vue / element |
-| --- | --- | --- | --- |
-| 普通按钮 | Button | Button | ElButton |
-| 图标按钮 | IconButton | Button + icon | ElButton + icon |
-| 输入框 | Input | Input | ElInput |
-| 长文本 | TextArea | Input.TextArea | ElInput textarea |
-| 下拉选择 | Select | Select | ElSelect |
-| 级联选择 | Cascader | Cascader | ElCascader |
-| 日期 / 时间 | Date / Time | DatePicker / TimePicker / RangePicker | ElDatePicker / ElTimePicker |
-| 单选 | Radio | Radio.Group | ElRadioGroup |
-| 多选 | Checkbox | Checkbox.Group | ElCheckboxGroup |
-| 开关 | Switch | Switch | ElSwitch |
-| 上传 | Upload | Upload | ElUpload |
-| 搜索 / 筛选区 | Form | Form / Space | ElForm |
-| 表格 | Table | Table / ProTable | ElTable |
-| 分页 | Pagination | Pagination | ElPagination |
-| 标签页 | Tabs | Tabs | ElTabs |
-| 标签 / 状态 | Tag / Badge | Tag / Badge | ElTag / ElBadge |
-| 提示 | Alert | Alert | ElAlert |
-| 时间线 | Timeline | Timeline | ElTimeline |
-| 抽屉 | Drawer | Drawer | ElDrawer |
-| 弹窗 | Modal | Modal | ElDialog |
+| Source signal | Semantics | React / antd | Vue / element |
+|---|---|---|---|
+| Ordinary button | Button | Button | ElButton |
+| Icon button | IconButton | Button + icon | ElButton + icon |
+| Input | Input | Input | ElInput |
+| Long text | TextArea | Input.TextArea | ElInput textarea |
+| Dropdown selection | Select | Select | ElSelect |
+| Cascading selection | Cascader | Cascader | ElCascader |
+| Date / time | Date / Time | DatePicker / TimePicker / RangePicker | ElDatePicker / ElTimePicker |
+| Radio | Radio | Radio.Group | ElRadioGroup |
+| Checkbox | Checkbox | Checkbox.Group | ElCheckboxGroup |
+| Switch | Switch | Switch | ElSwitch |
+| Upload | Upload | Upload | ElUpload |
+| Search / filter area | Form | Form / Space | ElForm |
+| Table | Table | Table / ProTable | ElTable |
+| Pagination | Pagination | Pagination | ElPagination |
+| Tab strip | Tabs | Tabs | ElTabs |
+| Tag / status | Tag / Badge | Tag / Badge | ElTag / ElBadge |
+| Alert | Alert | Alert | ElAlert |
+| Timeline | Timeline | Timeline | ElTimeline |
+| Drawer | Drawer | Drawer | ElDrawer |
+| Dialog | Modal | Modal | ElDialog |
 
-## 高风险替换
+## High-risk replacements
 
-- `Descriptions` 只适合说明表语义
-- `Card` 只适合真的有卡片边界
-- `Table` 只适合稳定表头和重复行
-- `Tabs` 只适合切换内容面板
-- `Timeline` 只适合明确的纵向节点流、时间轴或处理轨迹
-- `Upload` 只适合明确的上传入口、文件列表或附件状态区
-- `Input` / `Form` 只适合存在明确控件证据的区域，不适合拿来覆盖说明型字段展示
-- 自定义表格组件只有在字段、列、操作和分页覆盖不丢失时才允许替换原表格结构
+- `Descriptions` is suitable only for description-table semantics.
+- `Card` is suitable only when there is a real card boundary.
+- `Table` is suitable only for stable headers and repeated rows.
+- `Tabs` is suitable only for switching content panels.
+- `Timeline` is suitable only for a clear vertical node flow, time axis, or processing trail.
+- `Upload` is suitable only for an explicit upload entry, file list, or attachment-status region.
+- `Input` and `Form` are suitable only when there is clear control evidence. Do not use them to cover explanatory field displays.
+- A custom table component may replace the original table only when fields, columns, actions, and pagination are all retained.
 
-额外禁错：
+Additional error checks:
 
-- 彩色小圆点 + 状态文本，若没有完整 pill 背景和边框，不要直接替换成 `Tag`
-- 上下布局且无边框的说明块，若 `Descriptions` 的 `layout` / `column` / `bordered` 无法贴近原稿，不要强行用 `Descriptions`
-- 条状百分比进度，不要替换成 `Progress` 的 circle / dashboard 模式
-- 同一视觉行中的数字 + 单位、金额 + 币种、数值 + `%`，不要因为块级节点或默认排版被拆成两行
-- 父元素已经给出宽高时，子元素不要重复写死同一套尺寸；优先继承父级尺寸或使用 `flex: 1` / `width: 100%` / `height: 100%`
+- A colored dot plus status text without a complete pill background and border should not be replaced directly with `Tag`.
+- For an unbordered explanatory block with vertical layout, do not force `Descriptions` when its `layout`, `column`, or `bordered` props cannot match the source.
+- Do not replace a bar-shaped percentage progress indicator with `Progress` in circle or dashboard mode.
+- For number plus unit, amount plus currency, or value plus `%` in one visual row, do not split the content into two lines because of block nodes or default layout.
+- When the parent already supplies width and height, do not repeat the same fixed dimensions on the child. Prefer inherited dimensions or `flex: 1`, `width: 100%`, and `height: 100%`.
 
-## raw layer
+## Raw layer
 
-组件接管某个槽位后，只隐藏同一区域里的 raw 节点，不要顺手删别的 section。
-
-
-
+After a component takes ownership of a slot, hide only raw nodes in that same region. Do not delete other sections as a side effect.

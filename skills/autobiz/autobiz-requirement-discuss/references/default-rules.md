@@ -1,18 +1,18 @@
-# 默认规则
+# Default rules
 
-> 生成问题清单时豁免的默认项，无需在需求文档中额外说明
+> Defaults exempted when generating the issue list. They do not need extra explanation in the requirements document.
 
-| # | 规则      | 默认行为          | 无需检查              |
-|---|---------|---------------|-------------------|
-| 1 | 列表分页    | 默认10/20/50条每页 | 列表表格是否需要分页        |
-| 2 | 操作人默认   | 操作者=当前登录用户    | 操作人是谁             |
-| 3 | 筛选条件重置  | 重置按钮恢复默认      | 是否支持重置            |
-| 4 | 分行、机构查询 | 默认系统机构树       | 分行、机构数据来源 |
-| 5 | 期望上线时间  | 业务规划信息，无关功能实现 | 实际上线时间            |
-| 6 | 特性投入评估  | 项目管理信息，无关功能实现 | 月份/工期             |
-| 7 | 非功能需求   | 技术评审范畴，无关功能实现 | 性能/易用性等           |
-| 8 | 安全评审    | 合规检查信息，无关功能实现 | 评审内容              |
-| 9  | 一事通     | 已知系统，数据来源于一事通 | 具体系统、数据来源         |
-| 10 | 招乎      | 已知系统，数据来源于招乎  | 具体系统、数据来源         |
-| 11 | 导出文件格式 | 默认Excel格式      | 导出文件格式是什么         |
-| 12 | 导出字段顺序 | 默认表格字段顺序     | 导出字段顺序是什么         |
+| # | Rule | Default behavior | No check required |
+|---|---|---|---|
+| 1 | List pagination | 10/20/50 rows per page by default | Whether list tables need pagination |
+| 2 | Default operator | Operator = current logged-in user | Who the operator is |
+| 3 | Reset filters | Reset button restores defaults | Whether reset is supported |
+| 4 | Branch and organization queries | Default system organization tree | Source of branch/organization data |
+| 5 | Expected launch date | Business planning information, unrelated to implementation | Actual launch date |
+| 6 | Feature investment estimate | Project-management information, unrelated to implementation | Month or duration |
+| 7 | Non-functional requirements | Technical-review scope, unrelated to implementation | Performance/usability, etc. |
+| 8 | Security review | Compliance-check information, unrelated to implementation | Review content |
+| 9 | Yishitong | Known system, data comes from Yishitong | Specific system or data source |
+| 10 | Zhaohu | Known system, data comes from Zhaohu | Specific system or data source |
+| 11 | Export file format | Excel by default | What the export format is |
+| 12 | Export field order | Same order as table fields by default | What the export field order is |

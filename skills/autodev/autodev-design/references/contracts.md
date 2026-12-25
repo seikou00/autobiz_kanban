@@ -1,10 +1,10 @@
-# 按需设计契约
+# On-demand design contracts
 
-只读取涉及的部分，将真实内容补入 design.md 的 Technical Design；无对应变更不生成章节或示例行。API/DATA/D 的定义仍使用首列为稳定 ID 的表格，既有 ID 不重排、不复用。
+Read only the relevant sections and put real content into Technical Design in `design.md`. Do not generate a section or example row for a change that does not apply. API, DATA, and D definitions still use tables whose first column contains stable IDs. Do not reorder or reuse existing IDs.
 
 ## 接口变化
 
-将 `x-auto-no-http-api` 改为 false，记录入口、请求、响应、错误与权限/租户/审计约束。无 HTTP API 时标记为 true；必要的公开函数契约可写进 D-NNN。
+Set `x-auto-no-http-api` to false and record the entry point, request, response, errors, and permission, tenant, and audit constraints. When there is no HTTP API, mark it true. A necessary public-function contract may be written as D-NNN.
 
 | ID | Method | Path / Entry | Request | Response | Errors | Auth/Tenant/Audit |
 |---|---|---|---|---|---|---|
@@ -12,7 +12,7 @@
 
 ## 数据变化
 
-将 `x-auto-no-sql` 改为 false，记录模型、字段语义、索引/唯一约束、迁移与回滚；有状态变化时说明状态转换和历史兼容。
+Set `x-auto-no-sql` to false and record the model, field semantics, indexes or unique constraints, migration, and rollback. When state changes, describe state transitions and historical compatibility.
 
 | ID | Table/Model | Change | Fields | Index/Migration | Rollback |
 |---|---|---|---|---|---|
@@ -20,6 +20,6 @@
 
 ## 外部资料与风险
 
-只引用约束本期技术决策的真实 SRC-NNN、可用快照或契约事实，放在受影响的决策中即可；行为与资料映射仍维护在对应 Spec 的 Source References 表。
+Cite only real `SRC-NNN` sources, usable snapshots, or contract facts that constrain the technical decisions in this release. Put them in the affected decision. Maintain behavior-to-source mapping in the Source References table of the corresponding Spec.
 
-有实际风险时追加 `## Risks / 风险`，说明影响和应对。信息缺口涉及行为、公开契约或实现路径时按共享提问协议解决，不以状态词或占位文字代替具体结论。
+When there is a real risk, append `## Risks / 风险` and state its impact and mitigation. Resolve information gaps about behavior, public contracts, or implementation paths through the shared clarification protocol. Do not replace a concrete conclusion with a status word or placeholder text.

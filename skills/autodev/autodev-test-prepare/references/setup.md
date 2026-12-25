@@ -1,17 +1,15 @@
-# 测试底座依赖与目录骨架
+# Test foundation dependencies and directory skeleton
 
-仅在准备阶段需要搭三层共用底座（造数 / 打接口 / 查库对账）时阅读。
-以 Java/Spring Boot 为例，其他栈按文末映射表等价替换。
+Read this only when the preparation stage must build the three shared foundations for data seeding, API calls, and database reconciliation. The examples use Java/Spring Boot. Map other stacks using the table at the end.
 
-路径约定：`<插件根目录>` 与 `<特性名>` 都是**占位符**，执行前要换成**字面值** —— `<插件根目录>` 换成插件的**字面绝对路径**（正斜杠，本文件所在目录的上两级就是插件根），`<特性名>` 换成当前 feature 名。**不要用环境变量**（`$PLUGIN_ROOT` / `$env:PLUGIN_ROOT` / `$FEATURE_ID`）：宿主会拒掉含环境变量展开的命令，实测报错 `Command forbidden: unsupported or dynamic shell syntax`。
+Path convention: `<plugin root>` and `<feature>` are placeholders and must be replaced with literal values before execution. `<plugin root>` is the plugin's literal absolute path with forward slashes, and the plugin root is two levels above this file. `<feature>` is the current feature name. **Do not use environment variables** such as `$PLUGIN_ROOT`, `$env:PLUGIN_ROOT`, or `$FEATURE_ID`. The host rejects commands containing environment expansion and reports `Command forbidden: unsupported or dynamic shell syntax`.
 
-底座里的 `TestBase` 代码、`api()` / `jdbc()` 句柄与 `cleanDatabase()` 属于验证阶段，
-见 `<插件根目录>/skills/autodev/autodev-test-verify/references/test-base.md`。
+`TestBase`, the `api()` and `jdbc()` handles, and `cleanDatabase()` belong to the verification stage. See `<plugin root>/skills/autodev/autodev-test-verify/references/test-base.md`.
 
-## pom.xml 依赖
+## pom.xml dependencies
 
 ```xml
-<!-- API 契约测试 + JSON Schema 断言 -->
+<!-- API contract tests and JSON Schema assertions -->
 <dependency>
     <groupId>io.rest-assured</groupId>
     <artifactId>rest-assured</artifactId>
@@ -25,7 +23,7 @@
     <scope>test</scope>
 </dependency>
 
-<!-- 测试数据工厂 -->
+<!-- Test data factory -->
 <dependency>
     <groupId>net.datafaker</groupId>
     <artifactId>datafaker</artifactId>
@@ -33,7 +31,7 @@
     <scope>test</scope>
 </dependency>
 
-<!-- 真数据库容器 -->
+<!-- Real database container -->
 <dependency>
     <groupId>org.testcontainers</groupId>
     <artifactId>mysql</artifactId>
@@ -47,7 +45,7 @@
     <scope>test</scope>
 </dependency>
 
-<!-- Spring Boot 测试支持 -->
+<!-- Spring Boot test support -->
 <dependency>
     <groupId>org.springframework.boot</groupId>
     <artifactId>spring-boot-starter-test</artifactId>
@@ -55,30 +53,30 @@
 </dependency>
 ```
 
-PostgreSQL 项目把 `mysql` artifact 换成 `postgresql`，容器镜像换 `postgres:16`。
+For PostgreSQL, replace the `mysql` artifact with `postgresql` and use the `postgres:16` container image.
 
-## 目录骨架
+## Directory skeleton
 
-三层共用一个底座类与一个数据工厂目录：
+The three layers share one foundation class and one data-factory directory:
 
 ```
-src/test/java/<包路径>/
-  TestBase.java          真容器 + 数据源劫持 + 每测试清场（代码见 verify 的 test-base.md）
-  factory/               数据工厂（可识别行、序列号防撞、marker 前缀）
+src/test/java/<package path>/
+  TestBase.java          real container + data-source override + cleanup after each test (see verify/test-base.md)
+  factory/               data factories (identifiable rows, collision-proof sequence, marker prefix)
 ```
 
-- 底座类放在主启动类同包（或子包）下，`@SpringBootTest` 才能自动找到主类。
-- 每个测试类自建数据，唯一字段来自序列号；**不要**用 `@Transactional` 回滚代替清场。
-- 表多时把 TRUNCATE 列表提成 `TABLES_IN_FK_ORDER` 常量，按外键依赖逆序排列。
+- Put the foundation class in the same package as the main application class, or a child package, so `@SpringBootTest` can find the main class automatically.
+- Each test class creates its own data. Unique fields come from a sequence. **Do not** use `@Transactional` rollback as a substitute for cleanup.
+- When there are many tables, extract the TRUNCATE list as `TABLES_IN_FK_ORDER` and order it in reverse foreign-key dependency order.
 
-## 其他技术栈等价物
+## Equivalent implementations in other stacks
 
-| 底座件 | Java | Python | Node |
+| Foundation piece | Java | Python | Node |
 |---|---|---|---|
-| 起完整应用 | `@SpringBootTest(RANDOM_PORT)` | `httpx` + `uvicorn` 进程内/子进程 | Supertest（进程内）或 Playwright `APIRequestContext`（跨进程） |
-| 数据源劫持 | `@DynamicPropertySource` | 环境变量注入 `DATABASE_URL` | 环境变量注入 `DATABASE_URL` |
-| 真库容器 | Testcontainers `mysql`/`postgresql` | testcontainers-python `MySqlContainer`/`PostgresContainer` | testcontainers-node |
-| 绕过 ORM 的 SQL 访问 | `JdbcTemplate` | `psycopg` / `pymysql` 裸连接 | `pg` / Prisma `$queryRaw` |
-| 每测试清场 | `@BeforeEach` + `TRUNCATE` | pytest fixture + `TRUNCATE` | `beforeEach` + `TRUNCATE` |
+| Start the complete application | `@SpringBootTest(RANDOM_PORT)` | `httpx` plus an in-process/subprocess `uvicorn` | Supertest in-process or Playwright `APIRequestContext` across processes |
+| Override the data source | `@DynamicPropertySource` | Inject `DATABASE_URL` through the environment | Inject `DATABASE_URL` through the environment |
+| Real database container | Testcontainers `mysql`/`postgresql` | testcontainers-python `MySqlContainer`/`PostgresContainer` | testcontainers-node |
+| SQL access without the ORM | `JdbcTemplate` | raw `psycopg` / `pymysql` connection | `pg` / Prisma `$queryRaw` |
+| Cleanup after each test | `@BeforeEach` plus `TRUNCATE` | pytest fixture plus `TRUNCATE` | `beforeEach` plus `TRUNCATE` |
 
-模式不变：真容器 → 应用指向容器 → 每测试清场 → 序列号防撞。
+The pattern is unchanged: real container → point the application at the container → clean after each test → avoid collisions with sequences.

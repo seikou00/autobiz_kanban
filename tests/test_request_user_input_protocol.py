@@ -19,23 +19,23 @@ PRD_SKILL = DISCUSS_SKILL
 # 测试只保证「这条约束还在」——门的构成要素少一个就会被最低成本解释绕过，
 # 但换个说法表达同一个意思不该让测试变红。
 SHARED_ADJUDICATION_RULES = (
-    ("仅声称拥有不算提供", ("声称拥有 ≠ 提供", "声称拥有不等于提供")),
-    ("缺材料可暂停", ("暂停，拿到材料后继续",)),
-    ("延后按语义判定", ("延后判定按语义不按字面", "按语义不按字面")),
+    ("a claim of possession is not delivery", ("Possession claimed is not delivery",)),
+    ("missing material may pause", ("Missing material may be removed as a dependency or paused until supplied",)),
+    ("deferred options are judged by meaning", ("Judge deferred options by meaning, not wording",)),
     (
-        "不存在先占位后推进的出口",
-        ("不存在「先假设 / 先按默认方案 / 先占位」后推进的出口", "先占位」后推进的出口"),
+        "there is no placeholder path forward",
+        ("There is no “assume first”, “use the default first”, or placeholder path forward",),
     ),
-    ("该出口不得重新引入", ("不得以任何措辞重新引入",)),
+    ("the placeholder path must not be reintroduced", ("Do not reintroduce one with different wording",)),
     (
-        "探索期模板不得搬进裁定门",
-        ("禁止搬进裁定门", "在裁定阶段禁止使用", "裁定阶段禁止"),
+        "exploration options cannot be reused at the decision gate",
+        ("Exploration's continue-discussion options cannot be reused at the decision gate",),
     ),
-    ("生成产物前要自查消解", ("消解自查",)),
-    ("展示不等于裁定", ("展示不等于裁定",)),
+    ("self-check resolution before producing artifacts", ("After decisions, self-check resolution",)),
+    ("display is not a decision", ("Display is not a decision",)),
     (
-        "选后仍待确认的选项非法",
-        ("凡选中后条目仍处于待确认状态的选项都是非法选项", "仍处于待确认状态的选项都是非法选项"),
+        "an option that leaves an item pending is invalid",
+        ("Any option that leaves the item pending is invalid in the resolution step",),
     ),
 )
 
@@ -58,16 +58,16 @@ class RequestUserInputProtocolTest(unittest.TestCase):
         content = PROTOCOL.read_text(encoding="utf-8")
 
         for required_rule in (
-            "1–3 个 `questions`",
-            "2–3 个互斥 `options`",
-            "`snake_case`",
+            "Each round has 1–3 `questions`",
+            "2–3 mutually exclusive `options`",
+            "stable snake_case `id`",
             " (Recommended)",
-            "不要手工添加 `Other`",
+            "Do not add `Other` manually",
             "`autoResolutionMs`",
-            "文本降级",
-            "仍须提供 2–3 个互斥 `options`",
-            "禁止把“现在提供”“提供路径”“补充说明”",
-            "直接吸收并继续，不得再询问一次相同内容",
+            "text fallback",
+            "Free-text questions still need 2–3 mutually exclusive options",
+            "Never use empty actions such as `现在提供`, `提供路径`, or `补充说明`",
+            "When the user already supplied material, absorb it and continue",
         ):
             self.assertIn(required_rule, content)
 
@@ -75,11 +75,10 @@ class RequestUserInputProtocolTest(unittest.TestCase):
         content = DISCUSS_SKILL.read_text(encoding="utf-8")
 
         for required_rule in (
-            "用户在逐项裁定的 Other /「其他」中补充新问题时，直接记录并合并到问题清单",
-            "不得再次询问“请补充说明”",
-            "不得生成「现在提供」「提供路径」「补充说明」等空动作选项",
-            "自由文本补充类问题仍必须提供至少 2 个预设选项",
-            "同一轮不得再次追问该内容",
+            "Merge new issues supplied through client Other / `其他` into the list without asking for another explanation",
+            "do not offer empty actions such as `现在提供` or `补充说明`",
+            "Free-text supplements still need two preset options",
+            "Absorb substantive free replies without repeating the same choice",
         ):
             self.assertIn(required_rule, content)
 
@@ -89,13 +88,13 @@ class RequestUserInputProtocolTest(unittest.TestCase):
     def test_design_adjudication_gate_forbids_placeholder_options(self) -> None:
         content = DESIGN_SKILL.read_text(encoding="utf-8")
 
-        missing = missing_rules(content, extra=("裁定即消解", "信息实体"))
+        missing = missing_rules(content, extra=("Resolution means writing the concrete solution", "information entity"))
         self.assertEqual(missing, [], "design 裁定门缺少条款: " + ", ".join(missing))
 
         self.assertNotIn("「以假设固化：<假设>」", content)
 
         protocol = PROTOCOL.read_text(encoding="utf-8")
-        self.assertIn("逐条裁定环节禁止使用延后类预设选项", protocol)
+        self.assertIn("Any option that leaves the item pending is invalid in the resolution step", protocol)
 
     def test_design_completion_does_not_ask_for_plan_entry_confirmation(self) -> None:
         content = DESIGN_SKILL.read_text(encoding="utf-8")
@@ -104,7 +103,7 @@ class RequestUserInputProtocolTest(unittest.TestCase):
         self.assertIn("design_contract_lock.py\" sync", content)
         self.assertNotIn("整体确认门", content)
         self.assertNotIn("确认设计，进入 PLAN 生成", content)
-        self.assertIn("不得自行增加文本确认或绕过该命令", content)
+        self.assertIn("do not add a text confirmation or bypass the command", content)
         self.assertLess(content.rindex('design_contract_lock.py" sync'), content.rindex("--checkpoint design_done"))
 
     def test_prd_and_specs_gates_match_plan_strictness(self) -> None:
@@ -122,8 +121,8 @@ class RequestUserInputProtocolTest(unittest.TestCase):
 
         # 裁定逐条进行，条目自身不再编号；`id` 由内容概括而来。
         self.assertNotIn("PRD-001", content)
-        self.assertIn("同一决策去重后逐条询问用户", content)
-        self.assertIn("`id` 用条目内容的简短 snake_case 概括", content)
+        self.assertIn("ask at most three items per round, use a short snake_case `id`", content)
+        self.assertIn("Only a recorded concrete decision removes the pending item", content)
 
     def test_every_usage_loads_the_shared_protocol(self) -> None:
         missing: list[str] = []

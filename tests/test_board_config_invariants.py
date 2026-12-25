@@ -154,10 +154,10 @@ class BoardConfigInvariantsTest(unittest.TestCase):
             encoding="utf-8"
         )
         for phrase in (
-            "## 完成时",
-            "## 完成后的续办意图",
-            "当前技能仍在执行",
-            "不得在当前对话中直接调用下一技能",
+            "## Completion",
+            "## Continuation intent after completion",
+            "If the skill is still running",
+            "Never call the next skill in the current conversation.",
             'resolve_next_skill.py" --json',
         ):
             self.assertIn(phrase, guide)
@@ -451,7 +451,7 @@ class BoardConfigInvariantsTest(unittest.TestCase):
         content = _plan_skill_docs()
         required = [
             "UI_CONTEXT.json",
-            "UI Task",
+            "Every Task explicitly has `ui`",
             "ui",
         ]
         missing = [phrase for phrase in required if phrase not in content]

@@ -775,7 +775,7 @@ vm.runInContext(source.slice(agentStart, agentEnd), context);
 def test_skill_integration():
     """The current Code skill uses the regular conversation's task runner."""
     content = (ROOT / "skills/autodev/autodev-code/SKILL.md").read_text(encoding="utf-8")
-    required = ("next-code-batch", "finish-code-batch", "每条对话只执行一个 Batch", "在本对话 Review")
+    required = ("next-code-batch", "finish-code-batch", "Run one Batch per conversation", "review in this conversation")
     missing = [step for step in required if step not in content]
     router = (ROOT / "skills/autodev/SKILL.md").read_text(encoding="utf-8")
     retired = [entry for entry in ("workflow_launcher.py", "workflowArgs", "taskCardId", "看板 ID")

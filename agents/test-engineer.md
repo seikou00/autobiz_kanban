@@ -1,6 +1,6 @@
 ---
 name: test-engineer-autodev
-description: 验证当前 Batch 的 Plan 测试意图，复用工程事实并执行精确测试。
+description: Verify the current Batch's Plan test intent, reuse engineering facts, and run precise tests.
 workload: full
 ---
 

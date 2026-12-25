@@ -1,75 +1,64 @@
-﻿# 交互合同
+# Interaction contracts
 
-## 脱离式浮层
+## Detached overlays
 
-适用对象：
+Applies to:
 
 - `+N`
-- `更多`
-- 额外的公司 / 人员 / 附件
+- `More`
+- Extra company, person, or attachment items
 
-检查项：
+Check:
 
-- 什么会触发浮层
-- 浮层里显示什么
-- 是 hover、click 还是常驻
-- 源稿是否把隐藏项写在附近
+- What triggers the overlay
+- What the overlay displays
+- Whether it is hover, click, or persistent
+- Whether the source places hidden items nearby
 
-失败模式：
+Failure mode:
 
-- 只渲染 `+N` 标签，不实现浮层
+- Render only the `+N` label and omit the overlay
 
-## 工具栏分组
+## Toolbar groups
 
-适用对象：
+Applies to list pages with both search and business buttons.
 
-- 同时有搜索按钮和业务按钮的列表页
+Check:
 
-检查项：
+- Search-area actions
+- Primary business actions
+- Export or tool actions
+- Whether these buttons align with the filter area and table toolbar
 
-- 搜索区动作
-- 主业务动作
-- 导出或工具动作
-- 这些按钮是否和筛选区、表格工具栏对齐
+Failure mode:
 
-失败模式：
+- Put every action into one generic toolbar
 
-- 把所有动作都塞进一个通用 toolbar
+## Form layout
 
-## 表单布局
+Applies to dialog forms, compact editors, and side forms.
 
-适用对象：
+Check:
 
-- 弹窗表单
-- 紧凑编辑框
-- 侧边表单
+- Whether labels are above or to the left
+- Row height
+- Footer-button alignment
+- Control width and spacing
 
-检查项：
+Failure mode:
 
-- label 在上还是在左
-- 行高
-- footer 按钮对齐方式
-- 控件宽度和间距
+- Turn a compact horizontal form into a vertical stack
 
-失败模式：
+## Preview portability
 
-- 把横向紧凑表单改成竖向堆叠表单
+Applies to standalone preview HTML.
 
-## 预览可移植性
+Check:
 
-适用对象：
+- Whether it opens directly with `file://`
+- Whether JSX/CSS is inline or depends on network or file requests
+- Whether CDN dependencies are complete
 
-- 独立预览 HTML
+Failure mode:
 
-检查项：
-
-- 是否能直接用 `file://` 打开
-- JSX/CSS 是否内联，还是要靠网络或文件请求
-- CDN 依赖是否完整
-
-失败模式：
-
-- 预览只能在 HTTP 服务下工作，或者本地文件只能通过 XHR 读取
-
-
-
+- The preview works only under an HTTP server, or local files can be read only through XHR

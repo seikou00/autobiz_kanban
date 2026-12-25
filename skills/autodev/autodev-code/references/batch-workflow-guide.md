@@ -140,19 +140,19 @@ remains independent and only stores Feature state.
 
 ### Frontend Route Gate
 
-Route 解析不属于 Code Session 的全局前置步骤。Batch Agent 必须先执行
-`code_task_context.py`，再以返回的 `taskContract.uiRequired` 判断当前 Task：
-后端 Task 跳过 Route resolver、HTML 和 Route SKILL；前端 Task 才能在同一
-Agent 内完成 Route 解析、清单、parser（如适用）和 `FRONTEND_ROUTE.json`
-回检。这样同一批次中的后端 Task 不会被其他 Task 的 UI 产物阻塞。
+Route parsing is not a global Code Session prerequisite. A Batch Agent must run
+`code_task_context.py` first and use the returned `taskContract.uiRequired` to classify the Task.
+Backend Tasks skip the Route resolver, HTML, and Route SKILL. Frontend Tasks may complete Route
+parsing, the checklist, parser when applicable, and `FRONTEND_ROUTE.json` review in the same Agent.
+This prevents a backend Task in the same Batch from being blocked by another Task's UI artifacts.
 
-前端 TASK 的固定顺序是：Route 与 HTML / 项目资料只读准备 →
-`task_runner.py start` 成功并保存真实 `runId` → HTML 分析、产物生成、
-assets 处理 → parser / 页面实现 → `finish-implementation`。
-Route 清单完成不是 start 的前置条件；`prepare_html_analysis.py`、
-`.frontend/html-analysis` / `.frontend/html-input` 生成和资源复制都必须在
-start 成功后执行。修复/恢复先由 `start-task-repair` / `resume` 建立活动 run。
-start 失败不走脚本降级，保留原始错误并按既有 Batch 失败协议处理。
+The fixed frontend TASK order is read-only Route/HTML/project preparation → successful
+`task_runner.py start` with the real `runId` saved → HTML analysis/artifact generation → asset
+processing → parser/page implementation → `finish-implementation`. The Route checklist is not a
+start prerequisite. Run `prepare_html_analysis.py`, create `.frontend/html-analysis` /
+`.frontend/html-input`, and copy assets only after start succeeds. Repair/recovery first creates an
+active run through `start-task-repair` / `resume`. A failed start follows the existing Batch failure
+protocol with the original error and no script downgrade.
 
 The fixed script starts with scheduler `ensure` and then runs a merge-gated,
 dynamic-slot DAG. `ensure` creates the first durable run or reuses an active
@@ -285,7 +285,7 @@ provisioned.
    --commit-summary "<actual feature summary>"` to create a
    Review draft. The draft is
    released as `sealed` for the following read-only Review.
-   The commit starts with `<card> #comment cmbdevcalw提交 Code：` and its
+   The commit starts with `<card> #comment cmbdevcalw\u63d0\u4ea4 Code:` and its
    body contains only the assigned TASK IDs, titles and Plan goals. Review
    creates no commit. Production rework seals with `--purpose review
    --commit-stage rework`; ordinary interrupted implementation stays Code.
@@ -446,4 +446,4 @@ state.
 Use engineering_context.py prepare inside the existing Workflow, without a pre-Workflow exploration pass or Design/Plan changes. Read only its exact contextPath/allowedReads/commandCatalogPath. Resolve common API facts once per content version, publish immediately and reuse across Batches. finish-implementation produces actual-source handoffs. Runtime records immutable repair snapshots before resetting stages; Rework targets repairTaskIds after bounded attribution, preserving unrelated completed TASKs. Metadata does not authorize source writes or replace Evidence. Fixed Batch repairs record single_repair_accepted and proceed to integration without a second reviewer or test execution. Full protocol: docs/engineering-context.md.
 
 
-共享事实：Code 的 TASK start 前准备与后续实现直接使用有效交接；未知或失效 API 才通过 engineering_context.py lookup 查询，仅解析准确来源。finish 自动保存可提取的声明片段与实现交接，语义 claim 必须 publish/fail 收口。不同 Batch 同一 Feature/仓库按内容版本复用；固定 Workflow 当前不执行 UTest/E2E，独立测试工具保留但不由 Workflow 调用。
+Shared fact: Code TASK preparation and implementation reuse valid handoffs directly. Use `engineering_context.py` lookup only for unknown or stale APIs and parse only the exact source. `finish` automatically stores extractable claim fragments and implementation handoffs. Every semantic claim must close as publish or fail. Batches in one Feature/repository reuse context by content version. The fixed Workflow currently does not run UTest/E2E, though independent test tools remain available and are not invoked by the Workflow.

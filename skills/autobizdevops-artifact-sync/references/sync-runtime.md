@@ -1,7 +1,7 @@
-# 产物同步执行注意事项
+# Artifact synchronization runtime notes
 
-- 本技能负责根据实际代码生成接口文档，具体要求见 [接口文档生成规则与模板](feature-api-detail.md)。
-- 上传目标为 `{PROJECT_CODE}/DEV/Features/{feature}/{employee_id}/`，普通产物和 `ARTIFACT_CATALOG.json` 使用同一目标目录。清单只包含该特性已有上传成功记录的产物，不混入其他工号的记录。
-- `sync-status.json` 按完整上传目标分别保存发布记录，事件绑定 `employee_id` 和 `upload_base`。仅复用及重试当前目标的事件；显式指定其他目标的事件 ID 时应报告错误，不能改写为当前目标后上传。
-- 汇报本次上传结果时，以退出码和 `sync-status.json` 的事件状态为依据；目录中的 `uploaded` 也可能来自历史成功记录，本地目录生成不代表目录已上传。缺失和超限原因以脚本执行输出为准。
-- 不删除或手工修改 `sync-status.json`、`ARTIFACT_CATALOG.json`；不要通过伪造哈希或改动 checkpoint 消除同步失败。
+- This skill generates the API document from actual code. See [API document generation rules and template](feature-api-detail.md) for details.
+- The upload target is `{PROJECT_CODE}/DEV/Features/{feature}/{employee_id}/`. Normal artifacts and `ARTIFACT_CATALOG.json` use the same target directory. The catalog contains only successful uploads for this Feature and does not mix records for another employee ID.
+- `sync-status.json` stores publication records separately for each complete upload target. Events bind `employee_id` and `upload_base`. Reuse and retry events for the current target only. If an event ID from another target is explicitly supplied, report an error and do not rewrite it to the current target.
+- Report upload results from the exit code and event state in `sync-status.json`. `uploaded` in a directory may be a historical success. A locally generated directory does not prove upload. Use script output for missing and size-limit reasons.
+- Do not delete or hand-edit `sync-status.json` or `ARTIFACT_CATALOG.json`. Never hide a synchronization failure by fabricating hashes or changing a checkpoint.

@@ -1,21 +1,21 @@
 ---
 name: autoops
-description: Autoops Ops 阶段根路由器。基于 checkpoint 路由到 CI/CD 或归档子技能，负责 Ops 阶段准入、技能调度与终态识别。
+description: Root router for the Autoops Ops stage. Route CI/CD or archiving by checkpoint, enforce Ops admission, schedule skills, and identify terminal state.
 version: v1.1.08311
 ---
 
-# /autoops — Ops 阶段根路由器
+# /autoops — Ops-stage root router
 
-执行本阶段以及下游子技能中的所有 Python 命令时，统一使用 `python -X utf8 <script.py>`（等效于 `PYTHONUTF8=1`）。
+Run every Python command in this stage and its child skills with `python -X utf8 <script.py>`.
 
-## 技能映射
+## Skill mapping
 
-| 阶段 | 调用 Skill | 本工程文件 |
-|------|------------|------------|
+| Stage | Skill | Repository file |
+|---|---|---|
 | CI/CD | `/autoops-cicd` | `autoops/autoops-cicd/SKILL.md` |
 | Archive | `/autoops-archive` | `autoops/autoops-archive/SKILL.md` |
 
-## 工作流
+## Workflow
 
 ```text
 /autoops-cicd
@@ -23,52 +23,42 @@ version: v1.1.08311
 /autoops-archive
 ```
 
----
+## Admission checks
 
-## 准入检查
+### Parse arguments
 
-### 解析参数
+Scan `$ARGUMENTS`:
 
-扫描 `$ARGUMENTS`：
+| Flag | Meaning |
+|---|---|
+| `pipeline_code` | Optional pipeline identifier passed through to `/autoops-cicd` |
 
-| 标志 | 含义 |
-|------|------|
-| `pipeline_code` | 可选流水线编号，透传给 `/autoops-cicd` |
-
-###  确定 Feature状态
+### Determine Feature state
 
 ```bash
 python -X utf8 "${pluginPath}/read_state_json.py" --feature "${feature}"
 ```
 
-每次需要当前 checkpoint 时，运行上面脚本读取，不得从 `hooks.ndjson` 等其他文件推断。
-随后调用动态路由脚本读取 board_config 派生出的下一步：
+Whenever the current checkpoint is needed, run the script above. Do not infer it from `hooks.ndjson` or any other file. Then call the dynamic router derived from board_config:
 
 ```bash
 python -X utf8 "${pluginPath}/hooks/resolve_next_skill.py" --json
 ```
 
----
+## Checkpoint routing
 
-## Checkpoint 路由
+Route using `CHECKPOINT` and the result returned by `resolve_next_skill.py --json`. `recommendedNextSkill`, `allowedNextCheckpoints`, and `nextAction` all come from the effective workflow in `${pluginPath}/board_core/board_config.json`.
 
-使用`CHECKPOINT` 和 `resolve_next_skill.py --json` 的返回结果路由。`recommendedNextSkill`、`allowedNextCheckpoints` 与 `nextAction` 均以 `${pluginPath}/board_core/board_config.json` 的有效 workflow 为准。
+- When `recommendedNextSkill` is `autoops-cicd` or `autoops-archive`, call that child skill.
+- When `checkpoint` is `archived`, Ops is terminal. Report the archive location when it can be located.
+- When `checkpoint` is `needs_fix`, stop, read the recommendation in the latest stage report, and tell the user which stage should receive the work.
+- When `ok: false` or `recommendedNextSkill` is outside the Ops skills, stop and show the script error or current checkpoint.
 
-- `recommendedNextSkill` 为 `autoops-cicd` 或 `autoops-archive` 时，调用对应子技能。
-- `checkpoint` 为 `archived` 时，Ops 终态，提示已归档并输出归档位置（如可定位）。
-- `checkpoint` 为 `needs_fix` 时，停止，读取最近阶段报告中的建议回流阶段并提示用户。
-- `ok: false` 或 `recommendedNextSkill` 不属于 Ops skill 时，停止并展示脚本返回的错误或当前 checkpoint。
+## Post-execution validation
 
+After a child skill returns, the root router must:
 
----
-
-## 执行后校验
-
-子技能返回后，根路由器必须：
-
-1. 子技能返回后重新运行 `read_state_json.py` 读取当前 checkpoint。
-2. 重新调用 `resolve_next_skill.py --json`，确认出口仍在当前 profile 的合法矩阵中。
-3. 出口不合法时保持原状态并告警，不继续推进。
-4. 若脚本推荐 `/autoops-archive`，继续归档；`archived` 后 Ops 阶段结束。
-
----
+1. Re-run `read_state_json.py` to read the current checkpoint.
+2. Re-run `resolve_next_skill.py --json` and confirm that the exit remains in the legal matrix for the current profile.
+3. Keep the original state and raise an alert when the exit is invalid.
+4. Continue archiving when the script recommends `/autoops-archive`; end Ops after `archived`.

@@ -1,24 +1,24 @@
 ---
 name: standard-html-parser
-description: 处理 `/autodev-code` 中结构明确的 HTML，按目标项目的 React 或 Vue 框架转换为可维护的页面或组件。专业规则遵循 frontend-policy.md，调度和收尾遵循 code 根技能。
+description: Handles structurally clear HTML in `/autodev-code` and converts it into maintainable pages or components for the target project's React or Vue framework. Professional rules follow frontend-policy.md. Scheduling and closeout follow the code root skill.
 ---
 
-# 标准 HTML 解析器
+# Standard HTML parser
 
-本参考只在上层路线技能 `../SKILL.md` 已经把当前输入明确判定为“标准 DOM / 语义明确 HTML”后进入。它替代原有薄版 `standard-html-parser`，作为 `with-standard-html` 路线的 HTML 转工程代码主执行技能。
+Enter this reference only after the upper `../SKILL.md` route has explicitly classified the current input as standard DOM or semantically clear HTML. It replaces the former thin `standard-html-parser` and is the main HTML-to-project-code skill for the `with-standard-html` route.
 
-前端专业规则遵循上游已读取的 `frontend-policy.md`；调度、TASK 身份与写入时机遵循 code 根技能。
+Frontend professional rules follow the upstream `frontend-policy.md` that has already been read. Scheduling, TASK identity, and write timing follow the code root skill.
 
-## 1. 入口契约
+## 1. Entry contract
 
-进入本参考前，必须已经完成：
+Before entering this reference, complete all of the following:
 
-1. 明确把输入判定为 `standard-html`，即标准 DOM、语义结构、表单 / 表格 / flex / grid / class 规则较清晰。
-2. 确认未命中 `../../with-absolute-html/SKILL.md` 定义的强制绝对定位 / 设计导出稿信号。
-3. 完成上层 `../SKILL.md` 的主流程 `write_todos`：路线判定清单、页面模块清单、转换清单，以及按需启用的 Ant Design 审计清单。
-4. 准备原始 HTML 与目标工程上下文。
-5. 保留原始 HTML 作为最终视觉、内容和语义事实源。
-6. 携带以下交接状态：
+1. Classify the input as `standard-html`, meaning standard DOM with clear semantics and clear form, table, flex, grid, and class rules.
+2. Confirm that no mandatory absolute-positioned or design-export signal from `../../with-absolute-html/SKILL.md` matched.
+3. Complete the upper `../SKILL.md` `write_todos` main flow with the route-decision checklist, page-module checklist, conversion checklist, and the Ant Design audit checklist when enabled.
+4. Prepare the original HTML and target-project context.
+5. Keep original HTML as the final source of visual, content, and semantic truth.
+6. Carry this handoff state:
 
 ```text
 routeType=standard-html
@@ -30,356 +30,347 @@ antdMode=<required|candidate|selected|notApplicable>
 auditRequired=<true|false>
 ```
 
-若 `moduleTodosReady` 或 `conversionTodosReady` 不为 `true`，先返回上层补齐清单，不要直接编码。若 `absoluteSignalsCleared` 不为 `true`，返回 `../../with-absolute-html/SKILL.md` 重新分流。
+If `moduleTodosReady` or `conversionTodosReady` is not `true`, return to the upper route and complete the checklist before coding. If `absoluteSignalsCleared` is not `true`, return to `../../with-absolute-html/SKILL.md` for routing again.
 
-## 2. 核心定位
+## 2. Core position
 
-先以用户要求及目标模块的依赖、配置和相邻页面确认框架，再把原始 HTML 转成可维护、可运行的工程代码。React 项目使用现有 JSX 和组件约定。Vue 项目使用现有 Vue 版本和项目约定，转换为 `.vue` 模板、脚本和样式，优先复用项目中的 Vue 组件。
+Confirm the framework from the user's request and the target module's dependencies, configuration, and neighboring pages. Convert the original HTML into maintainable, runnable project code. React projects use existing JSX and component conventions. Vue projects use the existing Vue version and project conventions, converting to `.vue` template, script, and style with project Vue components preferred.
 
-Vue 分支按项目模式使用 `:class`、`:style`、`@event`、`v-model`、`v-for` 和 `v-if` 表达绑定、交互和状态，保留原生 `class`、`for` 及合法模板注释。下文的 React 属性改写、React 新工程示例和桌面 Ant Design 审计适用于 React 分支。Vue 分支在交接中沿用 `uiLibraryTarget=project|native`、`antdMode=notApplicable`、`auditRequired=false`。
+In the Vue branch, use project patterns for `:class`, `:style`, `@event`, `v-model`, `v-for`, and `v-if`. Preserve native `class`, `for`, and valid template comments. React-property rewrites, new React project examples, and desktop Ant Design audits below apply to the React branch. The Vue handoff uses `uiLibraryTarget=project|native`, `antdMode=notApplicable`, and `auditRequired=false`.
 
-必须同时做到：
+Always do all of the following:
 
-- 保留源 HTML 的业务语义、内容完整度、视觉结构和交互意图。
-- 按 frontend-policy.md 的优先级复用项目公共组件、本地组件和已安装且真实使用的组件库。
-- 对产品 UI 中的表单、表格、筛选、导航、反馈、上传、弹窗等结构，优先映射到真实项目组件或当前框架已有组件库。
-- 对品牌化、文章化、营销化、异形视觉和高度自定义布局，保留原始语义 HTML / CSS，不强行 AntD 化。
-- 在本批实现阶段完成组件、数据、常量、类型、helper、hook、图标和图表配置抽取，再进行同一对话的 Review。
+- Preserve source HTML business semantics, content completeness, visual structure, and interaction intent.
+- Reuse project public components, local components, and installed components that are used in real code according to the priority in `frontend-policy.md`.
+- For product UI structures such as forms, tables, filters, navigation, feedback, uploads, and dialogs, prefer real project components or the component library already used by the current framework.
+- For branded, editorial, marketing, unusual, and highly customized visuals, keep semantic HTML and CSS instead of forcing Ant Design.
+- Complete extraction of components, data, constants, types, helpers, hooks, icon configuration, and chart configuration in this Batch before running Review in the same conversation.
 
-## 3. 读取顺序
+## 3. Reading order
 
-本节消费上层 `write_todos` 产物，不重新发明一套路线判定。若上层清单缺失，先补齐清单，再继续。
+This section consumes the upper `write_todos` artifacts and does not invent another route decision. If the upper checklist is missing, complete it first.
 
-上层路线 SKILL 已在转交前完成 HTML 读取、项目文档读取和 assets 资源处理（若存在）。本参考消费这些产物，直接开始组件映射和代码生成。
+The upper route skill has already read the HTML, project documents, and assets when present before handing off. This reference consumes those artifacts and starts component mapping and code generation.
 
-### 3.1 Assets 资源检查与处理
+### 3.1 Asset check and processing
 
-按 `../../references/assets-processing-guide.md` 检查原稿实际引用的资源。复用项目中已确认匹配的资源，需要复制时按项目现有目录和引用方式落盘。已有映射表时沿用 `.frontend/html-analysis/<task-stem>-assets-mapping.json`。在编码简报中记录实际使用的资源和缺口。
+Use `../../references/assets-processing-guide.md` to check the assets actually referenced by the source. Reuse confirmed matching project assets. When copying is needed, write them according to the project's current directories and import convention. When a mapping exists, reuse `.frontend/html-analysis/<task-stem>-assets-mapping.json`. Record assets used and gaps in the coding handoff.
 
-### 3.2 项目上下文读取
+### 3.2 Project context
 
-1. 从 HTML 来源目录和目标工程目录向上查找并读取 `AGENT.md` / `AGENTS.md`，更近的规则优先。
-2. 读取项目 `architecture/`、组件说明、API 说明和相似页面。
-3. 扫描真实源码确认导入路径、组件导出、组件用法、样式方案、路由结构、包管理器和已安装依赖。
-4. 对照页面模块清单确认入口、分区、局部组件、复用逻辑、样式文件和资产范围。
-5. 对照转换清单确认项目组件、当前框架的现有组件库和原生实现的映射策略，并消费 `uiLibraryTarget`。
-6. 当 `uiLibraryTarget=antd` 且 `antdMode=required|candidate` 时，读取 `../references/ant-design-conversion.md`；若该文件不存在，则按本文 `§7 Ant Design 转换规则` 执行。
-7. 当 `uiLibraryTarget=antd-mobile` 时，不读取桌面 Ant Design 转换参考，不运行桌面 Ant Design 覆盖审计；按项目移动端组件规则及 frontend-policy.md 的技术栈兜底继续。
-8. 如涉及 YAPI 或真实接口，读取项目 API helper、已有接口封装或用户本轮提供的接口材料。
+1. Starting from the HTML source and target-project directories, search upward for and read `AGENT.md` and `AGENTS.md`, with the nearest rule taking precedence.
+2. Read project `architecture/`, component documentation, API documentation, and similar pages.
+3. Scan real source to confirm import paths, component exports, usage, style system, route structure, package manager, and installed dependencies.
+4. Cross-check the page-module checklist for entry, regions, local components, reusable logic, style files, and asset scope.
+5. Cross-check the conversion checklist for project components, the current framework's library, and native implementation strategy. Consume `uiLibraryTarget`.
+6. When `uiLibraryTarget=antd` and `antdMode=required|candidate`, read `../references/ant-design-conversion.md`. If it does not exist, use the Ant Design rules in §7.
+7. When `uiLibraryTarget=antd-mobile`, do not read the desktop Ant Design reference or run the desktop Ant Design coverage audit. Continue with project mobile rules and the technology-stack fallback in `frontend-policy.md`.
+8. When YAPI or a real interface is involved, read project API helpers, existing API wrappers, or interface material supplied in this round.
 
-## 4. Craft：编码前简报
+## 4. Craft: coding brief
 
-写代码前先形成一个短实现简报，并据此落地。这个简报必须消费上层 `write_todos`，不能跳过页面模块清单、转换清单或已启用的 Ant Design 审计清单。
+Before coding, form a short implementation brief and use it to land the work. The brief must consume upper `write_todos` and cannot skip the page-module checklist, conversion checklist, or enabled Ant Design audit checklist.
 
-编码前简报必须包含：
+The brief must include:
 
-1. 源 HTML 范围、依赖、外部资源和可用资产。
-2. **Assets 处理结果**（若上层路线已处理 assets）：消费 assets 使用映射表，直接引用已复制的文件和图标库映射。
-3. 目标工程位置、路由位置和文件组织。
-4. 组件边界与抽取标准。
-5. 页面模块清单：入口、分区、局部组件、复用逻辑、样式文件和资产。
-6. 项目组件 / Ant Design / Ant Design Mobile / 原生 HTML 的映射计划；当 `uiLibraryTarget=antd` 且 `antdMode=required|candidate` 时，必须补充 Ant Design 映射矩阵。
-7. 样式策略：CSS Modules、Less、Tailwind、普通 CSS、styled-components 或项目既有方案。
-8. 需要保留或重建的交互：tab、展开收起、表单提交、分页、筛选、弹窗、上传、排序等。
-9. 需要支持的状态：默认、loading、empty、error、disabled、hover/focus、responsive。
-10. `uiLibraryTarget`、`antdMode` 与 `auditRequired`，以及审计命令和候选项处理方式。
-11. 验证计划：静态检查、构建、运行、浏览器预览、响应式检查。
+1. Source HTML scope, dependencies, external resources, and available assets.
+2. **Asset-processing result** when the upper route processed assets. Consume the asset mapping and directly reference copied files and icon-library mappings.
+3. Target-project location, route location, and file organization.
+4. Component boundaries and extraction criteria.
+5. Page-module checklist covering entry, regions, local components, reusable logic, style files, and assets.
+6. Mapping plan for project components, Ant Design, Ant Design Mobile, and native HTML. When `uiLibraryTarget=antd` and `antdMode=required|candidate`, include an Ant Design mapping matrix.
+7. Style strategy, including CSS Modules, Less, Tailwind, plain CSS, styled-components, or the existing project strategy.
+8. Interactions to retain or rebuild, including tabs, expand/collapse, form submission, pagination, filtering, dialogs, uploads, and sorting.
+9. States to support, including default, loading, empty, error, disabled, hover/focus, and responsive.
+10. `uiLibraryTarget`, `antdMode`, `auditRequired`, and the audit command and candidate-handling method.
+11. Validation plan, including static checks, build, run, browser preview, and responsive checks.
 
-若用户要求像素级或高保真迁移，源 HTML 就是设计简报；不要主动归一化成 AntD 默认外观。若用户要求工程化清理或后台产品 UI，允许在不丢失语义和业务层级的前提下把标准控件映射到项目组件或 Ant Design。
+When the user asks for pixel-level or high-fidelity migration, source HTML is the design brief. Do not normalize it into Ant Design defaults. When the user asks for engineering cleanup or a back-office product UI, map standard controls to project components or Ant Design only while retaining semantics and business hierarchy.
 
-主线实现顺序固定为：
+Use this main implementation order:
 
-1. 先按页面模块清单逐区实现页面壳层、路由入口、状态编排、数据获取和分区装配。
-2. 再按转换清单逐项接入项目组件或当前框架的组件库。品牌化和高保真区域保留当前框架的标记与样式。
-3. 当 `antdMode=candidate` 但映射矩阵未选择桌面 Ant Design 时，将 `antdMode` 更新为 `notApplicable` 且 `auditRequired=false`；实际选择桌面 Ant Design 时，将 `antdMode` 更新为 `selected` 且 `auditRequired=true`。
-4. 启用桌面 Ant Design 审计时，按审计清单处理剩余候选控件。审计脚本退出码 `1` 表示有候选项待处理。
+1. Implement page shell, route entry, state orchestration, data fetching, and region assembly one region at a time from the page-module checklist.
+2. Connect project components or the current framework library item by item from the conversion checklist. Keep branded and high-fidelity regions in the current framework's markup and styles.
+3. When `antdMode=candidate` but the matrix does not select desktop Ant Design, update `antdMode` to `notApplicable` and `auditRequired=false`. When desktop Ant Design is selected, update `antdMode` to `selected` and `auditRequired=true`.
+4. When desktop Ant Design audit is enabled, process remaining candidate controls from the audit checklist. Audit exit code `1` means candidates remain and need handling.
 
-标准 HTML 转换优先保留语义，组件替换以现有源码、导出和真实用法为依据。
+Standard HTML conversion should preserve semantics first. Component replacement must be supported by existing source, exports, and real usage.
 
-### 4.1 Ant Design 映射矩阵
+### 4.1 Ant Design mapping matrix
 
-当 `uiLibraryTarget=antd` 且 `antdMode=required|candidate` 时，编码前创建 Ant Design 映射矩阵。小页面保持紧凑，复杂后台 / 产品 UI 需要覆盖全部候选结构：
+When `uiLibraryTarget=antd` and `antdMode=required|candidate`, create the matrix before coding. Keep it compact for small pages, but cover all candidate structures for complex back-office or product UI.
 
-| 源 HTML | 意图 | Ant Design 组件 | 转换? | 原因 |
-| --- | --- | --- | --- | --- |
-| `<button class="primary">` | 主操作 | `Button type="primary"` | yes | 行为型控件 |
-| `<table>` | 记录表格 | `Table` | yes | 结构化行列数据 |
-| `<select>` | 单选选择 | `Select` | yes | 产品表单控件 |
-| 品牌视觉容器 | 自定义视觉布局 | 原生 React / CSS | no | 保真优先 |
+| Source HTML | Intent | Ant Design component | Convert? | Reason |
+|---|---|---|---|---|
+| `<button class="primary">` | Primary action | `Button type="primary"` | yes | Behavioral control |
+| `<table>` | Record table | `Table` | yes | Structured rows and columns |
+| `<select>` | Single selection | `Select` | yes | Product form control |
+| 品牌视觉容器 | Custom visual layout | Native React / CSS | no | Fidelity first |
 
-把矩阵作为转换清单使用。每个产品 UI 控件、数据面、导航模式、反馈元素、overlay、表单控件候选，都要进入矩阵并给出 convert / keep 决策。
+Use the matrix as the conversion checklist. Every product UI control, data surface, navigation pattern, feedback element, overlay, and form-control candidate must receive a convert or keep decision.
 
-矩阵决策后必须更新状态：若实际选择桌面 Ant Design，记录 `antdMode=selected`、`auditRequired=true`；若全部保留项目组件、Ant Design Mobile 或原生实现，记录 `antdMode=notApplicable`、`auditRequired=false`。`candidate` 不能作为编码后的最终状态。
+Update state after the matrix decision. If desktop Ant Design is selected, record `antdMode=selected` and `auditRequired=true`. If everything stays with project components, Ant Design Mobile, or native implementation, record `antdMode=notApplicable` and `auditRequired=false`. `candidate` cannot be the final post-coding state.
 
-## 5. Parse And Normalize
+## 5. Parse and normalize
 
-优先用结构化解析、DOM 观察和项目上下文理解 HTML，不要只靠正则替换。
+Prefer structured parsing, DOM observation, and project context over regex-only replacement.
 
-React 分支转换时处理以下框架语法。Vue 分支使用上文的模板规范，两边都保留交互、布局及状态。
+For the React branch, process these framework syntax changes. The Vue branch follows the template conventions above, and both branches preserve interaction, layout, and state.
 
-- `class` -> `className`
-- `for` -> `htmlFor`
-- HTML 内联样式 -> React style 对象或组件样式类。
-- SVG 属性 -> React 兼容命名。
-- 重复内容 -> 数据数组 + map 渲染。
-- 表单控件 -> 按项目惯例转成受控或非受控模式。
-- 内联脚本 -> React state、事件处理、effect 或小工具函数。
-- CDN 脚本 -> 尽量替换为包依赖或 React 原生实现，不默认保留第三方 CDN。
-- 不安全或过时写法 -> 删除或改写；除非用户明确要求保留，否则避免 `dangerouslySetInnerHTML`。
+- `class` → `className`
+- `for` → `htmlFor`
+- HTML inline styles → React style objects or component style classes
+- SVG attributes → React-compatible names
+- Repeated content → data arrays plus `map` rendering
+- Form controls → controlled or uncontrolled mode according to project conventions
+- Inline scripts → React state, event handlers, effects, or small utility functions
+- CDN scripts → replace with package dependencies or native React implementation where possible. Do not retain a third-party CDN by default
+- Unsafe or outdated patterns → remove or rewrite. Avoid `dangerouslySetInnerHTML` unless the user explicitly requires it
 
-不得静默丢弃：
+Never silently discard:
 
-- 文案、字段、按钮、表格列、状态标签、图标、图表、分页、tab、弹层、上传区。
-- 源 HTML 中可识别的默认值、禁用态、选中态、校验提示、空态、错误态和 loading 态。
-- 图片、字体、SVG、背景图等资产；无法取得时在交付中明确说明。
+- Copy, fields, buttons, table columns, status labels, icons, charts, pagination, tabs, overlays, and upload areas.
+- Recognizable defaults, disabled and selected states, validation hints, empty and error states, and loading states from the source HTML.
+- Images, fonts, SVGs, and background images. If an asset cannot be obtained, state that clearly in delivery.
 
-## 6. 组件复用与抽取
+## 6. Component reuse and extraction
 
-### 6.1 组件来源
+### 6.1 Component sources
 
-组件来源遵循 `frontend-policy.md`：
+Use the source priority in `frontend-policy.md`:
 
-1. 项目 `AGENTS.md` 指定的公共组件库。
-2. 项目 `architecture/components/`。
-3. 项目本地 `components` / `src/components`。
-4. 当前工程已安装并在源码中真实使用的组件库。
-5. 用户提供的兜底组件库。
-6. 相似页面模式。
-7. fidelity-only。
+1. Public component library designated by project `AGENTS.md`.
+2. Project `architecture/components/`.
+3. Local project `components` or `src/components`.
+4. A component library installed in the current project and used in real source.
+5. A fallback component library supplied by the user.
+6. Similar page patterns.
+7. Fidelity-only.
 
-没有源码、导出或真实用例证据时，不要强行使用某个组件。
+Without source, export, or real usage evidence, do not force a component.
 
-### 6.2 抽取标准
+### 6.2 Extraction criteria
 
-使用 Bounded Responsibility Standard：只有当组件有清晰语义责任，并至少命中一个强信号时才抽取。
+Use the Bounded Responsibility Standard. Extract only when a component has a clear semantic responsibility and matches at least one strong signal.
 
-强信号包括：
+Strong signals include:
 
-- 代表主要页面区域或业务对象。
-- 同一视觉 / 语义模式出现至少两次，或列表有三项及以上。
-- 拥有交互、状态、生命周期或可访问性逻辑。
-- 留在父组件中会让父组件难以阅读，通常是区域约 50 行以上 JSX 或混合多个无关职责。
+- Represents a primary page region or business object.
+- The same visual or semantic pattern appears at least twice, or a list has three or more items.
+- Owns interaction, state, lifecycle, or accessibility logic.
+- Leaving it in the parent makes the parent hard to read, usually a region with about 50 or more JSX lines or multiple unrelated responsibilities.
 
-保持内联的情况：
+Keep inline when it is:
 
-- 小型一次性结构。
-- 与父组件强耦合。
-- 抽出来只会传递 props 包一层 `div`。
-- 视觉上只是布局壳层且没有独立语义。
+- A small one-off structure.
+- Strongly coupled to the parent.
+- An extraction that only passes props through a wrapper `div`.
+- A visual layout shell without independent semantics.
 
-常见抽取目标：
+Common extraction targets include page shell, navigation, filter, statistics, table, chart, detail, and dialog regions, as well as repeated cards, function rows, form groups, image lists, data views, large static arrays, table `columns`, option arrays, tab `items`, repeated hooks/utilities/formatters, and stable color, spacing, typography, shadow, or motion tokens.
 
-- 页面壳层、导航、筛选区、统计区、表格区、图表区、详情区、弹窗区。
-- 重复卡片、功能行、表单分组、图片列表、数据视图。
-- 大型静态数据数组、表格 `columns`、选择项 `options`、tab `items`。
-- 重复行为的 hook、utility、formatter。
-- 重复出现且语义稳定的颜色、间距、字体、阴影、动效 token。
+## 7. Ant Design rules
 
-## 7. Ant Design 转换规则
+### 7.1 When to use Ant Design
 
-### 7.1 何时使用 Ant Design
+Decide in this order:
 
-按以下顺序判断：
+1. Follow the project rule when `AGENTS.md` or component documentation already specifies a library.
+2. When the user explicitly asks for Ant Design, or the HTML is clearly a back-office, product, or management UI, use Ant Design mapping standards for standard controls.
+3. In a new React project, Ant Design is a default option when HTML contains form, table, navigation, feedback, or dashboard controls.
+4. If the existing project does not install Ant Design, use project components or native React/CSS and record the downgrade reason in Evidence.
+5. Keep native or custom React markup for unusual visuals, marketing or editorial content, custom illustrations, and regions where Ant Design would visibly reduce fidelity.
 
-1. 项目 `AGENTS.md` 或组件说明已有组件库规则时，先遵守项目规则。
-2. 用户明确要求 Ant Design，或 HTML 明显是后台 / 产品 / 管理端 UI 时，使用 Ant Design 映射标准控件。
-3. 新 React 项目中，如果 HTML 包含表单、表格、导航、反馈、仪表盘控件，默认可使用 Ant Design。
-4. 现有项目未安装 Ant Design 时，使用项目已有组件或原生 React/CSS 实现，并在 Evidence 中记录降级原因。
-5. 异形视觉、营销内容、文章内容、自定义插画和 Ant Design 会明显降低保真的区域，保留原生 / 自定义 React markup。
+Preserve state semantics:
 
-状态语义必须保持一致：
+- `antdMode=required`: the user explicitly requires desktop Ant Design. Create the matrix and run the desktop coverage audit after implementation.
+- `antdMode=candidate`: desktop Ant Design may apply. Create the matrix, then update to `selected` or `notApplicable` before coding is complete.
+- `antdMode=selected`: the matrix selected desktop Ant Design. Run the coverage audit.
+- `antdMode=notApplicable`: desktop Ant Design is not used. Do not run the desktop coverage audit.
+- `uiLibraryTarget=antd-mobile`: use Ant Design Mobile or project mobile components for mobile standard HTML. Do not apply this desktop matrix or audit script.
 
-- `antdMode=required`：用户明确要求桌面 Ant Design，必须创建映射矩阵并在实现后做桌面 Ant Design 覆盖审计。
-- `antdMode=candidate`：桌面 Ant Design 可能适用，必须创建映射矩阵，但不代表最终使用；编码完成前必须更新为 `selected` 或 `notApplicable`。
-- `antdMode=selected`：映射矩阵决策后实际使用桌面 Ant Design，必须做覆盖审计。
-- `antdMode=notApplicable`：不使用桌面 Ant Design，不运行桌面 Ant Design 覆盖审计。
-- `uiLibraryTarget=antd-mobile`：移动端标准 HTML 使用 Ant Design Mobile 或项目移动端组件，不套用本节桌面 Ant Design 映射矩阵和审计脚本。
+### 7.2 Version gate
 
-### 7.2 版本门槛
+Before writing Ant Design code, check:
 
-写 Ant Design 代码前必须检查：
+- `package.json`, lockfiles, existing imports, and source usage.
+- Ant Design major version. Only v4 and v5 are supported here.
+- In v4, retain local conventions such as `antd/dist/antd.css`, Less-variable themes, and `visible`.
+- In v5, prefer local conventions such as `antd/dist/reset.css`, `ConfigProvider`, theme tokens, the `App` provider, `open`, and the `items` API.
+- If the project has an Ant Design wrapper, use it instead of importing bare components.
+- Match `@ant-design/icons` to the project version and usage.
 
-- `package.json`、lockfile、现有 imports 和源码用法。
-- Ant Design major 版本。仅支持 v4 / v5 口径。
-- v4 项目保留 `antd/dist/antd.css`、Less 变量主题、`visible` 等本地既有约定。
-- v5 项目优先遵守 `antd/dist/reset.css`、`ConfigProvider`、theme token、`App` provider、`open` props 和 `items` API 等本地既有约定。
-- 项目有 AntD wrapper 时，用 wrapper，不直接导入裸组件。
-- `@ant-design/icons` 要和项目版本及已有用法匹配。
+If the project uses another Ant Design major, ask whether to align with v4/v5, skip Ant Design conversion, or use the current project component system.
 
-如果项目使用其它 AntD major，必须询问用户是对齐 v4/v5、跳过 AntD 转换，还是使用项目当前组件体系。
+### 7.3 Common mappings
 
-### 7.3 常见映射
-
-| HTML / 语义 | React / AntD 映射 |
-| --- | --- |
-| action button / action link | `Button`，保留 `htmlType`、`danger`、`disabled`、`loading`、`href` |
-| text/password/search/textarea | `Input` / `Input.Password` / `Input.Search` / `Input.TextArea` |
-| select / radio / checkbox / switch / slider | `Select` / `Radio.Group` / `Checkbox.Group` / `Switch` / `Slider` |
-| date/time/range | `DatePicker` / `TimePicker` / 对应 range picker |
-| real form | `Form` + `Form.Item`，规则来自 HTML validation 和源提示 |
-| upload/dropzone | `Upload`，保留 `multiple`、`accept`、列表与 preview 语义 |
-| record table | `Table`，抽取 `columns`、`dataSource`、`rowKey` |
-| simple repeated record | `List` 或自定义 map；不要把所有内容都包成 `Card` |
-| metric | `Statistic`，保留 prefix/suffix/precision |
-| status/category/chip | `Tag` / `Badge` |
-| nav/sidebar/top menu | `Menu`，不要误转成 `Tabs` |
-| same-page tab panels | `Tabs`，稳定 `key`，保留 active/default state |
-| breadcrumb/steps/pagination | `Breadcrumb` / `Steps` / `Pagination` |
-| modal/side panel/confirm | `Modal` / `Drawer` / `Popconfirm`，按 v4/v5 使用 `visible` 或 `open` |
-| accordion/timeline/tree/calendar | `Collapse` / `Timeline` / `Tree` / `Calendar` |
+| HTML or semantic intent | React / Ant Design mapping |
+|---|---|
+| action button or action link | `Button`, preserving `htmlType`, `danger`, `disabled`, `loading`, and `href` |
+| text/password/search/textarea | `Input`, `Input.Password`, `Input.Search`, `Input.TextArea` |
+| select/radio/checkbox/switch/slider | `Select`, `Radio.Group`, `Checkbox.Group`, `Switch`, `Slider` |
+| date/time/range | `DatePicker`, `TimePicker`, and the corresponding range picker |
+| real form | `Form` plus `Form.Item`, with rules from HTML validation and source hints |
+| upload/dropzone | `Upload`, preserving `multiple`, `accept`, list, and preview semantics |
+| record table | `Table`, extracting `columns`, `dataSource`, and `rowKey` |
+| simple repeated record | `List` or custom `map`. Do not wrap every item in `Card` |
+| metric | `Statistic`, preserving prefix, suffix, and precision |
+| status/category/chip | `Tag` or `Badge` |
+| navigation/sidebar/top menu | `Menu`. Do not misconvert it to `Tabs` |
+| same-page tab panels | `Tabs` with stable `key` and active/default state |
+| breadcrumb/steps/pagination | `Breadcrumb`, `Steps`, and `Pagination` |
+| modal/side panel/confirm | `Modal`, `Drawer`, and `Popconfirm`, using `visible` or `open` for the project version |
+| accordion/timeline/tree/calendar | `Collapse`, `Timeline`, `Tree`, and `Calendar` |
 | inline persistent message | `Alert` |
-| loading/placeholder/progress | `Spin` / `Skeleton` / `Progress` |
-| empty/success/error result | `Empty` / `Result` |
+| loading/placeholder/progress | `Spin`, `Skeleton`, and `Progress` |
+| empty/success/error result | `Empty` and `Result` |
 
-### 7.4 数据模型
+### 7.4 Data model
 
-写 JSX 前先抽数据：
+Extract data before writing JSX:
 
-- `options`：`Select`、`Radio.Group`、`Checkbox.Group`、`Segmented`、`AutoComplete` 等。
-- `items`：`Menu`、`Tabs`、`Breadcrumb`、`Steps`、`Dropdown` 等。
-- `columns`：`Table` 列定义。
-- `dataSource`：表格、列表和仪表盘数据。
-- `treeData`：树形选择、树菜单、层级数据。
-- `initialValues`：表单默认值。
+- `options` for `Select`, `Radio.Group`, `Checkbox.Group`, `Segmented`, and `AutoComplete`.
+- `items` for `Menu`, `Tabs`, `Breadcrumb`, `Steps`, and `Dropdown`.
+- `columns` for `Table` column definitions.
+- `dataSource` for table, list, and dashboard data.
+- `treeData` for tree selectors, tree menus, and hierarchy.
+- `initialValues` for form defaults.
 
-稳定 key 来源优先级：源 id、`name`、`value`、`href`、`data-*`、业务行 id、标签 slug；数组 index 只能最后兜底。
+Stable key priority is source `id`, `name`, `value`, `href`, `data-*`, business row ID, and tag slug. Array index is a final fallback only.
 
-### 7.5 覆盖审计
+### 7.5 Coverage audit
 
-当 `uiLibraryTarget=antd` 且 `antdMode=required|selected` 时，实现后必须做桌面 Ant Design 覆盖审计。
+When `uiLibraryTarget=antd` and `antdMode=required|selected`, run the desktop Ant Design coverage audit after implementation.
 
-`audit_antd_coverage.py` 是 JSX / TSX 启发式候选扫描，不是 AST 级完整审计。它用于发现可能遗漏的 native 产品控件，不替代人工按映射矩阵逐项确认，也不适用于 Ant Design Mobile。
+`audit_antd_coverage.py` is a heuristic candidate scan for JSX and TSX, not a complete AST audit. It finds possible missed native product controls. It does not replace manual matrix review and does not apply to Ant Design Mobile.
 
-审计 JSX / TSX 源码，不审计浏览器运行时 DOM；Ant Design 组件自身会渲染原生 `button`、`input`、`table` 等 DOM，不能据此误判。
+Audit JSX and TSX source, not runtime DOM. Ant Design components render native `button`, `input`, and `table` nodes themselves, so those nodes are not evidence of a missed conversion.
 
-重点检查源码中残留的原生产品 UI 候选：`button`、`input`、`textarea`、`select`、`option`、`form`、`table`、`thead`、`tbody`、`tr`、`td`、`dialog`、`details`、`summary`、`progress`、`meter`、tablist、modal、alert、pagination、upload、menu、filter、validation hint。
+Check for remaining native product candidates such as `button`, `input`, `textarea`, `select`, `option`, `form`, `table`, `thead`, `tbody`, `tr`, `td`, `dialog`, `details`, `summary`, `progress`, `meter`, `tablist`, `modal`, `alert`, `pagination`, `upload`, `menu`, `filter`, and validation hints.
 
-每个剩余候选必须二选一：
+Every remaining candidate must either be converted to a project or Ant Design component or have a clear documented reason for retaining native/custom markup, such as custom visual design, editing content, accessibility/fidelity constraints, or unavailable project dependencies.
 
-- 转换成合适的项目组件或 Ant Design 组件。
-- 明确说明保留 native/custom 的原因，例如自定义视觉、编辑内容、可访问性 / 保真约束、项目依赖不可用。
-
-从插件根目录或 code 技能根目录运行：
+Run from the plugin root or code skill root:
 
 ```bash
 python -X utf8 skills/autodev/autodev-code/references/frontend-html/with-standard-html/scripts/audit_antd_coverage.py <target-react-project-or-src> --format markdown
-# 或在 autodev-code 技能根目录运行：
+# Or from the autodev-code skill root:
 python -X utf8 references/frontend-html/with-standard-html/scripts/audit_antd_coverage.py <target-react-project-or-src> --format markdown
 ```
 
-脚本只扫描 `.tsx` / `.jsx` 源码。退出码 `0` 表示未发现候选项；退出码 `1` 表示发现可能遗漏的 Ant Design 转换候选项，应把输出作为待处理清单继续转换或说明，不视为脚本故障。
+The script scans only `.tsx` and `.jsx` source. Exit code `0` means no candidates. Exit code `1` means possible missed Ant Design conversions and should become a work list for conversion or explanation, not a script failure.
 
-如果候选必须保留原生实现，在附近添加 `antd-audit-ignore` 注释并写明原因。本路线不要求新增前置 JSON 或 HTML 分析脚本。
+When native implementation must remain, add an `antd-audit-ignore` comment nearby and state the reason. This route does not require a new JSON or HTML-analysis preparation script.
 
-### 7.6 禁止误用
+### 7.6 Misuse forbidden
 
-- 不要把每个区域都转成 `Card`。
-- 不要用 `Space` / `Flex` 替代页面级布局。
-- 不要把路由导航转成 `Tabs`。
-- 不要把简单营销 / 文章内容强行转成 AntD Typography。
-- 不要把对比型静态内容表误转成复杂 `Table`，除非它是记录数据表。
-- 不要为了“组件化”降低源 HTML 的视觉结构和业务层级。
-- 不要在 Ant Design 转换后留下未审计 / 未说明的原生产品控件或数据面。
+- Do not convert every region to `Card`.
+- Do not use `Space` or `Flex` as a replacement for page-level layout.
+- Do not convert route navigation to `Tabs`.
+- Do not force simple marketing or editorial content into Ant Design Typography.
+- Do not convert a simple static comparison table into a complex `Table` unless it is a record data table.
+- Do not reduce source HTML visual structure or business hierarchy for “componentization”.
+- After Ant Design conversion, do not leave native product controls or data surfaces without an audit or explanation.
 
-## 8. 图标与图表
+## 8. Icons and charts
 
-### 8.1 图标
+### 8.1 Icons
 
-图标来源、兜底和汇报遵循 `frontend-policy.md`。补充执行规则：
+Icon source, fallback, and reporting follow `frontend-policy.md`. Additional rules:
 
-- 有明确形状或语义时，先匹配项目图标体系或已安装且真实使用的图标库。
-- 标准 HTML 里的真实 `svg` / `symbol` / `use` / `path` 可作为匹配依据。
-- 明显小型 icon 找不到足够接近的真实组件时，才保留原始 SVG。
-- `sparkline`、迷你趋势线、迷你面积图仍按图表处理，不能降级成 icon。
-- 纯图标按钮必须补 `Tooltip` 与 `aria-label`。
+- When shape or semantics are clear, first match the project icon system or an installed icon library used in real code.
+- Real `svg`, `symbol`, `use`, and `path` in standard HTML can guide the match.
+- Keep original SVG only when a small icon has no sufficiently close real component.
+- Treat `sparkline`, miniature trend lines, and miniature area charts as charts, never as icons.
+- Add `Tooltip` and `aria-label` to icon-only buttons.
 
-### 8.2 图表
+### 8.2 Charts
 
-图表来源、能力缺口处理、禁止退化和交付内容统一遵循 `frontend-policy.md` 的图表来源顺序。
+Chart source, capability gaps, anti-degradation rules, and delivery follow the chart-source order in `frontend-policy.md`.
 
-只要需求或 HTML 语义是图表，默认使用真实图表库或项目图表组件；不得退化为静态 SVG、CSS 渐变、结构式假图表、进度条或统计卡片。
+Whenever requirements or HTML semantics indicate a chart, use a real chart library or project chart component by default. Do not degrade it to static SVG, CSS gradient, fake structural chart, progress bar, or statistic card.
 
 ## 9. Layout
 
-保留源 HTML 的空间层级。除非用户要求视觉重构，否则不要把标准 HTML 改造成另一套视觉。
+Preserve the source HTML's spatial hierarchy. Unless the user asks for a visual redesign, do not turn standard HTML into another visual system.
 
-布局要求：
+Layout requirements:
 
-- 使用语义化 landmark 和可访问结构。
-- 样式方案匹配项目：CSS Modules、Less、Tailwind、styled-components、普通 CSS 或项目既有方案。
-- Ant Design 组件优先通过 props、组件布局能力和 theme token 表达组件级行为；页面组合与品牌视觉用项目样式补齐。
-- 响应式优先用 flex、grid、容器约束、稳定断点和明确 spacing。
-- 文本不能溢出按钮、卡片、导航项或固定面板。
-- 数字 + 单位、金额 + 币种、百分比 + `%`、主值 + 短尾标等原子内容保持同一视觉行。
-- 大页面和大模块优先可伸缩，不要层层写死宽高。
-- 保留源 HTML 的品牌、字体、颜色、间距和视觉节奏；只有在用户要求产品 UI 清理或源样式不完整时，才向项目组件默认样式靠拢。
+- Use semantic landmarks and accessible structure.
+- Match the project's style system, such as CSS Modules, Less, Tailwind, styled-components, plain CSS, or the existing convention.
+- Express component-level behavior with Ant Design props, component layout, and theme tokens. Complete page composition and brand visuals with project styles.
+- Prefer flex, grid, container constraints, stable breakpoints, and explicit spacing for responsive layout.
+- Text must not overflow buttons, cards, navigation items, or fixed panels.
+- Keep number plus unit, amount plus currency, percentage plus `%`, and primary value plus short suffix on one visual line.
+- Make large pages and modules stretchable instead of hard-coding dimensions at every level.
+- Preserve source branding, fonts, colors, spacing, and visual rhythm. Move toward project defaults only when the user asks for product-UI cleanup or source styles are incomplete.
 
-## 10. 写入工程代码
+## 10. Write project code
 
-### 10.1 现有工程
+### 10.1 Existing project
 
-- 匹配项目导入别名、文件命名、路由结构、组件组织、样式方案、测试和格式化习惯。
-- 避免无关重构。
-- 保留用户已有改动。
-- 如果目标页面已存在，先读当前文件，对比 HTML 差异，只改变化部分。
-- 增量页面场景必须以现有目标文件和原始 HTML 差异为边界，不按完整模块清单重写整页。
-- 页面壳层、数据编排和局部组件拆分应和项目已有模式一致。
+- Match project import aliases, file naming, route structure, component organization, style system, tests, and formatting habits.
+- Avoid unrelated refactoring.
+- Preserve existing user changes.
+- If the target page exists, read it first and compare HTML differences. Change only what changed.
+- For incremental pages, use the boundary between existing target files and original HTML rather than rewriting the full page from the complete module checklist.
+- Make page shell, data orchestration, and local-component splits match existing project patterns.
 
-### 10.2 新 React 工程
+### 10.2 New React project
 
-确认任务需要新建 React 工程时，可采用 Vite + React + TypeScript，用户显式指定的工程要求优先。新建 Vue 工程时按用户要求和项目规范选型，入口使用对应 Vue 工程惯例。
+When the task explicitly requires a new React project, Vite plus React plus TypeScript may be used, with explicit user requirements taking priority. For a new Vue project, follow the user and project conventions and use the normal Vue entry.
 
-新工程基础要求：
+New-project basics:
 
-- `src/main.tsx`、`src/App.tsx` 或项目路由入口清晰。
-- 组件放在 `src/components` 或既定结构。
-- 静态资源按 import 需求放在 `public` 或 `src/assets`。
-- 新建页面场景按完整页面模块清单落盘，确保入口、分区、局部组件、复用逻辑、样式和资产都有明确归属。
-- 使用源 HTML 里的真实内容，不填充无关 placeholder。
-- 需要 Ant Design 时只做必要配置，不做大范围主题重写。
+- Keep `src/main.tsx`, `src/App.tsx`, or the route entry clear.
+- Put components under `src/components` or the established structure.
+- Put static assets under `public` or `src/assets` according to import needs.
+- For a new page, land the complete page-module checklist so entry, regions, local components, reusable logic, styles, and assets each have a clear owner.
+- Use real source HTML content and do not fill unrelated placeholders.
+- When Ant Design is needed, use only necessary configuration and do not perform a broad theme rewrite.
 
-## 11. 校验
+## 11. Validation
 
-交付前按项目可用命令执行验证：
+Run project-available validation before delivery:
 
-- 按 frontend-route.md 使用受控统一回检；必要时选择一个已有 typecheck/build，不安装依赖，不运行行为测试。
-- 浏览器检查和项目校验统一交给 frontend_verification.py；不在 parser 直接启动后台进程或重复构建。
-- 检查桌面和移动视口：溢出、裁切、文本重叠、按钮挤压、表格横向滚动。
-- 桌面 Ant Design 场景检查：样式是否加载、版本 API 是否正确、Form 默认值与校验、Radio/Checkbox/Select/Tabs 状态、Table `rowKey`、Modal/Drawer open/close、feedback API provider context。
-- 当 `uiLibraryTarget=antd` 且 `antdMode=required|selected` 时，运行 `python -X utf8 references/frontend-html/with-standard-html/scripts/audit_antd_coverage.py <target-react-project-or-src> --format markdown` 做覆盖审计；只看 JSX / TSX 源码，不看运行时 DOM；不得留下未审计 / 未说明的原生产品控件、表格、表单控件、弹窗、反馈、分页、上传或导航控件。
-- 当 `uiLibraryTarget=antd-mobile` 时，不运行桌面 Ant Design 覆盖审计；只按项目移动端组件规则和可用校验命令确认交互、样式与状态。
-- 检查图标 / 图表来源层级和可访问性。
-- 回查页面主区域、字段、标题、按钮、表格列、tab、展开收起区、图标、图表和明显交互是否有增减或丢失。
+- Use the controlled unified review from `frontend-route.md`. When needed, choose one existing typecheck or build. Do not install dependencies or run behavior tests.
+- Delegate browser checks and project validation to `frontend_verification.py`. Do not start background processes or repeat builds directly in the parser.
+- Check desktop and mobile viewports for overflow, clipping, text overlap, button compression, and table horizontal scroll.
+- In desktop Ant Design cases, check styles, version API, Form defaults and validation, Radio/Checkbox/Select/Tabs states, table `rowKey`, Modal/Drawer open/close, and feedback provider context.
+- When `uiLibraryTarget=antd` and `antdMode=required|selected`, run `python -X utf8 references/frontend-html/with-standard-html/scripts/audit_antd_coverage.py <target-react-project-or-src> --format markdown` for coverage. Inspect JSX/TSX source only. Leave no native product control, table, form control, dialog, feedback, pagination, upload, or navigation without an audit or explanation.
+- When `uiLibraryTarget=antd-mobile`, do not run the desktop coverage audit. Use mobile component rules and available validation commands to confirm interactions, styles, and states.
+- Check icon and chart source levels and accessibility.
+- Recheck page regions, fields, headings, buttons, table columns, tabs, expand/collapse regions, icons, charts, and obvious interactions for additions, omissions, or loss.
 
-## 12. 汇报格式
+## 12. Report format
 
-主线完成后先汇报：
+After the main path is complete, report:
 
-- 页面名称与页面位置。
-- 变更文件。
-- 使用的项目组件 / Ant Design / Ant Design Mobile / 原生自定义结构映射。
-- `uiLibraryTarget`、`antdMode`、`auditRequired` 最终状态；`antdMode=candidate` 不能作为最终交付状态。
-- Ant Design 映射矩阵与覆盖审计结论（仅在 `uiLibraryTarget=antd` 且 `antdMode=required|selected` 时）。
-- 图标来源层级与关键映射。
-- 图表来源层级、类型映射、是否触发 ECharts 兜底、新增依赖。
-- 联调状态：真实接口 / YAPI / API helper / Mock。
-- 执行过的验证命令和结果。
-- 跳过的步骤及原因。
-- 新增依赖。
-- 剩余风险。
-- 统一前端回检输入：`target=<生成/修改的源码文件或目录>`、`sourceHtml=<原始 HTML 路径>`、`analysis=none`、`plan=<PLAN.md 或 none>`、`uiLibraryTarget=<...>`、`antdMode=<...>`、`auditRequired=<true|false>`。
+- Page name and location.
+- Changed files.
+- Project component, Ant Design, Ant Design Mobile, and native/custom mappings.
+- Final `uiLibraryTarget`, `antdMode`, and `auditRequired`. `antdMode=candidate` cannot be final delivery state.
+- Ant Design mapping matrix and coverage-audit conclusion only when `uiLibraryTarget=antd` and `antdMode=required|selected`.
+- Icon source level and key mappings.
+- Chart source level, type mapping, whether ECharts fallback triggered, and new dependencies.
+- Integration state for real interfaces, YAPI, API helpers, and mocks.
+- Validation commands and results.
+- Skipped steps and reasons.
+- New dependencies.
+- Remaining risks.
+- Unified frontend-review input with `target=<generated/modified source file or directory>`, `sourceHtml=<original HTML path>`, `analysis=none`, `plan=<PLAN.md or none>`, `uiLibraryTarget=<...>`, `antdMode=<...>`, and `auditRequired=<true|false>`.
 
-随后必须返回 `/autodev-code` 主流程，按 frontend-route.md 执行 frontend_verification.py、处理发现后回到 code 根技能收口。不要发起独立回检选择，不要调用或引用已移除的内部回检路线。
+Then return to `/autodev-code`, run `frontend_verification.py` according to `frontend-route.md`, handle findings, and return to the code root skill for closeout. Do not start an independent review choice or call or reference removed internal review routes.
 
-## 13. 禁止事项
+## 13. Prohibited actions
 
-- 交付符合目标 React 或 Vue 项目结构的工程代码。
-- 不要把绝对定位 / Figma 导出稿误走本参考；命中强信号时返回 `../../with-absolute-html/SKILL.md`。
-- 不要新增依赖；缺少组件库、图标库或图表库时复用已有能力或原生实现，并记录降级原因，不得请求用户确认。
-- 不要保留明显可转为项目组件 / AntD / Ant Design Mobile 的后台或移动端产品控件为裸 HTML，除非保真或项目规则要求。
-- 不要在桌面 AntD 转换后留下未审计 / 未说明的原生产品控件、表单、表格、弹窗、反馈、分页、上传、导航或数据面。
-- 不要把自定义视觉内容强行 AntD 化。
-- 不要丢失资产、字段、状态、交互和数据列。
-- 不要使用不稳定 index key，除非没有更稳定来源。
-- 不要无依据使用 `any`。
-- 不要把主线总结当成 code 节点结束；必须回到 `/autodev-code` 主流程推进 `code_done`。
+- Deliver code that fits the target React or Vue project structure.
+- Do not route absolute-positioned or Figma exports through this reference. When a strong signal matches, return to `../../with-absolute-html/SKILL.md`.
+- Do not add dependencies. When a component, icon, or chart library is missing, reuse existing capability or native implementation and record the downgrade. Do not ask the user to confirm.
+- Do not leave obvious back-office or mobile product controls as bare HTML when project, Ant Design, or Ant Design Mobile components can express them, unless fidelity or project rules require native markup.
+- After desktop Ant Design conversion, do not leave native product controls, forms, tables, dialogs, feedback, pagination, uploads, navigation, or data surfaces without audit or explanation.
+- Do not force custom visual content into Ant Design.
+- Do not lose assets, fields, states, interactions, or data columns.
+- Do not use unstable index keys unless no stable source exists.
+- Do not use `any` without evidence.
+- Do not treat the main-path summary as code-node completion. Return to `/autodev-code` and advance to `code_done`.

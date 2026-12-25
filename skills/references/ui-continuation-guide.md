@@ -1,70 +1,52 @@
-# 阶段技能完成后的统一处理
+# Unified handling after a stage skill completes
 
-## 适用时机
+## When it applies
 
-仅在当前技能已满足自身完成条件、产物校验通过，并且 checkpoint 已更新到该技能规定的终态后使用本规则。合法终态包括对应的 `*_done`、`needs_fix` 和 `archived`。
+Use only after the current skill meets its completion conditions, artifact validation passes, and the checkpoint reaches that skill's terminal state. Legal terminal states include the corresponding `*_done`, `needs_fix`, and `archived`.
 
-如果当前技能仍在执行、正在等待用户确认、存在未完成任务或校验尚未通过，用户输入“继续”时应继续处理当前技能，不要引导用户离开当前对话。
+If the skill is still running, waiting for confirmation, has unfinished work, or validation has not passed, continue the current skill when the user says “continue”. Do not send the user away.
 
-## 完成时
+## Completion
 
-先按当前技能正文输出阶段结果、产物、验证信息和风险。checkpoint 为 `archived` 时，说明流程已结束，不提示新建对话；其他合法终态提醒用户：
+First report the stage result, artifacts, verification, and risks from the current skill. For `archived`, state that the workflow is finished and do not ask for a new conversation. For every other legal terminal state, remind the user:
 
 > 当前技能已完成处理。请回到项目 UI，打开当前 Feature，根据看板上的下一步提示新建对话。UI 会自动带入正确的技能和上下文，这个对话先停在这里。
 
-不得在当前对话中直接调用下一技能。
+Never call the next skill in the current conversation.
 
-## 完成后的续办意图
+## Continuation intent after completion
 
-当技能已经完成处理，用户又输入以下含义的内容时，视为希望推进下一阶段：
+After a skill completes, expressions such as `继续`, `下一步`, `继续推进`, `开始下一阶段`, `接着做`, `往下进行`, or similar mean that the user wants to advance. Do not call the next skill. Read the current Feature state and tell the user to return to the project page and create a new conversation. This intent is explicit and does not need another confirmation.
 
-- 继续
-- 下一步
-- 继续推进
-- 开始下一阶段
-- 接着做
-- 往下进行
-- 其他语义相近的表达
-
-用户表达续办意图，不可以在当前对话中直接调用下一个技能。先读取当前 Feature 的真实状态，再告诉用户应该回到项目页面新建对话继续。
-
-用户已经通过“继续”等表达明确了续办意图，应直接计算下一步并给出 UI 引导。
-
-## 计算下一步
-
-执行以下命令：
+## Compute the next step
 
 ```bash
 python -X utf8 "${pluginPath}/hooks/resolve_next_skill.py" --json
 ```
 
-始终以脚本返回的 checkpoint 和路由结果为准，不要根据之前的对话、静态流程说明或记忆猜测下一阶段。
+Use the script's checkpoint and route result. Do not infer from prior conversation, static flow text, or memory. Do not read `/autobiz`, `/autodev`, `/autoops`, or another parent/root `SKILL.md` to infer the next step.
 
-不要通过读取 `/autobiz`、`/autodev`、`/autoops` 或其他父级、根级 `SKILL.md` 来推断下一步。
+## Normal continuation
 
-## 正常续办
+When the script returns a normal next stage, prefer `nextAction.dialogTips`. If none exists, summarize `recommendedNextSkill`:
 
-当脚本返回正常的下一阶段时，优先使用 `nextAction.dialogTips` 向用户说明下一步；如果没有可用说明，再根据 `recommendedNextSkill` 概括下一阶段。
-
-回复保持自然、简短，不要求用户记住或手动输入技能名称。可以使用下面的表达：
-
-> 当前阶段已经完成，下一步是「{下一阶段说明}」。  
+> 当前阶段已经完成，下一步是「{下一阶段说明}」。
 > 请回到项目界面，打开当前 Feature，根据看板上的下一步提示新建对话。会自动带入正确的技能和上下文，这个对话先停在这里。
 
-不得在当前对话中直接调用 `recommendedNextSkill`，也不得继续执行下一阶段。
+Do not call `recommendedNextSkill` or execute the next stage.
 
-## 阻断与终态
+## Blocked and terminal states
 
-如果 checkpoint 为 `needs_fix`，提示用户：
+For `needs_fix`, tell the user:
 
 > 当前 Feature 还有需要处理的问题，暂时不能直接进入下一阶段。请回到项目 UI 查看阻断节点和相关报告，再根据看板提示选择回流阶段并新建修复对话。
 
-如果 checkpoint 为 `archived`，提示用户：
+For `archived`, tell the user:
 
 > 当前 Feature 已经归档，流程已全部结束，不需要再创建下一步对话。
 
-如果脚本返回 `ok: false`，简要展示错误并提示用户：
+For `ok: false`, show the concise error and tell the user:
 
 > 暂时无法确认下一步，当前 Feature 的流程状态可能需要处理。请回到项目界面检查状态或阻断信息，修复后再从看板继续。
 
-脚本失败时不得猜测下一技能，不得根据正常流程强行推进。
+When the script fails, do not guess the next skill or force progress from the normal flow.

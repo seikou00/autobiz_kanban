@@ -1,33 +1,33 @@
 ---
 name: autodev-utest
-description: 固定 Batch 的测试生成、精确执行与有限修复，复用实现交接并保留真实 Evidence。
+description: Generate tests, run exact targets, and perform limited repairs for a fixed Batch while reusing the implementation handoff and retaining real evidence.
 version: v2.0
 ---
 
 # Batch UTest
 
-只在 Code Workflow 的 test 子阶段运行，全局保持 code_in_progress。固定 Workflow 拥有跨 Batch 调度；同一 assignment 内顺序执行，不能另起全局串行队列或派发嵌套协调器。
+Run only in the Code Workflow test sub-stage while the global checkpoint remains `code_in_progress`. The fixed Workflow owns cross-Batch scheduling. Execute in order within one assignment and never create another global serial queue or nested coordinator.
 
-## 准备与测试
+## Preparation and testing
 
-1. 复用 Runtime 的 UTEST_ASSIGNMENT、engineeringContext brief、有效事实、实际实现交接和恢复位置。不重新打开 Plan 补字段，不从零探索工程。未知或失效部分才定向查证；已有适用测试/fixture 直接复用并补缺。
-2. 当前前端 UTest 暂时禁用：prepare-test 记录 skipped、原因 frontend_utest_temporarily_disabled；不初始化环境、不生成测试、不编译、不记 PASS。后端保持实际测试。
-3. 使用 `utest_runtime.py prepare` 的真实仓库/模块、preset、能力缺口和固化预算。仓库固定为当前 Batch 的 Worktree；`scope.modules` 仅供参考。工程目录由 TASK 实现文件、编译目录、构建清单及测试文件自动定位；需要补查时由执行 Agent 读取相关代码确定，不向用户询问或要求修改 Plan。
-4. 根据 testPoints、verificationIntent 与绑定 AC 编写真实行为断言；implementationPoints 仅用于定位。先用现有测试与最近相关示例，不做全仓覆盖分析。框架领域确有需要时使用 `render_spring_test_reference.py` / `render_frontend_test_reference.py` 读取对应 domain。
-5. 测试文件落地后 `preflight --test-file <相对文件> -- <精确argv>`，原样执行返回 bashCommand。Bash 执行真实测试，Runtime 验证身份、期限、测试文件、argv、退出码、tee 状态和实际用例数，并登记 Evidence。登记成功不是测试通过；零/未知用例数不能 PASS。awaiting_record 只补登记原输出，不能重跑命令修复登记。
+1. Reuse Runtime's UTEST_ASSIGNMENT, engineeringContext brief, valid facts, actual implementation handoff, and recovery position. Do not reopen the Plan to add fields or explore the project from scratch. Investigate only unknown or stale items and reuse suitable tests and fixtures.
+2. Frontend UTest is temporarily disabled. `prepare-test` records `skipped` with reason `frontend_utest_temporarily_disabled`. Do not initialize an environment, generate tests, compile, or record PASS. Backend tests remain real.
+3. Use the real repositories/modules, preset, capability gaps, and fixed budget from `utest_runtime.py prepare`. The repository is the current Batch Worktree and `scope.modules` is advisory. Locate engineering directories from TASK implementation files, compile directories, build manifests, and test files. When a focused check is needed, read the relevant code and do not ask the user to change the Plan.
+4. Write real behavior assertions from testPoints, verificationIntent, and linked AC. Use implementationPoints only for location. Start with existing tests and recent relevant examples. Use `render_spring_test_reference.py` or `render_frontend_test_reference.py` only when the framework domain requires it.
+5. After writing the test, run `preflight --test-file <relative file> -- <exact argv>` and execute the returned `bashCommand` unchanged. Runtime validates identity, deadline, test file, argv, exit code, tee state, and actual test count, then registers Evidence. Registration is not a passing test. Zero or unknown case counts cannot PASS. `awaiting_record` only records the original output and cannot be fixed by rerunning another command.
 
-需要完整绑定参数和失败交接时读取 `reference/test-engineer-task-protocol.md`。只有缺测试环境时读 `reference/test-environment-profiles.md`，确有静态依赖问题才读 `reference/legacy-static-test-patterns.md`；不预读所有模板。
+Read `reference/test-engineer-task-protocol.md` only when full binding parameters and failure handoff are needed. Read `reference/test-environment-profiles.md` only when the test environment is missing, and `reference/legacy-static-test-patterns.md` only for a real static dependency issue. Do not preload every template.
 
-## 变更和失败边界
+## Change and failure boundaries
 
-- 只修改当前 assignment 的测试、fixture/mock/helper 和测试配置。POM 的 test scope 依赖及必要 Surefire/Failsafe 可按语义 guard 修改，不重开生产 TASK；保留生产依赖、parent/BOM、profiles 和共享属性。生产代码回 Workflow 的 Rework。
-- 依赖/环境诊断使用现有缓存。Maven setup 经 preflight-setup 返回的 Bash 命令执行；cached 直接复用。查类按已有 classpath 做 lookup-class/inspect-class，不递归扫描本地 Maven 仓库，不重复探测有效失败。
-- test_bug 最多修一次，重跑原 target/argv；source_bug 必须有当前失败 Evidence 和 source-bug validator，交回一次受控生产修复后原命令续跑，不新增 Review。环境、权限或未知根因按 Runtime 的 deferred/阻断语义收口，不换 runner/target 洗绿。
-- 预算以 Runtime utestPolicy 为准，准备/查询/修复都计入，恢复不重置；不在多处复制秒数。失败先读本次 evidenceLogPath，必要时读本 target 的完整日志段，不读插件源码找放行路径。
-- 精确目标通过后，仅新增改动、失败或未覆盖影响才扩大验证。已有执行能证明当前编译时不额外重复编译；不能凭命令名称或历史 PASS 推定编译覆盖。
+- Modify only tests, fixtures/mocks/helpers, and test configuration for the current assignment. Guard POM test-scope dependencies and necessary Surefire/Failsafe settings by meaning, without reopening a production TASK. Preserve production dependencies, parent/BOM, profiles, and shared properties. Send production code to Workflow Rework.
+- Diagnose dependencies and environments from existing caches. Execute the Bash command returned by `preflight-setup` for Maven setup and reuse a cached setup. Locate classes with `lookup-class` or `inspect-class` on the existing classpath. Do not recursively scan the local Maven repository or repeat a valid failed probe.
+- A `test_bug` gets at most one repair, followed by the original target/argv. A `source_bug` requires current failure Evidence and a source-bug validator, then one controlled production repair and the original command resumes. Do not add Review. Close environment, permission, and unknown-root causes according to Runtime deferred/blocking semantics. Do not switch runner or target to make the result green.
+- Use Runtime `utestPolicy` for the budget. Preparation, queries, and repairs count. Recovery does not reset it. Do not copy seconds into multiple places. Read this run's `evidenceLogPath` first on failure and, if needed, the complete log segment for the target. Do not inspect plugin source for a bypass.
+- After the exact target passes, expand verification only for new changes, failures, or uncovered impact. If an existing execution proves current compilation, do not compile again. A command name or historical PASS is not proof of compilation coverage.
 
-## 结果与收口
+## Results and closeout
 
-测试资产由 Runtime 封存（commit-stage utest，中文摘要描述实际改动），并记录真实 passed/deferred/timed_out。skipped/deferred 不等于 PASS，也不改变全局 checkpoint；是否进入候选由现有 gate 决定。
+Runtime seals test assets at `commit-stage utest`, with a Chinese summary describing actual changes and the real `passed`, `deferred`, or `timed_out` result. `skipped` and `deferred` are not PASS and do not change the global checkpoint. Existing gates decide candidate integration.
 
-UNIT_TEST_RESULT.json、EVIDENCE 流和索引只由 writer/runner 维护；人类报告从这些结果派生，只补实际失败解释、未覆盖 testPoints 和 e2e_handoff，不生成空的七节报告或手填覆盖表。浏览器、多页面、真实网络路径交给 B-E2E。固定 Workflow 完成最终聚合，不重复执行已完成测试。
+Only the writer/runner maintains `UNIT_TEST_RESULT.json`, Evidence streams, and indexes. Human reports derive from those results and add only actual failure explanations, uncovered testPoints, and e2e_handoff. Do not generate an empty seven-section report or hand-fill a coverage table. Browser, multi-page, and real-network paths belong to B-E2E. The fixed Workflow performs final aggregation and does not rerun completed tests.

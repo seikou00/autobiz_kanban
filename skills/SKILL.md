@@ -1,99 +1,97 @@
 ---
 name: autobizdevops
-description: 完成项目研发的全流程，按 biz / dev / test / ops 四个可独立起步的阶段组织
+description: "Organize the complete project delivery lifecycle into four independently startable stages: biz, dev, test, and ops."
 version: v1.4.0
 ---
 
-# 核心工作原则
+# Core operating principles
 
-- 根工作目录总入口，分为 `biz`、`dev`、`test`、`ops` 四个阶段。用户请求完整链路时，`biz -> dev -> test -> ops` 按状态自动续跑，不因内部阶段切换反复确认；仅在存在关键歧义、真实方案取舍、外部授权或不可逆操作时暂停。用户明确只请求某个阶段时，完成该阶段后直接汇报，不追问是否继续。
-- Specs、Design、Plan 默认在主会话执行，局部问题定向查证；只有范围明确且有独立检索价值时才使用 `Explore-autodev`。Design 独立审查用于用户要求或高风险变更；Plan 保留一次聚焦的语义回检，修复后按影响范围复核；Code 按固定 Workflow 执行。
-- 所有阶段启动 Python 脚本时统一使用 `python -X utf8 <script.py>`；它等效于设置 `PYTHONUTF8=1`，并兼容 Windows、macOS 与 Linux。不得裸运行 `python <script.py>`，也不得只依赖 `PYTHONIOENCODING`。
-- **命令一条一条跑**：不要用 `cd <目录> && <命令>` 把多条命令拼成一条，也不要随手接管道或 `2>&1`。宿主会直接拒掉这种复合写法（`Command forbidden: unsupported or dynamic shell syntax`），被拒后改成单命令形态重跑，不要重试原命令。脚本路径写绝对路径（`"<插件根目录>/hooks/xxx.py"`）。详见 `<插件根目录>/skills/references/command-execution.md`。
-- **节点完成必须交总结**：每个节点推进到"完成"checkpoint 后，把这一节写到 `<FEATURE_DIR>/summaries/<节点 id>.json`（形状与口径见 `SUMMARY-CONTRACT.md`）；`update_checkpoint.py` 的返回里带 `summaryRequired`，写着欠哪一节、文件在哪、写成什么样。收工时 `hooks/stop_summary_gate.py` 会拦下缺总结的一轮 —— 别把这当提示，它是门禁。
+- The repository root is the single entry point and is divided into `biz`, `dev`, `test`, and `ops`. When the user requests the full chain, continue `biz -> dev -> test -> ops` by state without repeatedly asking about internal stage changes. Pause only for a material ambiguity, a real solution trade-off, external authorization, or an irreversible operation. When the user requests one stage only, report after that stage and do not ask whether to continue.
+- Run Specs, Design, and Plan in the main session by default and investigate local questions directly. Use `Explore-autodev` only when the scope is clear and independent lookup has value. Run an independent Design review only when requested or for a high-risk change. Keep one focused semantic Plan review, then re-review according to impact. Run Code through the fixed Workflow.
+- Start every Python script with `python -X utf8 <script.py>`. This is equivalent to `PYTHONUTF8=1` and works on Windows, macOS, and Linux. Do not run bare `python <script.py>` or rely only on `PYTHONIOENCODING`.
+- **Run one command at a time**. Do not combine commands with `cd <directory> && <command>`, add an ad-hoc pipe or `2>&1`, or use other compound syntax. The host rejects these forms with `Command forbidden: unsupported or dynamic shell syntax`. Re-run the command in a single-command form instead of retrying the rejected form. Write script paths as absolute paths (`"<plugin-root>/hooks/xxx.py"`). See `<plugin-root>/skills/references/command-execution.md`.
+- **Every completed node must return a summary**. After a node reaches its `done` checkpoint, write its section to `<FEATURE_DIR>/summaries/<node id>.json` using the shape and rules in `SUMMARY-CONTRACT.md`. `update_checkpoint.py` returns `summaryRequired` with the missing section, file, and required shape. `hooks/stop_summary_gate.py` blocks a round that lacks the summary, so treat this as a gate.
 
-## 目录结构与路径约定
+## Directory and path conventions
 
-路径约定：`<插件根目录>` 与 `<特性名>` 都是**占位符**，执行前要换成**字面值** —— `<插件根目录>` 换成插件的**字面绝对路径**（正斜杠，本文件所在目录的上两级就是插件根），`<特性名>` 换成当前 feature 名。**不要用环境变量**（`$PLUGIN_ROOT` / `$env:PLUGIN_ROOT` / `$FEATURE_ID`）：宿主会拒掉含环境变量展开的命令，实测报错 `Command forbidden: unsupported or dynamic shell syntax`。
+`<plugin-root>` and `<feature>` are placeholders. Before execution, replace `<plugin-root>` with the literal absolute plugin path using forward slashes. Replace `<feature>` with the current feature name. **Do not use environment variables** (`$PLUGIN_ROOT`, `$env:PLUGIN_ROOT`, `$FEATURE_ID`). The host rejects environment-variable expansion with `Command forbidden: unsupported or dynamic shell syntax`.
 
-### 本仓库目录功能速览
+### Repository directories
 
-| 目录 | 用途                                                                        |
-|------|---------------------------------------------------------------------------|
-| `autobiz/` | Biz 阶段技能集合。存放需求澄清、PRD 生成等                                                 |
-| `autodev/` | Dev / Test 阶段技能集合。存放计划、编码、评审、单测、验证、E2E、测试验证等                             |  
-| `autoops/` | Ops 阶段技能集合。当前含 CI/CD 流水线相关技能和归档技能。                                        |
-| `templates/` | 标准产物模板。当前产物模板分布在各阶段 skill 内，供 Biz / Dev 阶段生成 `PRD.md`、`proposal.md`、`specs/**/*.md`、`design.md`、`PLAN.md` 时读取。 |
+| Directory | Purpose |
+|---|---|
+| `autobiz/` | Biz-stage skills, including requirement clarification and PRD generation |
+| `autodev/` | Dev/Test skills, including planning, coding, review, unit tests, verification, E2E, and test verification |
+| `autoops/` | Ops skills for CI/CD pipelines and archiving |
+| `templates/` | Standard artifact templates distributed inside stage skills for generating `PRD.md`, `proposal.md`, `specs/**/*.md`, `design.md`, and `PLAN.md` |
 
+## Entry conventions
 
-## 入口约定
+### User interaction protocol
 
-### 用户交互协议
+Before any skill uses `request_user_input`, it must first read and follow `${pluginPath}/skills/references/ask-user-question.md`. Business-skill questions and options remain valid. Stage gates apply only when the shared protocol says a question is necessary. The shared protocol controls tool fields, question count, Other handling, automatic continuation, and text fallback.
 
-任何技能准备使用 `request_user_input` 前，必须先读取并遵循 `${pluginPath}/skills/references/ask-user-question.md`。业务技能中定义的问题和选项继续有效；阶段门只有在符合共享协议的必要提问条件时才生效。工具字段、问题数量、Other 处理、自动继续和文本降级方式以该共享协议为准。
+The following are the direct entry points for the `autobizdevops` workflow. All Biz, Dev, Test, and Ops work must enter through these unified skills. Each entry routes its child skills by checkpoint and does not allow a child skill to bypass admission.
 
-以下为 `autobizdevops` 阶段流程的直接入口。所有 Biz / Dev / Test / Ops 阶段工作均应通过这些统一入口进入，各阶段内部子技能由对应入口按 checkpoint 路由，不允许跳过前置准入直接调用子技能。
+Use the independent `/autobizdevops-rollback` skill for cross-cutting rollback. Its state handling, artifact cleanup, Code-state reset, and optional source restoration are centralized in `hooks/rollback_stage.py`. Do not copy rollback logic into another workflow stage.
 
-横切回退使用独立技能 `/autobizdevops-rollback`，其全部状态、产物清理、Code 执行态重置和可选源码恢复逻辑集中在 `hooks/rollback_stage.py`；不要在其他 workflow stage 中复制回退逻辑。
+Use `/autobizdevops-artifact-sync` for artifact synchronization. It owns `FEATURE_API_DETAIL.md` generation, artifact upload, incremental synchronization, and retry of failed uploads. Its scripts live under that skill's `scripts/` directory. It is not a Board node and does not advance checkpoints. It does not upload automatically after a checkpoint update.
 
-产物同步使用独立技能 [`/autobizdevops-artifact-sync`](autobizdevops-artifact-sync/SKILL.md)，统一负责 `FEATURE_API_DETAIL.md` 生成、产物上传、增量同步与失败重试。同步脚本位于该技能的 `scripts/`，不作为 Board 节点，不推进 checkpoint；checkpoint 更新后不再自动上传。
+When a delivered feature has a defect or behavior needs adjustment, use `/autobizdevops-feature-fix` to locate the Feature and related artifacts, then start a standard multi-Batch repair or Lite multi-repository component repair.
 
-已交付功能出现缺陷或行为需要调整时，使用 [`/autobizdevops-feature-fix`](autobizdevops-feature-fix/SKILL.md) 定位 Feature 和相关产物，发起标准流程多 Batch 或 Lite 多仓组件修复。
+### Skill mapping
 
-### 技能映射
-| 阶段                  | 调用 Skill   | 本工程文件                               |
-|---------------------|------------|-------------------------------------|
-| autobiz             | `/autobiz` | `autobiz/SKILL.md`                  |
-| autodev             | `/autodev` | `autodev/SKILL.md`                  |
-| test（Test 节点链）   | 按节点：`/autodev-test-prepare` → `/autodev-test-runtime` → `/autodev-test-e2e`（可选）→ `/autodev-test-review`（可选）→ `/autodev-test-verify` | `autodev/autodev-test-prepare/SKILL.md`、`autodev-test-runtime/SKILL.md`、`autodev-test-e2e/SKILL.md`、`autodev-test-review/SKILL.md`、`autodev-test-verify/SKILL.md` |  
-| autoops             | `/autoops` | `autoops/SKILL.md`                  |
+| Stage | Skill | Repository file |
+|---|---|---|
+| autobiz | `/autobiz` | `autobiz/SKILL.md` |
+| autodev | `/autodev` | `autodev/SKILL.md` |
+| test node chain | `/autodev-test-prepare` → `/autodev-test-runtime` → `/autodev-test-e2e` (optional) → `/autodev-test-review` (optional) → `/autodev-test-verify` | `autodev/autodev-test-prepare/SKILL.md`, `autodev-test-runtime/SKILL.md`, `autodev-test-e2e/SKILL.md`, `autodev-test-review/SKILL.md`, `autodev-test-verify/SKILL.md` |
+| autoops | `/autoops` | `autoops/SKILL.md` |
 
-> `/autodev-test` 已降级为**手动一次跑完整 Test** 的总控与文档索引（保留用于旧习惯/旧测试）；看板与托管流程按当前 Test 节点直接进入对应节点技能，不经过它。  
+> `/autodev-test` is retained as a manual full-Test controller and documentation index for legacy habits and tests. The Board and managed workflow enter the current Test node skills directly.
 
+### Checkpoint routing
 
-### Checkpoint 路由映射
+After admission, a root entry must read the State snapshot and call `resolve_next_skill.py --json`. `/autobiz`, `/autodev`, and `/autoops` continue routing for the full workflow. `lite-v1` follows `nextAction.slashSkill` for the two Lite skills and the existing Ops skills.
 
-完成前置准入后，根入口必须先读取 State 快照，再调用 `resolve_next_skill.py --json`。完整版由 `/autobiz`、`/autodev`、`/autoops` 继续路由。`lite-v1` 直接按 `nextAction.slashSkill` 调用两个 Lite 技能及原有 Ops 技能。
+During Test, enter the current node skill from `nextAction.slashSkill` in `resolve_next_skill.py --json`. On node completion, use `recommendedNextSkill`. Enter `/autodev-test-prepare`, `/autodev-test-runtime`, `/autodev-test-e2e`, `/autodev-test-review`, or `/autodev-test-verify` directly. Do not enter the legacy `/autodev-test` controller except for a manual full-Test run.
 
-**Test 阶段**按 `resolve_next_skill.py --json` 的 `nextAction.slashSkill`（当前节点技能；节点完成态看 `recommendedNextSkill`）直接进入对应 Test 节点技能（`/autodev-test-prepare`、`/autodev-test-runtime`、`/autodev-test-e2e`、`/autodev-test-review`、`/autodev-test-verify`），不得直接跳入阶段内部子技能；`/autodev-test` 仅是手动整段总控，看板/托管流程不得再选它。
+### State snapshot reads
 
-### State 快照读取
-
-所有需要当前 FEATURE_ID checkpoint 的判断，第一步必须调用脚本读取 `.autobizdevops/state.json`：已知 Feature 时按 feature 读取当前 checkpoint；未知 Feature 时读取全量 JSON 并记为 `STATE`，仅用于从 `STATE.records` 选择 Feature。不得绕过脚本重新手工读取 `state.json`。
+Whenever a decision depends on the current `FEATURE_ID` checkpoint, first call the script to read `.autobizdevops/state.json`. For a known Feature, read its current checkpoint. For an unknown Feature, read the full JSON, call it `STATE`, and use `STATE.records` to select a Feature. Do not bypass the script by reading `state.json` manually.
 
 ```bash
-# 已知 Feature
+# Known Feature
 python -X utf8 "${pluginPath}/read_state_json.py" --feature "${feature}"
 
-# 未知 Feature：先读取全部 records，再选择或要求用户选择 Feature
+# Unknown Feature: read all records, then select or ask the user to select a Feature
 python -X utf8 "${pluginPath}/read_state_json.py"
 ```
 
-- 需要用户从候选 Feature 中选择时，按 `${pluginPath}/skills/references/ask-user-question.md` 提问。候选不超过 3 个时直接列成结构化选项；超过 3 个时先展示完整 slug 清单，再把最多 3 个最相关候选放入结构化选项，其他候选由客户端自动提供的 Other 自由输入承接。若当前模式不支持 `request_user_input`，必须列出完整候选 slug 并显式追问用户回复其一。未拿到明确选择前，不得推进任何 checkpoint。
+- When the user must select from candidate Features, follow `${pluginPath}/skills/references/ask-user-question.md`. Show at most three structured candidates when there are three or fewer. When there are more than three, show the complete slug list and put the three most relevant candidates in structured options. The client's Other free-text entry handles the remaining candidates. If `request_user_input` is unavailable, show the complete list and explicitly ask the user to reply with one slug. Do not advance a checkpoint without a clear selection.
+- Re-run `read_state_json.py` every time the current checkpoint is needed. Do not reuse an earlier value or infer the checkpoint from `hooks.ndjson`, reports, or artifacts. The current checkpoint comes only from `read_state_json.py` and `state.json` output.
 
-每次需要当前 checkpoint 时，都重新运行 `read_state_json.py` 读取，不得沿用先前回合的旧值，也不得改从 `hooks.ndjson` 等日志或产物推断——当前 checkpoint 只以 `read_state_json.py` / `state.json` 的输出为准。
+### Dynamic routing reads
 
-### 动态路由读取
-
-所有根路由判断必须以 `${pluginPath}/board_core/board_config.json` 编译后的有效 workflow 为准：
+All root routing decisions must use the effective workflow compiled from `${pluginPath}/board_core/board_config.json`:
 
 ```bash
 python -X utf8 "${pluginPath}/hooks/resolve_next_skill.py" --json
 ```
 
-- `workflowTemplate` 为 `lite-v1` 时，以 `nextAction.slashSkill` 为准。完成归档后只汇报状态。若提示归档待完成，调用 `/autoops-archive` 按原迭代继续移动产物。
-- 其他模板的 `currentNodeId` 所属 group 为 `Biz` 时，进入 `/autobiz`。
-- `currentNodeId` 所属 group 为 `Dev`，或 `checkpoint` 为 `prd_done` 且脚本返回 Dev profile 选择时，进入 `/autodev`。
-- `currentNodeId` 所属 group 为 `Test`，或 `checkpoint` 为 `code_done` 时，进入脚本给出的 Test 节点技能：节点内用 `nextAction.slashSkill`，节点完成态用 `recommendedNextSkill`（起点 `code_done` → `/autodev-test-prepare`，随后依次为 `/autodev-test-runtime`、`/autodev-test-e2e`（可选）、`/autodev-test-review`（可选）、`/autodev-test-verify`）；不要进入旧总控 `/autodev-test`。  
-- `currentNodeId` 所属 group 为 `Ops`，或 `checkpoint` 为 `test_done` / `cicd_done` 时，进入 `/autoops`。  
-- `ok: false`、checkpoint 为空/未知，或无法唯一确定当前 Feature 时，必须停止并提示用户选择或修复状态。
+- For `workflowTemplate=lite-v1`, use `nextAction.slashSkill`. After archiving, report the state only. If archive work remains, call `/autoops-archive` and continue the original iteration.
+- When `currentNodeId` belongs to Biz, enter `/autobiz`.
+- When `currentNodeId` belongs to Dev, or the checkpoint is `prd_done` and the script selects the Dev profile, enter `/autodev`.
+- When `currentNodeId` belongs to Test, or the checkpoint is `code_done`, enter the Test node skill returned by the script. Use `nextAction.slashSkill` inside a node and `recommendedNextSkill` after completion. The start point is `code_done` → `/autodev-test-prepare`, followed by runtime, optional E2E, optional review, and `dev.test` verification.
+- When `currentNodeId` belongs to Ops, or the checkpoint is `test_done` or `cicd_done`, enter `/autoops`.
+- Stop and ask the user to select or repair state when `ok: false`, the checkpoint is empty or unknown, or the Feature cannot be identified uniquely.
 
-### Checkpoint 更新命令
+### Checkpoint update command
 
-所有阶段推进 checkpoint 时，必须使用统一脚本更新 `.autobizdevops/state.json`，不得手工修改 `state.json` 或生成视图 `STATE.md`。脚本会同步重生 `.autobizdevops/STATE.md`，并在写入前复用 checkpoint 流转和 Autodev 产物校验。
+Advance checkpoints only with the unified script. Do not edit `state.json` or the generated `STATE.md` manually.
 
 ```bash
 python -X utf8 "${pluginPath}/hooks/update_checkpoint.py" --checkpoint {checkpoint}
 ```
 
-静态 checkpoint 表不得作为事实源；如本文与 `resolve_next_skill.py --json` 输出冲突，以脚本输出为准。
+The static checkpoint table is not a fact source. When this document conflicts with `resolve_next_skill.py --json`, follow the script output.

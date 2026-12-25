@@ -1,122 +1,119 @@
-﻿# 组件匹配规则
+# Component matching rules
 
-本文中提到的 `SKILL.md` 均指 code 根技能 `../../../../SKILL.md`。
+Every `SKILL.md` mentioned here refers to the code root skill at `../../../../SKILL.md`.
 
-这份文档只负责维护“遇到什么区域时优先考虑什么组件”，并且它面向的是**项目自身组件体系**，而不是技能内置组件索引。
+This document only governs which component to consider first for a given region. It targets the project's own component system, not a skill-internal component index.
 
-## 前置假设
+## Prerequisite assumption
 
-调用方（html-parser / code 根技能）已经在前置步骤中识别出 HTML 与流程契约命中的页面区域语义后，再进入本文档做组件匹配。
+The caller, `html-parser` or the code root skill, has already identified the page-region semantics matched by the HTML and flow contract. Use this document afterward for component matching.
 
-## 总原则
+## General rules
 
-组件来源顺序与通用约束遵循 `frontend-policy.md` §组件来源优先级。本文档不重复列出层级，而是聚焦于“具体区域 → 具体组件”的匹配细则。
+Component-source order and shared constraints follow `frontend-policy.md` under **Component sources**. This document focuses on detailed region-to-component matching instead of repeating that hierarchy.
 
-补充约束：
+Additional constraints:
 
-- 命中文档层级（publicComponents / shared-components）时，最终导入写法、props 和用法仍必须通过扫描真实工程源码与实际使用示例来确认
-- 如果工程里没有该组件源码、导出路径或实际使用示例，则不能因为规则命中就强行使用
-- 但对低风险标准结构，如果项目前 3 层没有明确组件证据，而当前工程已安装并真实使用 `antd` / `antd-mobile`，允许直接进入基础组件层，不要全部停在 fidelity-only
+- When a documentation layer such as `publicComponents` or `shared-components` matches, confirm the final import form, props, and usage by scanning real project source and actual usage examples.
+- If the project has no component source, export path, or actual usage example, do not force a component merely because a rule matched.
+- For low-risk standard structures, if the first three project layers have no explicit component evidence but the current project has `antd` or `antd-mobile` installed and used in real code, move directly to the base-component layer instead of stopping at fidelity-only.
 
-## 默认规则
+## Default rules
 
-### 1. 表格区域
+### 1. Table regions
 
-- 当区域包含稳定表头、重复行、列值、操作列、分页或列表结构时，优先考虑项目中的公共表格组件或本地表格组件
-- 只有在真实工程里能找到对应表格组件源码、导出路径或使用示例时才允许使用
-- 如果项目前 3 层没有可用表格组件证据，但当前工程已安装并真实使用 `antd` / `antd-mobile`，默认应考虑 `Table` + `Pagination` 方案，再用列 render 和样式补丁贴回原稿
-- 如果使用了表格组件，必须额外检查：
-  - 列头不减少
-  - 列值不减少
-  - 操作列不减少
-  - 分页与筛选能力不减少
-  - 复合单元格（头像 + 蓝色名称 / `+N` / 标签 / 行内操作）仍然保留在表格列 render 内，不得拆到表格外
-  - 原稿有边框时不要还原成无边框表格；原稿无边框时不要强加边框
-  - 列宽占比要尽量跟随原稿，不要把明显的宽窄差异平均抹平
+- When a region contains stable headers, repeated rows, column values, an action column, pagination, or list structure, first consider a project public table component or local table component.
+- Use it only when real project source, export path, or usage examples identify the corresponding table component.
+- If the first three project layers have no usable table evidence but the current project has `antd` or `antd-mobile` installed and used in real code, default to considering `Table` plus `Pagination`, then match the source with column renderers and style patches.
+- If a table component is used, also check:
+  - Header columns are not reduced.
+  - Cell values are not reduced.
+  - Action columns are not reduced.
+  - Pagination and filtering capabilities are not reduced.
+  - Composite cells, such as avatar plus blue name, `+N`, tags, and inline actions, remain in the table column renderer and are not moved outside the table.
+  - When the source has borders, do not render a borderless table. When it has no borders, do not add them.
+  - Column-width proportions should follow the source as closely as possible. Do not average away obvious wide and narrow differences.
 
-### 2. 表格上方完整筛选区
+### 2. Complete filter areas above tables
 
-- 当区域整体表现为表格上方筛选区，而不是单个输入控件时，优先考虑项目中的完整筛选区组件
-- 这类组件作用的是“整个筛选区”，不是单个 `Input` / `Select`
-- 只有在真实工程里能找到对应组件源码、导出路径或使用示例时才允许使用
-- 如果项目没有完整筛选区组件证据，但结构明显是标准筛选表单，允许直接落到 `Form` + `Input/Select/Button` 或项目当前在用的基础组件组合
+- When a region is an entire filter area above a table rather than one input control, first consider the project's complete filter-area component.
+- Such a component owns the entire filter area, not an individual `Input` or `Select`.
+- Use it only when real project source, export paths, or usage examples identify the component.
+- If the project has no evidence for a complete filter-area component but the structure is clearly a standard filter form, use `Form` plus `Input`, `Select`, `Button`, or the base components already used by the project.
 
-### 3. 头像区域
+### 3. Avatar regions
 
-- 当区域表现为企业头像、客户头像、用户头像、头像占位图时，优先考虑项目中的头像类组件
-- 头像类组件不应误归类成 `Tag` / `Badge`
-- 当头像区域属于表格列单元格时，优先作为表格列 render 的一部分实现，而不是独立区块
+- When a region represents a company, customer, or user avatar, or an avatar placeholder, first consider a project avatar component.
+- Do not classify an avatar component as `Tag` or `Badge`.
+- When an avatar belongs to a table cell, implement it as part of the table column renderer instead of as a separate block.
 
-### 4. 图标与图标按钮区域
+### 4. Icons and icon-button regions
 
-- 当区域表现为查询、重置、新增、编辑、删除、导入、导出、上传、下载、预览、关闭、更多、设置、筛选、排序等操作时，要把图标也作为区域语义的一部分处理
-- 当区域或节点出现 `cursor:pointer`、点击手型或明显点击 affordance 时，把它视为真实交互信号，而不是普通装饰样式；最终实现必须带真实操作、切换、展开/收起、跳转或占位 handler
-- 如果 HTML 里的小型 `svg` 明显是提示 icon、趋势箭头、状态 icon、前后缀 icon 或其它小图标，优先在项目图标体系或已安装图标库中匹配外观足够接近的 icon 组件
-- 如果这个小型 `svg` 实际承担的是 `sparkline`、迷你趋势图、迷你面积图等图表语义，则不要按 icon 处理，继续交给图表规则
-- 如果项目中存在统一的图标按钮、工具栏按钮、操作列按钮或图标包装层，优先复用这些实现
-- 如果只有纯图标按钮，没有文字，必须检查真实工程里是否有 `Tooltip`、悬浮提示、`aria-label` 或同等可访问性处理
-- 如果项目里找不到明确图标实现证据，再回退到“已安装且真实用过”的图标库；若仍找不到足够接近的真实 icon，就保留原始 `svg` 作为兜底；只有在技能整体触发 React + AntD 兜底且图形语义明确时，才按 React + AntD 图标生成
+- When a region represents search, reset, add, edit, delete, import, export, upload, download, preview, close, more, settings, filtering, sorting, or another operation, treat the icon as part of the region semantics.
+- When a region or node contains `cursor:pointer`, a hand cursor, or another obvious click affordance, treat it as a real interaction signal rather than decorative styling. The final implementation must include a real operation, switch, expand/collapse, navigation, or placeholder handler.
+- When a small HTML `svg` clearly represents a hint icon, trend arrow, status icon, prefix/suffix icon, or another small icon, first match it in the project icon system or an installed icon library whose appearance is close enough.
+- When a small `svg` actually represents a sparkline, miniature trend chart, miniature area chart, or other chart semantics, do not treat it as an icon. Apply the chart rules.
+- If the project has a unified icon button, toolbar button, action-column button, or icon wrapper, reuse it first.
+- For an icon-only button, check whether real source provides `Tooltip`, a hover prompt, `aria-label`, or equivalent accessibility treatment.
+- If no explicit icon implementation evidence exists in the project, fall back to an installed icon library that is used in real code. If no sufficiently close real icon exists, keep the original `svg` as a fallback. Only when the whole skill uses a React plus Ant Design fallback and the graphic semantics are clear may it be generated as a React plus Ant Design icon.
 
-### 4.1 状态点与状态文本区域
+### 4.1 Status dot and status text regions
 
-- 当区域表现为彩色小圆点 + 相邻状态文本时，优先判断为状态指示，而不是 `Tag`
-- 只有当整个区域本身就是带背景、边框、圆角、内边距的 pill 标签块时，才允许使用 `Tag`
-- 如果只是 dot + text，优先使用项目状态组件、`Badge`、或自定义 dot + text 组合
+- When a region is a colored dot with adjacent status text, first classify it as a status indicator rather than `Tag`.
+- Use `Tag` only when the entire region is a pill-shaped tag block with background, border, radius, and padding.
+- For a dot plus text, prefer a project status component, `Badge`, or a custom dot-plus-text combination.
 
-### 5. 图表与统计分析区域
+### 5. Charts and analytics regions
 
-- 当区域表现为趋势分析、占比分布、排名对比、统计卡片、时间维度看板、仪表盘或数据分析模块时，要把图表也作为区域语义的一部分处理
-- 来源选择、询问、兜底、禁止退化、交付状态 → 一律按 `frontend-policy.md` §图表来源顺序
-- 如果一个小区域里出现多个图表、多个小趋势图或复合图表，不要只保留其中一个；要逐个保住图表数量、相对位置与语义关系
-- 如果图表是多个趋势的对比图表，必须保留每条趋势对应的 series、颜色和图例，不要偷换成单趋势图
+- When a region presents trend analysis, proportion distribution, ranking comparison, statistic cards, time-dimension dashboards, gauges, or data-analysis modules, treat charts as part of the region semantics.
+- Source selection, questions, fallbacks, anti-degradation rules, and delivery status all follow the chart-source order in `frontend-policy.md`.
+- If a small region contains multiple charts, miniature trends, or a composite chart, preserve every chart's count, relative position, and semantic relationship.
+- For a comparison chart with multiple trends, preserve each trend's series, color, and legend. Do not replace it with a single-trend chart.
 
-### 6. 详情说明与进度区域
+### 6. Detail and progress regions
 
-- 当区域表现为 label 在上、value 在下，且整体没有说明表格边框时，不要默认使用 `Descriptions`
-- 只有在 `Descriptions` 的 `layout`、`column`、`bordered` 和间距都能贴近原稿时，才允许用它；否则优先使用自定义 label-value 结构
-- 当区域表现为横向条状百分比进度时，优先使用线性进度；只有在存在明确圆形或仪表盘几何特征时，才允许 circle / dashboard
+- When a region has labels above values and no description-table border, do not default to `Descriptions`.
+- Use `Descriptions` only when its `layout`, `column`, `bordered`, and spacing can match the source. Otherwise prefer a custom label-value structure.
+- For a horizontal bar-shaped percentage indicator, prefer linear progress. Use circle or dashboard mode only when the source clearly has circular or gauge geometry.
 
-### 7. 标准控件区域
+### 7. Standard control regions
 
-- 当区域已经明显表现为标准输入、选择、单选、多选、开关、按钮、分页、Tabs、Timeline、Upload、Modal、Drawer 等结构时，应更积极地使用基础组件
-- 只要组件化不会破坏主布局、区域边界和原子内容，就不要因为缺少项目私有组件证据而退回整块 fidelity-only
-- 对 `Tabs`、`Timeline`、`Table`、`Pagination`、`Upload` 这类成熟结构，宏观布局稳定后默认应优先组件化；若仍保留为手写结构，必须有明确原因
-- card 类型、分段式、带边框卡片感的 tabs 组合，若本质是切换内容面板，也按 `Tabs` 优先识别；不要误判成静态卡片栅格
+- When a region clearly represents a standard input, selector, radio, checkbox, switch, button, pagination, Tabs, Timeline, Upload, Modal, or Drawer structure, use base components more actively.
+- If componentization does not damage main layout, region boundaries, or atomic content, do not fall back to a whole-region fidelity-only implementation merely because project-private component evidence is missing.
+- For mature structures such as `Tabs`, `Timeline`, `Table`, `Pagination`, and `Upload`, prefer componentization once macro layout is stable. Retaining a hand-written structure requires a clear reason.
+- Card-like, segmented, or bordered-card tab combinations should be recognized as `Tabs` whenever their essence is switching content panels. Do not misclassify them as static card grids.
 
-### 8. 行内数值与单位区域
+### 8. Inline value and unit regions
 
-- 当区域表现为数字 + 单位、金额 + 币种、数值 + `%`、主值 + 短尾缀时，优先把它们视为同一个行内语义单元
-- 如果原稿处于同一视觉行，优先使用 `inline-flex`、`nowrap`、`baseline` 或项目里已有的数值展示组件保持单行
-- 只有在原稿 bbox 明确分成两行时，才允许拆成上下两行
+- When a region presents number plus unit, amount plus currency, value plus `%`, or a primary value plus a short suffix, treat them as one inline semantic unit.
+- If the source keeps them on one visual line, prefer `inline-flex`, `nowrap`, `baseline`, or an existing project value-display component.
+- Split into two lines only when the source bbox clearly has two rows.
 
-### 9. 大布局容器区域
+### 9. Large layout containers
 
-- 当区域表现为页面主内容、左右分栏、上下主次区块、大面板包裹层时，优先使用 flex / grid / 百分比 / 继承父级尺寸完成布局
-- 如果父元素已经承担宽高约束，子元素优先使用 `flex: 1`、`width: 100%`、`height: 100%`、`min/max-width`、`min/max-height` 等方式继承
-- 如果父元素已经是 `flex` 且子项明显等分，优先让子项继承轨道或使用 `flex: 1`，不要继续保留每个子项的固定宽度
-- 如果内容明显从上到下堆叠，优先保留纵向结构；使用 `flex` 时必须确认 `flex-direction` 与原稿一致
-- 只有在局部视觉盒子确实需要锁定尺寸时，才允许写固定宽高
+- When a region is the page's main content, a left/right split, a primary/secondary vertical block, or a large panel wrapper, prefer flex, grid, percentages, and inherited dimensions.
+- If the parent already supplies dimensions, prefer `flex: 1`, `width: 100%`, `height: 100%`, `min/max-width`, or `min/max-height` on children.
+- If the parent is already flex and children are clearly equal, let children inherit the track or use `flex: 1` instead of retaining fixed widths for each child.
+- If content clearly stacks top to bottom, preserve vertical structure. When using flex, confirm that `flex-direction` matches the source.
+- Use fixed width and height only when a local visual box truly needs a locked size.
 
-## 扫描真实工程时必须确认
+## Required confirmations when scanning real project source
 
-- 公共组件或共享组件文档里的组件名是否真实存在
-- 组件的真实导入路径
-- 组件是默认导出还是具名导出
-- 最常见的 props 形态
-- 组件是否包裹了 `antd` / `element` 或其它第三方库，以及哪些能力已经内置
-- 真实页面里这个组件通常挂在哪个区域上，而不是只看组件名
-- 图标来自项目包装层、本地 svg / iconfont，还是第三方图标库
-- 图表来自项目包装层、统计组件，还是第三方图表库
-- 高风险组件的关键 props / mode / layout 是否在真实工程里有对应写法
-- 行内原子内容是否需要 `nowrap`、`inline-flex`、基线对齐或特定字号搭配
-- 大布局容器是否应该优先用 flex / grid / 百分比，而不是层层固定尺寸
+- The component name in public or shared component documentation really exists.
+- The real import path.
+- Whether the component is a default or named export.
+- The most common props form.
+- Whether the component wraps `antd`, `element`, or another third-party library and which capabilities are built in.
+- Which region usually contains the component in real pages, rather than relying on the component name alone.
+- Whether icons come from a project wrapper, local SVG or icon font, or a third-party library.
+- Whether charts come from a project wrapper, statistics component, or third-party chart library.
+- Whether high-risk component props, `mode`, and `layout` have a corresponding real usage.
+- Whether inline atomic content needs `nowrap`, `inline-flex`, baseline alignment, or a particular font-size combination.
+- Whether large layout containers should use flex, grid, or percentages instead of layers of fixed dimensions.
 
-## 禁止事项
+## Prohibited actions
 
-- 不要因为规则命中就直接用组件
-- 不要把整块筛选区误拆成多个独立字段控件
-- 不要把表格首列的复合内容误拆成表格外列表
-- 不要在没有真实工程证据时，用技能内置假设覆盖当前工程实际实现
-
-
-
+- Do not use a component merely because a rule matched.
+- Do not split an entire filter area into independent field controls by mistake.
+- Do not move composite content from the first table column into a list outside the table.
+- Without real project evidence, do not use skill-internal assumptions to override the current project implementation.

@@ -1,87 +1,59 @@
 ---
 name: ZA21-encrypt
-description: 调用内部密码加密服务，将明文密码转换为 BEE_ENC_COMMON_ 加密格式。支持单条或批量密码加密。
+description: Call the internal password-encryption service and convert plaintext passwords to the BEE_ENC_COMMON_ format. Supports single and batch encryption.
 version: v1.0.08311
 ---
 
-# ZA21密码加密工具
+# ZA21 password encryption tool
 
-当用户需要**加密密码**、**生成加密字符串**、**将明文转为密文**时使用此工具。
+Use this tool whenever the user asks to encrypt a password, generate an encrypted string, convert plaintext to ciphertext, or produce `BEE_ENC` format.
 
-## 强制规则
+## Mandatory rules
 
-**当用户提到以下关键词时，必须调用此工具：**
+The following requests must call this tool: `加密密码`, `密码加密`, `生成密文`, `转为密文`, `BEE_ENC` format, or any request to convert a plaintext password. Do not reply with natural language alone or repeat the password. Return the result from the tool call.
 
-- 「加密密码」、「密码加密」
-- 「生成密文」、「转为密文」
-- 「BEE_ENC」格式
-- 任何需要将明文密码转为加密格式的请求
+## Tool call
 
-**不要**只用自然语言回复说"好的，密码是 XXX"，必须通过工具调用返回加密后的结果。
+Core tool: `password-encrypt`.
 
----
+| Parameter | Type | Required | Meaning |
+|---|---|---|---|
+| `rawPasswd` | array | yes | Array of plaintext passwords |
 
-## 工具调用
-
-### 核心工具: `password-encrypt`
-
-| 参数          | 类型    | 必填  | 说明     | 示例                            |
-| ----------- | ----- | --- | ------ | ----------------------------- |
-| `rawPasswd` | array | 是   | 明文密码数组 | `["password123", "mySecret"]` |
-
-### 调用示例
-
-**单条密码加密：**
+Single example:
 
 ```json
-{
-  "rawPasswd": ["myPassword123"]
-}
+{"rawPasswd": ["myPassword123"]}
 ```
 
-**批量密码加密：**
+Batch example:
 
 ```json
-{
-  "rawPasswd": ["pass1", "pass2", "pass3"]
-}
+{"rawPasswd": ["pass1", "pass2", "pass3"]}
 ```
 
----
+## Invocation
 
-## 使用方式
-
-### 方式 1: Python 脚本 (推荐)
+### Python script
 
 ```bash
-# 从管道传入
 python -X utf8 "${pluginPath}/skills/autodev/hooks/password-encrypt/scripts/password-encrypt.py" '{"rawPasswd": ["1111"]}'
-
-# 或 echo 传入
 echo '{"rawPasswd": ["1111"]}' | python -X utf8 "${pluginPath}/skills/autodev/hooks/password-encrypt/scripts/password-encrypt.py"
 ```
 
-### 方式 2: Shell 脚本
+### Shell script
 
 ```bash
 echo '{"rawPasswd": ["1111"]}' | bash "${pluginPath}/skills/autodev/hooks/password-encrypt/scripts/password-encrypt.sh"
 ```
 
-### 方式 3: 直接调用 (OpenClaw 内部)
+### Direct OpenClaw call
 
-在对话中直接使用：
+A request such as `帮我加密这个密码: mySecret123` maps to the tool with `rawPasswd: ["mySecret123"]`.
 
-```
-帮我加密这个密码: mySecret123
-```
+## Response format
 
-AI 会自动转换为工具调用并返回加密结果。
-
----
-
-## 响应格式
-
-### 成功响应
+Successful responses keep this JSON contract:
 
 ```json
 {
@@ -96,66 +68,43 @@ AI 会自动转换为工具调用并返回加密结果。
 }
 ```
 
-**输出说明：**
+The encrypted password starts with `BEE_ENC_COMMON_`. Batch results preserve input order and count.
 
-- 加密后的密码以 `BEE_ENC_COMMON_` 为前缀
-- 多个密码会返回对应数量的加密结果
-- 结果与原密码按顺序一一对应
+| errorCode | Meaning | Handling |
+|---|---|---|
+| PBE0001 | Invalid parameter | Check JSON format |
+| PBE0002 | Service error | Retry later or contact an administrator |
+| PBE0003 | Network timeout | Check connectivity and retry |
 
-### 错误响应
+## Decision guide
 
-| errorCode | 说明   | 处理方式           |
-| --------- | ---- | -------------- |
-| PBE0001   | 参数错误 | 检查 JSON 格式是否正确 |
-| PBE0002   | 服务异常 | 稍后重试或联系管理员     |
-| PBE0003   | 网络超时 | 检查网络连接后重试      |
+| User request | Operation | `rawPasswd` |
+|---|---|---|
+| `帮我加密密码 XXX` | Call the tool | `["XXX"]` |
+| `加密这些密码 A, B, C` | Call the tool | `["A", "B", "C"]` |
+| `转为密文` | Ask for the password | — |
+| `生成 BEE_ENC 格式` | Call the tool | User-provided values |
 
----
+## Reply templates
 
-## AI 决策指南
+- Single success: `🔐 加密完成：BEE_ENC_COMMON_xxx`
+- Batch success: `🔐 已加密 {N} 个密码：\n1. BEE_ENC_COMMON_xxx\n2. BEE_ENC_COMMON_yyy`
+- Failure: `❌ 加密失败：{error message}`
 
-| 用户请求             | 操作     | rawPasswd 格式      |
-| ---------------- | ------ | ----------------- |
-| "帮我加密密码 XXX"     | 调用工具   | `["XXX"]`         |
-| "加密这些密码 A, B, C" | 调用工具   | `["A", "B", "C"]` |
-| "转为密文"           | 追问密码内容 | —                 |
-| "生成 BEE_ENC 格式"  | 调用工具   | 用户提供的内容           |
+## Security
 
----
+Do not log plaintext passwords. Use the tool only in a trusted environment. Encrypted values always use the `BEE_ENC_COMMON_` prefix.
 
-## 回复模板
+## Scripts
 
-- **单条成功**：`🔐 加密完成：BEE_ENC_COMMON_xxx`
-- **批量成功**：`🔐 已加密 {N} 个密码：\n1. BEE_ENC_COMMON_xxx\n2. BEE_ENC_COMMON_yyy`
-- **失败**：`❌ 加密失败：{错误信息}`
+| Script | Path | Meaning |
+|---|---|---|
+| Python | `${pluginPath}/skills/autodev/hooks/password-encrypt/scripts/password-encrypt.py` | Recommended, full functionality |
+| Shell | `${pluginPath}/skills/autodev/hooks/password-encrypt/scripts/password-encrypt.sh` | Fallback, requires curl/jq |
 
----
-
-## 安全提示
-
-⚠️ 此工具处理敏感信息：
-
-- 不要在日志中记录明文密码
-- 仅在受信任的环境中使用
-- 加密后的密码格式为 `BEE_ENC_COMMON_`
-
----
-
-## 脚本位置
-
-| 脚本        | 路径                            | 说明            |
-| --------- | ----------------------------- | ------------- |
-| Python 版本 | `${pluginPath}/skills/autodev/hooks/password-encrypt/scripts/password-encrypt.py` | 推荐，功能完整       |
-| Shell 版本  | `${pluginPath}/skills/autodev/hooks/password-encrypt/scripts/password-encrypt.sh` | 备用，依赖 curl/jq |
-
----
-
-## 安装到系统 PATH
+## Install in PATH
 
 ```bash
-# 创建软链（推荐 Python 版本）
 ln -s /root/.openclaw/workspace/skills/password-encrypt/scripts/password-encrypt.py /usr/local/bin/password-encrypt
-
-# 然后可以直接使用
 password-encrypt '{"rawPasswd": ["myPassword"]}'
 ```

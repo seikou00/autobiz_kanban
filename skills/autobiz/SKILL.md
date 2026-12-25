@@ -1,73 +1,73 @@
 ---
 name: autobiz
-description: Biz 阶段统一入口。负责前置准入校验、流程编排、子技能路由与关键产出物脚本校验。所有 Biz 阶段工作应通过本入口进入。
+description: Unified Biz-stage entry point for admission checks, workflow orchestration, child-skill routing, and critical artifact validation. All Biz work must enter through this skill.
 version: v1.1.08311
 ---
 
+# /autobiz — Unified Biz-stage entry point
 
-# /autobiz — Biz 阶段统一入口
+Run every Python command in this stage and its child skills with `python -X utf8 <script.py>`.
 
-执行本阶段以及下游子技能中的所有 Python 命令时，统一使用 `python -X utf8 <script.py>`（等效于 `PYTHONUTF8=1`）。
-
-> 本技能是 Biz 阶段的唯一统一入口，负责 workspace 前置准入、流程编排和产出物脚本校验。
+> This is the single Biz-stage entry point. It handles workspace admission, workflow orchestration, and artifact validation.
 >
-> 下游包含一个子技能：
-> - `/autobiz-requirement-discuss` — 需求澄清与讨论收敛
+> It has one child skill:
+> - `/autobiz-requirement-discuss` — requirement clarification and discussion convergence
 
-### 读取 State
+### Read state
 
 ```bash
 python -X utf8 "${pluginPath}/read_state_json.py" --feature "${feature}"
 ```
 
-每次需要当前 checkpoint 时，运行上面的脚本读取，不得从 `hooks.ndjson` 等其他文件推断。
+Whenever the current checkpoint is needed, run the script above. Do not infer it from `hooks.ndjson` or any other file.
 
-随后调用动态路由脚本读取 board_config 派生出的下一步：
+Then call the dynamic router derived from board_config:
 
 ```bash
 python -X utf8 "${pluginPath}/hooks/resolve_next_skill.py" --json
 ```
 
-## 流程编排
+## Workflow orchestration
 
-根据 `CHECKPOINT`、用户意图和 `resolve_next_skill.py --json` 结果路由到对应子技能。`recommendedNextSkill` 和 `nextAction` 均来自 `${pluginPath}/board_core/board_config.json` 的有效 workflow；静态说明不得覆盖脚本结果。
+Route according to `CHECKPOINT`, user intent, and the result of `resolve_next_skill.py --json`. `recommendedNextSkill` and `nextAction` come from the effective workflow in `${pluginPath}/board_core/board_config.json`; static documentation cannot override the script result.
 
-| 用户意图 | 当前状态要求 | 路由目标 |
-|---------|------------|---------|
-| 需求澄清、讨论需求、完善或生成 PRD | 无硬性前置 | `/autobiz-requirement-discuss` |
+| User intent | Current-state requirement | Route target |
+|---|---|---|
+| Clarify or discuss requirements, or complete or generate a PRD | No hard prerequisite | `/autobiz-requirement-discuss` |
 
-**执行顺序约束**：
+**Execution order**
 
-```
+```text
 /autobiz-requirement-discuss
 ```
 
-下游子技能执行前，必须通过脚本校验上游产出物
-## 关键产出物校验（强制脚本）
+Before a child skill runs, validate upstream artifacts with the script.
 
-所有产出物校验必须通过脚本执行，不得仅做 Markdown 勾选。`biz_validate.py` 在各 stage 的校验中已包含 `.autobizdevops/state.json` 的 checkpoint 同步检查。
+## Critical artifact validation
 
-### 各阶段校验命令
+All artifact validation must run through scripts. Markdown checkboxes alone are insufficient. `biz_validate.py` also checks `.autobizdevops/state.json` checkpoint synchronization.
+
+### Stage validation command
 
 ```bash
-# PRD 完成后
+# After PRD completion
 python -X utf8 "${pluginPath}/skills/autobiz/hooks/biz_validate.py" prd --feature "${feature}"
 ```
 
-### 校验不通过时的处理
+### Handling validation failure
 
-1. **阻断下游**：脚本返回非 0 时，不得进入下一阶段
-2. **向用户展示具体错误**：调用脚本时输出可读错误列表
-3. **引导修复**：明确告知用户需要补齐的文件或内容
+1. **Block downstream work**: do not enter the next stage when the script exits non-zero.
+2. **Show the concrete errors**: show the readable error list returned by the script.
+3. **Guide repair**: identify the missing file or content that must be supplied.
 
-## 输出清单
+## Output checklist
 
-本入口完成一次完整的 Biz 阶段编排后，应确认：
+After a complete Biz orchestration, confirm:
 
-- [ ] 已按正确顺序路由并执行子技能
-- [ ] 每个子技能完成后，对应 stage 的 `biz_validate.py` 校验已通过
+- [ ] The child skill was routed and executed in the correct order.
+- [ ] The corresponding `biz_validate.py` check passed after each child skill.
 
-## 约束
+## Constraints
 
-1. 不允许跳过前置准入直接调用子技能
-2. 不允许仅通过 Markdown 勾选替代脚本校验
+1. Do not bypass admission to call a child skill directly.
+2. Do not replace script validation with Markdown checkboxes.

@@ -1,93 +1,90 @@
-﻿# 页面原型
+# Page archetypes
 
 ## detail-page
 
-信号：
+Signals:
 
-- 单主内容列
-- 多个字段区块
-- 没有明显独立右侧栏
+- One main content column
+- Multiple field sections
+- No distinct right rail
 
-需要提取：
+Extract:
 
-- 内容宽度
-- 字段块模式
-- section 顺序
-- footer 动作位置
+- Content width
+- Field-block pattern
+- Section order
+- Footer-action position
 
 ## detail-page-with-rail
 
-信号：
+Signals:
 
-- 主内容 + 独立右侧栏或侧边卡片堆叠
-- 右侧栏包含时间线、审批卡、摘要或工具
+- Main content plus a distinct right rail or stack of side cards
+- The rail contains a timeline, approval card, summary, or tools
 
-需要提取：
+Extract:
 
-- 主内容宽度
-- 右侧栏宽度
-- 栏间距
-- 桌面 / 窄屏降级方式
+- Main-content width
+- Rail width
+- Gap between columns
+- Desktop and narrow-screen fallback
 
 ## compare-detail-page
 
-信号：
+Signals:
 
-- 左右并列的两个面板
-- 相同或相近的子区块结构
-- 重复标签条或实体切换器
+- Two side-by-side panels
+- Matching or similar subsections
+- Repeated tab strip or entity switcher
 
-需要提取：
+Extract:
 
-- 面板数量
-- 对齐一致性检查清单
-- 子区块 owner
-- 面板内局部数据源
+- Panel count
+- Alignment-consistency checklist
+- Subsection owner
+- Each panel's local data source
 
 ## modal-form
 
-信号：
+Signals:
 
-- 类弹窗的边界容器
-- header / body / footer
-- confirm / cancel 动作
+- Dialog-like boundary container
+- Header, body, and footer
+- Confirm and cancel actions
 
-需要提取：
+Extract:
 
-- 弹窗宽度
-- label / content 关系
-- 按钮对齐方式
-- 必填项视觉契约
+- Modal width
+- Label/content relationship
+- Button alignment
+- Required-field visual contract
 
 ## list-table-page
 
-信号：
+Signals:
 
-- 搜索 / 筛选输入
-- 表头和重复行
-- 工具栏和分页
+- Search or filter input
+- Table header and repeated rows
+- Toolbar and pagination
 
-需要提取：
+Extract:
 
-- filter row
-- action row
-- table region
-- pagination row
-- 脱离式浮层交互
+- Filter row
+- Action row
+- Table region
+- Pagination row
+- Detached-overlay interaction
 
 ## tabbed-report-page
 
-信号：
+Signals:
 
-- 报表 tab 或 report id 切换器
-- 文档 / 图片预览区
+- Report tab or report-ID switcher
+- Document or image preview region
 
-需要提取：
+Extract:
 
-- tab strip
-- 激活 / 未激活样式
-- 预览区契约
-- 切换行为
-
-
-
+- Tab strip
+- Active and inactive styles
+- Preview contract
+- Switching behavior

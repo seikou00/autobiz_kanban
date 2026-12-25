@@ -228,10 +228,10 @@ class SpringTestReferenceIntegrationContractTest(unittest.TestCase):
     def test_shared_quality_rules_cover_slice_and_persistence_exceptions(self):
         content = QUALITY_REFERENCE.read_text(encoding="utf-8")
         required = (
-            "验证读取：用独立持久化通道准备数据",
-            "验证写入：经被测接口写入",
-            "框架切片测试允许替换切片边界外的协作者",
-            "不得替换被测对象本身",
+            "To verify reads, prepare data through an independent persistence channel",
+            "To verify writes, write through the interface under test",
+            "Framework slice tests may replace collaborators outside the slice boundary",
+            "Never replace the subject under test itself",
         )
 
         for marker in required:

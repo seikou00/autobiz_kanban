@@ -1,17 +1,16 @@
-# 共享环境资源与业务数据
+# Shared environment resources and business data
 
-仅在环境与数据阶段（探测共享资源、准备页面业务数据、声明式造数）阅读。
+Read this only during the environment and data stage for probing shared resources, preparing page data, and declarative seeding.
 
-路径约定：`<插件根目录>` 与 `<特性名>` 都是**占位符**，执行前要换成**字面值** —— `<插件根目录>` 换成插件的**字面绝对路径**（正斜杠，本文件所在目录的上两级就是插件根），`<特性名>` 换成当前 feature 名。**不要用环境变量**（`$PLUGIN_ROOT` / `$env:PLUGIN_ROOT` / `$FEATURE_ID`）：宿主会拒掉含环境变量展开的命令，实测报错 `Command forbidden: unsupported or dynamic shell syntax`。
+Path convention: `<plugin root>` and `<feature>` are placeholders and must be replaced with literal values before execution. `<plugin root>` is the plugin's literal absolute path with forward slashes, and the plugin root is two levels above this file. `<feature>` is the current feature name. **Do not use environment variables** such as `$PLUGIN_ROOT`, `$env:PLUGIN_ROOT`, or `$FEATURE_ID`. The host rejects commands containing environment expansion and reports `Command forbidden: unsupported or dynamic shell syntax`.
 
-上游产物：`review/test-scope.json`、`review/test-targets.json`（准备阶段产出）。
-本阶段产出：`review/evidence/env-probe.json`、`review/test-data.json`、`review/evidence/data-probe.json`。
+Upstream artifacts are `review/test-scope.json` and `review/test-targets.json`, produced by preparation. This stage writes `review/evidence/env-probe.json`, `review/test-data.json`, and `review/evidence/data-probe.json`.
 
-## 共享环境资源
+## Shared environment resources
 
-适用于应用账号无权创建、需流水线建设的 DDL、ES 索引、Kafka topic 等共享资源。Testcontainers 自建容器不在此流程内。
+Use this for shared DDL, ES indexes, Kafka topics, or similar resources that application accounts cannot create and a pipeline must provision. Testcontainers-created resources are outside this flow.
 
-每条 `envResources` 写：
+Each `envResources` entry uses this shape:
 
 ```json
 {
@@ -29,36 +28,33 @@
 }
 ```
 
-- `probe.kind` 支持 `cmd` / `http`；ES 可用 `{"kind":"http","url":"http://es:9200/index","method":"HEAD"}`。HTTP 探测只允许 GET/HEAD，不跟随重定向，响应体只在内存中用于 `contains/equals` 判定，不写入产物。
-- `expect` 支持 `contains`（默认）/ `notContains` / `equals` / `exit0`。
-- 凭据只进 `probe.env`，带 `BEE_ENC_COMMON_` 前缀时由 `beecrypt.py` 解密注入；明文/密文都不进命令行、产物或报告。
-- 清单不写 `ready`；唯一就绪来源是 `env-probe.json`。没探测、没 `probe` 或输出不符都按未就绪。
-- 未就绪时请用户创建；最多重探 2 次，不第三次空转。仍不行则相关浏览器用例记无法判定、单测记未执行，并写入 `skipped-tests.json`。
-- 不 mock 资源、不代建、不伪报通过。资源就绪后重新探测再继续。
+- `probe.kind` supports `cmd` and `http`. ES can use `{"kind":"http","url":"http://es:9200/index","method":"HEAD"}`. HTTP probes allow only GET/HEAD, do not follow redirects, and keep the response body in memory solely for `contains`/`equals` comparison.
+- `expect` supports `contains` by default, `notContains`, `equals`, and `exit0`.
+- Credentials belong only in `probe.env`. Values with `BEE_ENC_COMMON_` are decrypted and injected by `beecrypt.py`. Plaintext and ciphertext must not enter command lines, artifacts, or reports.
+- Do not write `ready` in the manifest. The only readiness source is `env-probe.json`. Missing probe, no probe, or a mismatched output means not ready.
+- When a resource is not ready, ask the user to create it. Probe at most two more times and do not spin a third empty attempt. If it remains unavailable, mark related browser cases `无法判定`, unit tests `未执行`, and record them in `skipped-tests.json`.
+- Do not mock resources, create them on the user's behalf, or report a false pass. Probe again after the resource is ready.
 
-## 业务数据：先查后造
+## Business data: locate before seed
 
-页面空白不等于业务无数据。**先枚举全部场景（`browser-cases.json` 每条依赖用例 +
-`impact-analysis.json` 的被动波及页面），每个场景各用独立 data id 与独立 probe 记录**；
-按顺序把每个场景都走完，不得第一个场景查到/造到数据就停。需要声明式 MySQL / HTTP 造数时，直接按[数据执行详版](data-execution.md)配置 `dataSources` 与 `execution`，不要手写引擎执行证据。
+An empty page does not prove that business data is absent. **Enumerate every scenario first**, including every dependent case in `browser-cases.json` and every passive affected page in `impact-analysis.json`. Give each scenario its own data ID and probe record. Finish each scenario in order. For declarative MySQL or HTTP seeding, configure `dataSources` and `execution` according to [Declarative data execution](data-execution.md) instead of writing engine evidence manually.
 
-以下六态是业务数据状态，人工准备与引擎回写共用；引擎的 run / cleanup 执行状态另记，不新增第七种业务状态。
+The following six states are business-data states shared by manual preparation and engine write-back. Engine run and cleanup state is recorded separately and does not add a seventh business state.
 
-1. **只读查**：按真实口径查对应 MySQL / ClickHouse / ES，记录 `query` 与 `rows`。
-2. **已定位**：`rows>0`，把 `expected` 钉到具体维度/行，写 `anchor`。
-3. **已造**：未命中时默认造。先查同仓库 Mapper、Repository、Service、XML、脚本或测试中的同表 insert 先例；按约束写入并记录 `seed/marker/cleanup`。
-4. **缺写入口**：查过写先例仍无可用通道；写 `tried` 与 `blockedBy:["code:missing-writer"]`。
-5. **缺口径模板**：字段组合无可信来源；不得猜拼，写 `blockedBy:["code:missing-data-template"]`。
-6. **不可造 / 环境无数据**：写入口存在但权限/通道不通，或写入口、权限、口径模板均排查后仍无数据；写 `tried`，外部资源阻塞再指 `env:<type>:<name>`。**且必须写清后端实际下发的过滤口径**（`appliedFilter`，见下）。
+1. **只读查** — query the corresponding MySQL, ClickHouse, or ES with the real business semantics and record `query` and `rows`.
+2. **已定位** — `rows>0`. Pin `expected` to a concrete dimension or row and write `anchor`.
+3. **已造** — seed by default when no match exists. First inspect same-table insert precedents in Mapper, Repository, Service, XML, scripts, or tests. Write according to constraints and record `seed`, `marker`, and `cleanup`.
+4. **缺写入口** — no usable write path remains after checking precedents. Write `tried` and `blockedBy:["code:missing-writer"]`.
+5. **缺口径模板** — no trustworthy source exists for the field combination. Do not guess or concatenate values. Write `blockedBy:["code:missing-data-template"]`.
+6. **不可造 / 环境无数据** — a write path exists but permission or channel is unavailable, or all write paths, permissions, and semantic templates were checked without data. Write `tried`. For an external resource block, also point to `env:<type>:<name>`. **Always record the actual backend filter semantics** in `appliedFilter` as described below.
 
-`rows=0` 不能直接得到终态；「当前 Mapper 只读」「仓库无接口，本轮不写业务库」都不算排查尝试。
+`rows=0` is not a terminal state by itself. “The current Mapper is read-only” and “the repository has no interface, so this round does not write the business database” are not investigation attempts.
 
-### 两份产物
+### Two artifacts
 
-**一条用例对应一条独立数据项**（多场景不得共用 `D1`）。两个文件的 `data` 数组按
-场景分别列出，每条在 `data-probe.json` 里都有各自的查数/造数记录：
+**One case maps to one independent data item.** Do not share `D1` across scenarios. List each item separately in the `data` arrays of both files and give each item its own query or seed record in `data-probe.json`.
 
-`review/test-data.json`：
+`review/test-data.json`:
 
 ```json
 {
@@ -73,7 +69,7 @@
 }
 ```
 
-`review/evidence/data-probe.json`：
+`review/evidence/data-probe.json`:
 
 ```json
 {
@@ -91,36 +87,30 @@
 }
 ```
 
-| 状态 | 必要证据 |
+| Status | Required evidence |
 |---|---|
-| 已定位 | `query`、`rows>0`、`anchor` |
-| 已造 | `query`、`rows`、`seed`、`marker`、`cleanup` |
-| 缺写入口 | `query`、`rows:0`、`tried`、`code:missing-writer` |
-| 缺口径模板 | `query`、`rows:0`、`tried`、`code:missing-data-template` |
-| 不可造 | `query`、`tried`；真实资源阻塞再加 `env:*` |
-| 环境无数据 | `query`、`rows:0`、`tried` 写明三类排查、`appliedFilter` 写明实际下发的口径 |
+| 已定位 | `query`, `rows>0`, `anchor` |
+| 已造 | `query`, `rows`, `seed`, `marker`, `cleanup` |
+| 缺写入口 | `query`, `rows:0`, `tried`, `code:missing-writer` |
+| 缺口径模板 | `query`, `rows:0`, `tried`, `code:missing-data-template` |
+| 不可造 | `query`, `tried`, plus `env:*` for a real resource block |
+| 环境无数据 | `query`, `rows:0`, `tried` describing all three investigation classes, and `appliedFilter` describing the actual backend semantics |
 
-`status` 只用以上六种。`tried` 写实际动作与报错；代码缺口不得伪装成 `envResources` 或 `env:*`。
+`status` may use only the six values above. `tried` records actual actions and errors. A code gap must not be disguised as `envResources` or `env:*`.
 
-**`appliedFilter` —— 写「环境无数据」之前必须有的那一行**
+**`appliedFilter` is required before writing “环境无数据”.**
 
-接口 200 + `success=true` 但列表为空，**分不清**「口径没命中」与「表里确实没数据」。
-前者换个快照日期/机构范围就能查到，后者才是「环境无数据」。
-所以凡是记「环境无数据 / 不可造 / 缺写入口 / 缺口径模板」的记录，
-都要在 `data-probe.json` 里写 `appliedFilter`：
+An HTTP 200 with `success=true` and an empty list does not distinguish “the semantics did not match” from “the table has no data”. A different snapshot date or organization range may match the former. Only the latter is “环境无数据”. Therefore every record marked `环境无数据`, `不可造`, `缺写入口`, or `缺口径模板` must write `appliedFilter` in `data-probe.json`:
 
 ```json
 "appliedFilter": "dw_snsh_dt=2026-12-01, org_level=2, prop_type=monthDay"
 ```
 
-也可以把具体条件直接写进 `query` 文本（`where ... = ...` 形式），
-两者都没有时前置检查会点名提醒。
+The concrete conditions may also be placed in the `query` text in `where ... = ...` form. If neither exists, the preflight check reports the omission.
 
-### 页面实测记录（`pageRequest` / `filterOptions`）
+### Page measurements (`pageRequest` / `filterOptions`)
 
-**这两个字段是「页面上到底有哪些筛选项、实际提交的是什么值」的凭据** ——
-上一轮实测踩过的坑全出在这里：造了页面上没有的筛选项、造了页面在用之外的枚举码、
-造了登录人看不见的机构。
+These two fields prove which filters the page actually has and which values it submits. They prevent seeding filters that do not exist, enum codes the page never sends, or organizations invisible to the logged-in account.
 
 ```json
 "pageRequest": {
@@ -134,44 +124,40 @@
 }
 ```
 
-| 字段 | 内容 | 谁核对 |
+| Field | Content | Checked by |
 |---|---|---|
-| `pageRequest.params` | 页面实际发出的请求参数与**参数值**（枚举码） | 造数引擎 plan 阶段 + 前置检查 |
-| `filterOptions` | 登录人**看得见**的选项：`参数名 → [{value,label}]` | 造数引擎 plan 阶段 + 前置检查 |
+| `pageRequest.params` | Actual request parameters and **parameter values** sent by the page | Engine plan stage and preflight |
+| `filterOptions` | Options the logged-in user can **see**, in the form `parameter name → [{value,label}]` | Engine plan stage and preflight |
 
-- `params` 里没有的参数 → **页面上没有这个筛选项**，按它造数必然筛不出来；
-- 参数值不在 `params` / `filterOptions` 的取值集合里 → **造的值页面筛不出来**；
-- `label` 与 `filterOptions` 里该值的标签不一致 → **枚举码与中文对不上**。
+- A parameter missing from `params` means the page has no such filter. Seeding by it cannot match.
+- A value outside the set in `params` or `filterOptions` cannot match the page.
+- A `label` that disagrees with the label for the value in `filterOptions` means the enum code and Chinese label do not match.
 
-**「看得见的选项」就是登录人的数据范围** —— 机构/租户下拉里只有登录人有权看到的值；
-造一个下拉里没有的机构，页面查不到，而造数引擎自己 verify 是过得去的（它查的就是那一行）。
+“Visible options” are the logged-in user's data scope. An organization absent from that dropdown cannot be found by the page even when engine verification succeeds, because the engine queried that row directly.
 
-### 造数的库必须与页面查的库一致
+### The seed database must be the page's database
 
-插件拿**服务运行时真正生效的数据源**（`review/evidence/runtime-config.json`，
-没有就回退读后端仓库配置里的 `jdbc:*://host:port/db`），
-与 `test-targets.json` 的 `dataSources` 逐项比对（主机/端口/库名）：
-**对不上 → plan 阶段报错**，判不出来（配置不在仓库里、用变量取不到值）只提示不拦。
+The plugin compares the service's effective runtime data source from `review/evidence/runtime-config.json`, falling back to `jdbc:*://host:port/db` in backend repository configuration, with every `dataSources` entry in `test-targets.json` by host, port, and database name. A mismatch fails the plan stage. If configuration is absent from the repository or variables cannot be resolved, the plugin warns instead of blocking.
 
-### 执行状态与六态分离
+### Keep execution state separate from the six business states
 
-手工数据项没有 `execution`，仍按上表由 agent 写 `test-data.json` 与 `data-probe.json`。`managedBy=engine` 项由引擎回写业务六态，执行事实只看：
+A manual data item may omit `execution` and is still written by the agent to `test-data.json` and `data-probe.json` using the table above. For `managedBy=engine`, the engine writes the six business states. Execution facts come only from these artifacts:
 
-| 产物 | 内容 |
+| Artifact | Content |
 |---|---|
-| `review/evidence/data-plan.json` | 当前计划、目标、marker、预算与 `planHash` |
-| `review/evidence/data-approval.json` | seed / cleanup 独立批准、消费与失效记录 |
-| `review/evidence/data-execution.json` | 当前 run 的 `status` / `cleanupState` 摘要 |
-| `review/evidence/data-runs/<runId>.json` | 逐项状态、尝试次数、核验行数与清理明细 |
+| `review/evidence/data-plan.json` | Current plan, target, marker, budget, and `planHash` |
+| `review/evidence/data-approval.json` | Independent seed/cleanup approval, consumption, and invalidation records |
+| `review/evidence/data-execution.json` | Summary of the current run's `status` and `cleanupState` |
+| `review/evidence/data-runs/<runId>.json` | Per-item status, attempt count, verified row count, and cleanup details |
 
-`preflight` 对引擎项强制核对与当前计划匹配的执行、核验证据；旧手工流程不要求这些文件。造数与清理的批准边界、完整字段和失败恢复见[数据执行详版](data-execution.md)。
+`preflight` must match engine items to the current plan and verify their execution and verification evidence. The old manual flow does not require these files. Approval boundaries, complete fields, and failure recovery for seeding and cleanup are in [Declarative data execution](data-execution.md).
 
-### 共享库与数仓纪律
+## Shared database and warehouse discipline
 
-- 只新增带唯一 marker 的行；不修改/删除既有行，不建表删表，不动 DDL。
-- `cleanup` 必须可精确执行；完成后记录删除行数，引擎清理还要求 `remainingRows=0`。
-- 数仓宽表先从同口径既有行或代码常量复制维度模板，确认快照日期、统计日期与机构维度自洽。
-- ClickHouse `_all` 分布式表通常不能直接 mutation；清理作用于底表并覆盖所有分片。
-- 后端动态推导日期时，先确认推导依据，不盲目试日期。
+- Add only rows with unique markers. Do not modify or delete existing rows, create/drop tables, or change DDL.
+- `cleanup` must be precise. Record deleted rows and require `remainingRows=0` for engine cleanup.
+- For wide warehouse tables, copy dimension templates from existing rows or code constants with the same semantics. Confirm snapshot date, statistics date, and organization dimensions are coherent.
+- ClickHouse `_all` distributed tables usually cannot mutate directly. Clean the base table across every shard.
+- When dates are derived by the backend, confirm the derivation source before trying dates.
 
-不依赖业务数据的用例可写 `data:""`、`dataIndependent:true`、`dataNote`，但仍需说明为什么无需数据。
+A test independent of business data may use `data:""`, `dataIndependent:true`, and `dataNote`, but must still explain why data is unnecessary.

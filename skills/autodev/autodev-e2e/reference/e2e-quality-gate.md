@@ -1,47 +1,38 @@
-# E2E 质量门禁参考
+# E2E quality-gate reference
 
-## 机械扫描分级
+## Mechanical severity
 
-`blocker`：
+`blocker` includes a locator object's always-true truthy/defined/null assertion, a Playwright assertion/action without `await`, discarded `isVisible`/`isEnabled` state, assertions inside conditional branches, `test.only`/`it.only`/`describe.only`, an empty/immediate-return/empty-Promise `catch`, a test body with zero assertions, and `test.fail()`.
 
-- locator 对象的 truthy / defined / null 恒真断言
-- Playwright 断言或动作缺少 `await`
-- 丢弃 `isVisible`、`isEnabled` 等状态读取结果
-- 条件分支内断言
-- `test.only`、`it.only`、`describe.only`
-- 空 `catch`、立即 `return` 的 `catch`、空 Promise catch
-- 测试体内零断言
-- `test.fail()` 预期失败声明
+Record non-blocking problems as `major` or `minor`. Use only `blocker`, `major`, and `minor` severities.
 
-`major` 与 `minor` 记录非阻断质量问题。发现等级只使用 `blocker`、`major`、`minor`。
+## Adjudication
 
-## 裁定
+Mechanical hits start as `candidate`. Record each as:
 
-机械命中初始为 `candidate`。逐条写入：
+- `confirmed`: real issue, then repair and rescan.
+- `dismissed`: false positive, with reviewer and a non-empty rationale.
 
-- `confirmed`：真实问题，修复后重新扫描。
-- `dismissed`：误报，填写 reviewer 与非空 rationale。
+Any `candidate blocker`, `confirmed blocker`, or unresolved import blocks the verdict. Rescan after scan input changes. A changed file resets its historical decisions to `candidate`.
 
-任一 `candidate blocker`、`confirmed blocker` 或未解析 import 都阻断 verdict。扫描输入变化后重新扫描；对应文件变化的历史裁定回到 `candidate`。
+## Semantic review
 
-## 语义审查
+Use refute-first order:
 
-按 refute-first 顺序检查：
+1. Test name matches assertion target.
+2. A user action has an observable Then.
+3. A protected route has programmatic auth setup or explicit `storageState`.
+4. Optimistic UI writes have request-completion or persisted-result evidence.
+5. Fixture data is not silently filtered by a render guard.
+6. Every PRD external interface `SRC-NNN` appears in `source.external_sources` and its original source was opened.
+7. Actual method/path, auth, request/response assertions, errors, and timeout handling match the original `SRC-NNN` contract.
+8. Side effects target only test/sandbox environments. Production read-only verification has explicit authorization and no-side-effect evidence.
+9. Every external-interface risk in the reviewer's External Interface Coverage / E2E Focus has a case or an explicit BLOCKED/missing conclusion.
 
-1. 测试名称与断言目标一致。
-2. 用户动作后存在可观察的 Then。
-3. 受保护路由有程序化认证准备或明确 `storageState`。
-4. 乐观 UI 写操作有请求完成或持久结果证据。
-5. fixture 数据不会被组件渲染 guard 静默过滤。
-6. PRD 每个外部接口 `SRC-NNN` 都在用例 `source.external_sources` 中出现，并已打开原始资料。
-7. 测试实际请求的 method/path、鉴权、请求/响应断言、错误和超时处理与 `SRC-NNN` 原契约一致。
-8. 有副作用调用只指向测试/沙箱环境；生产只读验证必须有明确授权和无副作用证据。
-9. reviewer 的 External Interface Coverage / E2E Focus 中每个外部接口风险都有用例或明确 BLOCKED/missing 结论。
+Register new findings as `semantic:<name>` with `confirmed` and add the product source files actually read to the scan input.
 
-新发现以 `semantic:<name>` 规则登记为 `confirmed`，并把实际读过的产品源文件加入扫描输入。
+## Repair boundary
 
-## 修复边界
-
-- 机械问题只改当前 feature 的 spec、fixture、Page Object、helper、mock、测试数据辅助或 E2E 配置。
-- 语义问题先区分测试资产、生产源码与契约缺口，再进入对应失败分类。
-- 不通过 retry、扩大 timeout 或固定 sleep 消除 flaky。
+- Mechanical fixes may change only current-Feature specs, fixtures, Page Objects, helpers, mocks, test-data helpers, or E2E configuration.
+- Separate test-asset, production-source, and contract gaps before assigning the failure class.
+- Do not hide flaky behavior with retries, larger timeouts, or fixed sleeps.

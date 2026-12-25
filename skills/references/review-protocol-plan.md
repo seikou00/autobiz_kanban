@@ -1,11 +1,11 @@
-# Plan 语义回检
+# Plan semantic review
 
-首份有效计划使用 `critic-autodev-plan-zh` 做一次独立回检。提供 Feature 绝对路径、根 plan.json、writer 的 `reviewChanges` 和命中任务的上游行为/设计；按 root `batches[].path` 读取实际任务，PLAN.md 尚未投影。
+Run one independent review of the first valid plan with `critic-autodev-plan-zh`. Provide the absolute Feature path, root `plan.json`, writer `reviewChanges`, and upstream behavior/design for matched tasks. Read actual tasks under root `batches[].path`; `PLAN.md` is not an input until projected.
 
-只判断：任务是否是可独立验收、独立返工的单一 lane 交付切片，是否捆绑了独立功能，仓库及组件归属是否符合已确认设计，依赖是否来自真实交付需要。同一行为的正常、边界和失败分支保持完整，不以场景或字段数量设拆分阈值。依据上游行为、设计及 UI_CONTEXT 核对页面、前端组件及界面交互任务必填 `ui`，且投影 lane 与实际职责一致；调用已有接口不改变纯前端归属。引用存在性、场景覆盖、D 的唯一归属和 DAG 环由 writer/门禁检查，不重复逐项审计。设计合理性和代码事实由 Design 承担，兼容精简及旧设计，不要求 EVD 表，不读业务代码。
+Judge only whether each task is one independently acceptable and repairable delivery slice in a single lane, whether independent features were bundled, whether repository/component ownership matches confirmed design, and whether dependencies are real delivery prerequisites. Keep normal, boundary, and failure branches of one behavior together. Do not split by scenario or field count. Use upstream behavior, design, and `UI_CONTEXT` to check required `ui` for page, frontend-component, and interaction tasks and ensure the projected lane matches responsibility. Calling an existing API does not change pure frontend ownership. Writer/gates check reference existence, coverage, unique D ownership, and DAG. Do not repeat those audits. Design owns design validity and code facts. Support concise and legacy designs, do not require EVD tables, and do not read business code.
 
-问题只写具体 Task、证据、影响与建议修改的输入字段；独立功能捆绑或 UI/lane 错误须修正 Plan 输入后复核，不以引用完整或零依赖代替判断。无问题直接说明，不生成严重度分节、分类台账或空报告。
+Write issues with the concrete Task, evidence, impact, and input-field change. Correct independent-feature bundling or UI/lane errors in Plan input, then review again. Do not substitute complete references or zero dependencies for judgment. State when there is no issue and do not create severity sections, ledgers, or empty reports.
 
-修复后由主会话核对成立的问题：`reviewChanges.reviewScope=affected` 时只复核 `affectedTaskIds` 及直接协作关系，`full` 时覆盖本期任务；`none` 只有存在先前通过结论时才可复用，否则仍须首次回检。内部拆分和排序自行修正，改变已确认行为或公开契约才按共享提问协议处理。反复出现相同未解决问题时报告阻断。
+After repair the main session verifies the issue. With `reviewChanges.reviewScope=affected`, re-review only `affectedTaskIds` and direct collaboration. With `full`, cover this release's tasks. `none` is reusable only when a previous pass exists, otherwise perform the first review. Fix internal splitting and ordering yourself. Ask through the shared protocol only when confirmed behavior or a public contract changes. Report a blocker when the same unresolved issue repeats.
 
-修改 Plan 输入后重新 prepare，writer 仍做全局机器校验。回检通过才 publish，定稿后变更走 Plan rollback；不在 Plan 中重开技术设计讨论或手改 writer 产物。
+After changing Plan input, run prepare again. The writer still performs global machine validation. Publish only after the review passes. Later changes use Plan rollback. Do not reopen technical Design discussion or hand-edit writer output in Plan.

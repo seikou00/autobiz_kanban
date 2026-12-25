@@ -76,6 +76,28 @@ GATE_HEADING_KEYWORDS = (
     "产物输出约定",
 )
 
+# English wording is used by translated skills.  Keep the Chinese gate phrases
+# above unchanged because older skills and generated records still use them.
+# These expressions deliberately require imperative/contract language so a
+# descriptive sentence such as "the plan mentions PLAN.md" is not treated as a
+# gate reference.
+ENGLISH_GATE_LINE_PATTERNS = (
+    re.compile(r"\bmust\s+(?:not\s+)?(?:write|create|generate|produce|include|contain|record|provide|run|pass|exist|be)\b", re.I),
+    re.compile(r"\b(?:do\s+not|don't)\s+(?:write|create|generate|produce|include|contain|record|publish|output)\b", re.I),
+    re.compile(r"\b(?:cannot|can't)\s+(?:write|create|generate|produce|publish|output)\b", re.I),
+    re.compile(r"\b(?:forbidden|prohibited|mandatory|required)\s+(?:artifact|output|write|contract|field|step)\b", re.I),
+    re.compile(r"\b(?:completion|done|output|input|write)\s+(?:condition|contract|checklist|boundary)\b", re.I),
+    re.compile(r"\b(?:gate|admission)\s+(?:check|condition|requirement)\b", re.I),
+)
+
+ENGLISH_GATE_HEADING_PATTERNS = (
+    re.compile(r"\b(?:input|output)\s+contract\b", re.I),
+    re.compile(r"\b(?:admission|completion|done)\s+(?:check|condition|criteria)\b", re.I),
+    re.compile(r"\b(?:output|write)\s+(?:checklist|boundary|contract)\b", re.I),
+    re.compile(r"\b(?:completion|done)\b", re.I),
+    re.compile(r"\b(?:self[- ]check|gate)\b", re.I),
+)
+
 
 @dataclass(frozen=True)
 class ArtifactDriftFinding:
@@ -206,9 +228,13 @@ def artifact_pattern(artifact_paths: Iterable[str]) -> re.Pattern[str]:
 
 
 def line_is_gate_context(line: str, heading_context: str) -> bool:
-    return any(keyword in line for keyword in GATE_LINE_KEYWORDS) or any(
-        keyword in heading_context for keyword in GATE_HEADING_KEYWORDS
-    ) or ("状态:" in line and any(word in line for word in ("完成", "待做", "失败")))
+    chinese_line = any(keyword in line for keyword in GATE_LINE_KEYWORDS)
+    chinese_heading = any(keyword in heading_context for keyword in GATE_HEADING_KEYWORDS)
+    english_line = any(pattern.search(line) for pattern in ENGLISH_GATE_LINE_PATTERNS)
+    english_heading = any(pattern.search(heading_context) for pattern in ENGLISH_GATE_HEADING_PATTERNS)
+    return chinese_line or chinese_heading or english_line or english_heading or (
+        "状态:" in line and any(word in line for word in ("完成", "待做", "失败"))
+    )
 
 
 def contract_artifact_paths(contract: SkillContract) -> set[str]:

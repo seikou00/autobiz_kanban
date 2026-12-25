@@ -1,39 +1,39 @@
-# 前端实现规则
+# Frontend implementation rules
 
-仅前端 TASK 读取一次；同一执行上下文无需反复读取。任务行为以 Specs 为准，视觉以实际可读的原始 HTML/资源为准，工程接入以项目资料与真实源码为准，任务身份和写入时机遵循 Runtime。分析摘要与资源候选不能覆盖原稿。
+A frontend TASK reads this once per execution context. Specs define behavior, readable original HTML/resources define visuals, project material and real source define engineering integration, and Runtime defines identity/write timing. Analysis summaries and asset candidates never override the original.
 
-## 组件来源优先级
+## Component-source priority
 
-先读项目 AGENTS.md 指定规则，再查 architecture/components、本地组件、已安装且真实使用过的组件库、相似页面。没有真实导出/用法证据时不强用组件。默认组件外观与原稿不一致时补 props/样式；先恢复整页，再做安全的局部组件化。布局稳定后再落实 Table、Tabs、Pagination、Modal 等成熟结构。
+Read project `AGENTS.md` rules first, then `architecture/components`, local components, installed libraries with real usage, and similar pages. Do not force a component without export/use evidence. If default appearance differs from source, add props/styles. Restore the full page first and componentize safe local slots afterward. Apply mature `Table`, `Tabs`, `Pagination`, and `Modal` structures after layout stabilizes.
 
-## 项目说明优先级
+## Project-document priority
 
-AGENTS.md → 相关项目说明 → 真实源码 → 本技能参考。复用现有框架、样式、资源目录、alias 和路由，不能只因示例使用 React、AntD 或 Tailwind 就把它们引入不同技术栈。只查当前任务相关证据，不重扫已知工程事实。
+`AGENTS.md` → project documentation → real source → these references. Reuse the existing framework, styles, asset directories, aliases, and routes. Do not introduce React, Ant Design, or Tailwind merely because an example uses it. Inspect only evidence for this task.
 
-## 技术栈兜底
+## Stack fallback
 
-用户明确指定的框架优先，否则使用项目 package.json、文档和真实源码确认的框架。仅新页面/新工程且确无证据时，以 React 为候选；桌面优先已有 AntD，移动端优先已有 Ant Design Mobile。依赖不可用时用当前框架原生控件或记录能力缺口，不因兜底规则自动引入未安装的库。
+Use the user-specified framework first. Otherwise confirm it from `package.json`, docs, and source. For a new page/project with no evidence, React is a candidate. Prefer installed desktop Ant Design or mobile Ant Design Mobile. If a dependency is unavailable, use native controls in the current framework or record a capability gap. Do not install a library automatically.
 
-## 图标来源顺序
+## Icons
 
-项目图标规则 → 本地 icon/SVG/iconfont → 已安装且实际在用的库。真实图片、头像、Logo、未知 SVG 默认保留。只有视觉足够相近且依赖可用时才换成组件；不能凭文件名猜测后强制替换。纯图标按钮补可访问名称。源矢量若是占位几何而非真实资产，按周围语义推断真实内容，不能照搬占位符。
+Use project icon rules, local icon/SVG/iconfont, then an installed library with real use. Preserve real images, avatars, logos, and unknown SVGs by default. Replace only with visual-similarity evidence and an available dependency. Do not infer from filenames. Give icon-only buttons accessible names. A source vector that is placeholder geometry rather than a real asset should be inferred from nearby semantics, not copied as a placeholder.
 
-## 图表来源顺序
+## Charts
 
-项目规则/图表封装 → 本地 chart → 已安装且实际在用的图库。sparkline、趋势线、漏斗也是图表，保持 series 数量、图例、颜色和相对位置。有真实数据/交互要求时不能用 CSS、横线、静态 SVG 或统计卡片假装图表。结构恢复阶段可暂时保留源图；最终交付须明确真实图表状态。
+Use project rules/chart wrappers, local charts, then installed libraries with real use. Sparkline, trend, and funnel count as charts. Preserve series count, legend, colors, and relative position. Real data/interaction requirements cannot be faked with CSS, lines, static SVG, or statistic cards. Temporary source charts may remain during structural restoration, but final delivery must state the real chart status.
 
-执行阶段不临时安装依赖；先用已有能力，缺关键能力记录准确缺口，交由准备/依赖流程按已有授权集中解决。不能把未完成图库接入写成非阻断的已完成图表。
+Do not install dependencies during implementation. Use existing capability, record a precise gap, and let the authorized dependency flow solve it. An incomplete chart integration is not a non-blocking completion.
 
-## 视觉与布局
+## Visuals and layout
 
-有 HTML 时保留其字体、字号、文案、间距、颜色、边框、圆角、阴影、方向、层级；token 只补未给出的状态。数字+单位、金额+币种不拆行。父级决定尺寸时子级优先伸缩/继承，避免层层写死宽高。整页视觉稳定后再替换组件，最后核对样式细节与关键区块完整度。
+When HTML exists, preserve font, size, copy, spacing, color, border, radius, shadow, direction, and hierarchy. Tokens fill only states missing from the source. Keep number+unit, amount+currency, and value+`%` on one line. Let children stretch/inherit when a parent determines size and avoid repeated fixed dimensions. Stabilize the page before component replacement, then check visual details and key-section completeness.
 
-无高保真 HTML、部分页面没有稿件或来源暂不可读时，正常按 Specs、项目公共组件及相似页面实现，记录输入缺口；不因缺稿阻止写入，也不声称已完成与稿件的一比一还原。
+Without readable high-fidelity HTML, implement from Specs, project components, and similar pages and record the input gap. Missing artwork does not block code writing and must not be reported as one-to-one restoration.
 
-## 验证与速度
+## Verification and speed
 
-分析 JSON、资源映射表、原稿副本、临时报告与截图等中间产物统一写入当前项目的 `.frontend/` 或插件指定的产物目录，禁止散落在源码目录或项目根目录。`.frontend/` 属于运行时目录，插件不会将其作为业务变更封存或同步；页面源码、实际使用的图片、字体及配置仍写入项目约定的正式目录。
+Write analysis JSON, asset mappings, original copies, temporary reports, and screenshots under the project's `.frontend/` or the plugin artifact directory, never scattered in source or the project root. `.frontend/` is runtime and is not sealed/synchronized as business change. Page source, used images, fonts, and configuration belong in formal project directories.
 
-统一回检由 frontend-route.md 指定的 frontend_verification.py 执行。复用同源码/输入/检查器的报告；不重复分析，不默认跑全量 build/lint/test。按需选择一个已有类型检查或构建脚本。页面检查使用平台内置 browser_* 工具；纯文本模型可检查 DOM 和文本。模型支持图像且平台实际提供截图工具时，使用当前 Batch 页面截图与原稿证据。禁止为本流程搜索外部 Playwright、检查全局浏览器缓存或安装浏览器依赖。
+`frontend-route.md` selects `frontend_verification.py`. Reuse a report for identical source/input/checker and do not repeat analysis or default to full build/lint/test. Choose one configured typecheck/build as needed. Use platform `browser_*` tools for page checks. A text-only model may inspect DOM/text. When image input and a platform screenshot tool are actually available, use the current Batch screenshot and source evidence. Do not search for external Playwright, global browser caches, or install browser dependencies.
 
-缺少多模态能力、浏览器环境或视觉核对结果时，保留视觉未验证的非阻断 advisory；静态与资产检查通过即可继续 finish-implementation，最终报告展示视觉缺口。已发现的视觉缺陷仍需修复，同轮定向处理最多两轮，修改后重验。具体命令、缓存和恢复见 frontend-route.md，不在各 parser 重复建立验证流程。
+When multimodal, browser, or visual comparison capability is missing, retain a non-blocking visual-unverified advisory. Static/asset checks may continue to `finish-implementation`, and the final report shows the visual gap. Discovered visual defects still require repair, with at most two focused rounds in the same run. See `frontend-route.md` for commands/cache/recovery.

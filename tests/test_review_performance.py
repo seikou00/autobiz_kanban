@@ -127,7 +127,7 @@ class ReviewPerformanceTest(unittest.TestCase):
             output.assert_not_called()
         reference = Path(__file__).resolve().parents[1] / "skills/references/code-review-guide.md"
         self.assertLessEqual(reference.stat().st_size, 6514)
-        self.assertIn("一次提交", reference.read_text(encoding="utf-8"))
+        self.assertIn("combine the explanation after the final change stabilizes", reference.read_text(encoding="utf-8"))
 
     def test_scaling_with_shared_units(self):
         inputs = visit_inputs()
