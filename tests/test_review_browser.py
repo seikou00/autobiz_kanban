@@ -56,6 +56,43 @@ def permission_report(with_flow=False):
     return data
 
 
+def added_behavior_report():
+    rows = [[0, n, "public void searchSqzt() {" if n == 10 else
+             "  if (missing) throw PBE0340;" if n == 11 else
+             "  checkAccessible();" if n == 12 else
+             "  throw PBE0341;" if n == 13 else
+             "  return rows;" if n < 39 else "}" if n == 39 else "after();"]
+            for n in range(10, 43)]
+    return dict(scope="added", feature="新增授权主体检索", phase="进行中", mode="standard", revision="v1",
+                files=[dict(repo="orders", path="XysqLetterDownloadServiceImpl.java", kind="新增", reason="",
+                            version="v", units=["T001"], hunks=[rows])],
+                items=[dict(number=1, file=0, key="added-item", label="访问范围", source="AI 说明",
+                            question="申请不属于登录人范围时会拒绝吗？", level=0, after="新增 searchSqzt 范围校验",
+                            behaviorType="added", context="原页面没有按授权主体检索能力", diagram="flow",
+                            scene="授权主体检索", line=10, side="new", order=0,
+                            anchor={"side": "new", "startLine": 10, "endLine": 13,
+                                    "symbol": "searchSqzt", "match": "checkAccessible"})],
+                units=[], warnings=[], criteria=[])
+
+
+def shifted_related_report():
+    return dict(scope="shifted", feature="跨侧定位", phase="进行中", mode="standard", revision="v1",
+                files=[dict(repo="orders", path="Access.java", kind="修改", reason="", version="v", units=[],
+                            hunks=[[[10, 20, "@GetMapping(\"/access\")"],
+                                    [11, 21, "if (missing) throw PBE0340;"],
+                                    [12, 22, "checkAccessible();"],
+                                    [13, 23, "return rows;"],
+                                    [14, 24, "throw PBE0341;"],
+                                    [15, 25, "after();"]]])],
+                items=[dict(number=1, file=0, key="shifted-item", label="越权", source="AI 说明",
+                            question="越权是否被拒绝？", level=0, before="全部可访问", after="拒绝越权",
+                            diagram="flow", scene="授权", line=21, side="new", order=0,
+                            anchor={"side": "new", "startLine": 21, "endLine": 21},
+                            relatedAnchors=[{"side": "new", "startLine": 24, "endLine": 24,
+                                             "role": "branch", "match": "PBE0341"}])],
+                units=[], warnings=[], criteria=[])
+
+
 def assertions(body):
     return r"""<script>
     (async function(){
@@ -142,6 +179,37 @@ class BrowserTest(unittest.TestCase):
           const stored=JSON.parse(localStorage.getItem(storeKey));
           check(stored.seen.length===1&&stored.current.length===60&&!JSON.stringify(stored).includes("synthetic:"),"separate");
           $("unread").click();check(!action("summary"),"filters");
+        """))
+
+    def test_added_behavior_uses_range_and_local_expansion(self):
+        self.check_page(added_behavior_report(), assertions("""
+          check(!$('detail').querySelector('.pair'),"added no before-after pair");
+          check($('detail').textContent.includes("新增行为")&&$('detail').textContent.includes("背景"),"added labels");
+          check($('detail').textContent.includes("PBE0341"),"range includes branch");
+          const compact=$('detail').querySelector('.diff');
+          const local=[...compact.querySelectorAll('button')].find(b=>b.textContent.includes("展开更多上下文"));
+          check(!!local,"local context expansion");
+          for(let n=0;n<2&&!$('detail').textContent.includes("after();");n++){
+            const current=$('detail').querySelector('.diff');
+            const next=[...current.querySelectorAll('button')].find(b=>b.textContent.includes("展开"));
+            check(!!next,"local expansion step "+n);next.click();await tick();
+          }
+          check($('detail').textContent.includes("after();"),"expanded current hunk");
+          const full=action("full-diff");
+          check(!!($('detail').querySelector('.diff').compareDocumentPosition(full)&Node.DOCUMENT_POSITION_FOLLOWING),"compact before full");
+        """))
+
+    def test_related_anchor_tabs_keep_primary_and_use_shifted_rows(self):
+        self.check_page(shifted_related_report(), assertions("""
+          const compact=$('detail').querySelector('.diff');
+          const tabs=[...compact.querySelectorAll('button')].filter(b=>b.textContent.includes("定位")||b.textContent.includes("关联"));
+          check(tabs.length===2&&tabs[0].textContent.includes("主定位")&&tabs[1].textContent.includes("PBE0341"),"anchor tabs");
+          check(compact.querySelectorAll('.hit').length===1&&compact.querySelector('.hit').textContent.includes("PBE0340"),"primary shifted hit");
+          tabs[1].click();await tick();
+          const next=$('detail').querySelector('.diff');
+          check(next.querySelector('.hit').textContent.includes("PBE0341"),"related shifted hit");
+          check(next.compareDocumentPosition(action("full-diff"))&Node.DOCUMENT_POSITION_FOLLOWING,"diff order");
+          check([...next.querySelectorAll('button')].some(b=>b.textContent.includes("主定位")),"primary tab retained");
         """))
 
     def test_mixed_flow_and_risks(self):

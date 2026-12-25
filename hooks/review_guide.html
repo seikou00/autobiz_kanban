@@ -80,6 +80,8 @@ nav summary{padding:7px;color:var(--muted)}
 .pair div{border-radius:7px;padding:10px 12px;background:var(--bg)}
 .pair div+div{background:var(--wash)}
 .pair b{display:block;font-size:12px;color:var(--muted);margin-bottom:4px}
+.added-context{background:var(--wash);border-radius:7px;padding:10px 12px;margin:12px 0}
+.added-context b{display:block;color:var(--a);font-size:12px;margin-bottom:4px}
 .diff{border:1px solid var(--line);border-radius:9px;overflow:hidden;margin:14px 0}
 .path{padding:9px 12px;background:var(--bg);border-bottom:1px solid var(--line);font:13px/1.6 var(--code)}
 .diffbody{max-height:450px;overflow:auto;font:13px/1.55 var(--code);tab-size:4}
@@ -231,6 +233,21 @@ const byKey=new Map(items.map(i=>[i.key,i]));
 const unitMap=new Map(units.map(u=>[u.id,u]));
 const sources=report.sourceDetails||{};
 const isNote=i=>i.source==="AI 说明";
+const effectiveBehavior=(i,f)=>{
+ const explicit=i.behaviorType;
+ if(["added","changed","removed"].includes(explicit))return explicit;
+ if(f?.kind==="新增")return "added";
+ if(f?.kind==="删除")return "removed";
+ if(["修改","重命名"].includes(f?.kind))return "changed";
+ if(i.before&&i.after)return "changed";
+ return i.after?"added":i.before?"removed":"changed";
+};
+const behaviorSummary=(i,f)=>{
+ const behavior=effectiveBehavior(i,f);
+ if(behavior==="added")return i.after?"新增行为　"+i.after:"新增行为";
+ if(behavior==="removed")return i.before?"移除行为　"+i.before:"移除行为";
+ return (i.before||"未记录改前行为")+" → "+(i.after||"未记录改后行为");
+};
 const statuses={failed:"失败",stale:"已过期",interrupted:"运行中或中断",missing:"未记录验证",pending:"待验证",skipped:"按策略跳过编译",registered:"前端回检已登记",passed:"命令通过"};
 const diagrams={flow:"流程图",state:"状态图",sequence:"时序图",class:"类图",er:"实体关系图"};
 function bucket(map,key,value){
@@ -246,7 +263,11 @@ function legacyReading(){
  }
  const sceneGroups=Array.from(scenes,([title,itemKeys])=>({title,itemKeys,primaryView:0,views:[{itemKeys,display:"steps",diagram:"flow"}]}));
  const ruleGroups=Array.from(rules.values(),g=>({label:g[0].label,unexplainedHighRisk:g[0].level===0,itemKeys:g.map(i=>i.key)}));
- const decisions=items.filter(i=>isNote(i)&&i.level===0&&i.question&&i.before&&i.after);
+ const decisions=items.filter(i=>{
+  if(!isNote(i)||i.level!==0||!i.question)return false;
+  const f=files[i.file],behavior=effectiveBehavior(i,f);
+  return behavior==="added"?!!i.after:behavior==="removed"?!!i.before:!!i.before&&!!i.after;
+ });
  return {sceneGroups,ruleGroups,fileGroups:[],coreFiles:files.map((_,i)=>i),
   highlights:decisions.slice(0,3).map(i=>({primaryKey:i.key,itemKeys:[i.key]})),remainingKeys:decisions.slice(3).map(i=>i.key),
   verification:{counts:{},gaps:[]},overview:{fileCount:files.length,breakdown:[],sceneCount:sceneGroups.length}};
@@ -286,7 +307,12 @@ const locationOf=i=>{
  const f=file(i),pos=position(i);
  return (f.repo||"")+" / "+(f.path||"")+" · "+pos;
 };
-const position=i=>i.line?(i.side==="old"?"旧":"新")+" L"+i.line:"文件级";
+const anchorOf=i=>i.anchor||i.resolvedAnchor||(i.line?{side:i.side||"new",startLine:i.line,endLine:i.line}:null);
+const position=i=>{
+ const a=anchorOf(i);if(!a)return "文件级";
+ const span=a.startLine===a.endLine?"L"+a.startLine:"L"+a.startLine+"-L"+a.endLine;
+ return (a.side==="old"?"旧":"新")+" "+span+(a.symbol?" · "+a.symbol:"");
+};
 const shortLocation=i=>file(i).path.split("/").pop()+" · "+position(i);
 
 const action=(name,title,fn,cls="",item)=>{
@@ -400,7 +426,7 @@ function renderOverview(){
  highlightItems.forEach((i,index)=>{
   const b=action("highlight","",()=>jump(i),"decision",i);
   add(b,"b",String(index+1).padStart(2,"0"));const text=add(b,"span");
-  add(text,"strong",i.question);add(text,"small",i.before+" → "+i.after);
+  add(text,"strong",i.question);add(text,"small",behaviorSummary(i,file(i)));
   add(b,"span","↗","arrow-mark");section.append(b);
  });
  const more=add(section,"div");more.id="more";more.hidden=true;
@@ -572,30 +598,95 @@ function renderGraph(){
   }
  });
 }
-function diff(parent,i,compact=false){
- const f=file(i),box=add(parent,"div","","diff");
+function inferAnchor(f,i){
+ const explicit=anchorOf(i);if(explicit)return explicit;
+ const side=i.side==="old"?0:1, line=i.line;
+ const rows=(f.hunks||[]).flatMap(h=>h).filter(r=>r&&r[side]);
+ const target=rows.findIndex(r=>r[side]===line);
+ if(target<0)return {side:i.side||"new",startLine:line,endLine:line,fallback:true};
+ const text=rows[target][2]||"";
+ if(/\b(?:if|else|case|when|switch|throw|raise|return|catch|except)\b/i.test(text)){
+  let balance=(text.match(/{/g)||[]).length-(text.match(/}/g)||[]).length,end=line;
+  if(balance>0)for(const row of rows.slice(target+1)){
+   end=row[side];balance+=(String(row[2]||"").match(/{/g)||[]).length-(String(row[2]||"").match(/}/g)||[]).length;
+   if(balance<=0)break;
+  }
+  return {side:i.side||"new",startLine:line,endLine:end,role:"branch",fallback:true};
+ }
+ if(/\b(?:public|protected|private|static|final|def|function|func)\b/.test(text)){
+  let signature=text,balance=(text.match(/{/g)||[]).length-(text.match(/}/g)||[]).length,end=line,next=target+1;
+  if(balance<=0&&!text.includes("{"))for(const row of rows.slice(target+1,target+9)){
+   const following=String(row[2]||"");
+   if((following.includes(";")&&!following.includes("{"))||
+      (/\b(?:public|protected|private|static|final|def|function|func)\b/.test(following)&&following.includes("(")&&!following.includes("{")))break;
+   signature+=" "+following;end=row[side];next++;
+   balance+=(following.match(/{/g)||[]).length-(following.match(/}/g)||[]).length;
+   if(balance>0)break;
+  }
+  if(balance>0)for(const row of rows.slice(next)){
+   end=row[side];const following=String(row[2]||"");
+   balance+=(following.match(/{/g)||[]).length-(following.match(/}/g)||[]).length;
+   if(balance<=0)break;
+  }
+  return {side:i.side||"new",startLine:line,endLine:end,role:"method",fallback:true};
+ }
+ return {side:i.side||"new",startLine:line,endLine:line,fallback:true};
+}
+function diff(parent,i,compact=false,radius=2,selectedAnchor=null){
+ const f=file(i),box=node("div","","diff");if(parent)parent.append(box);
  add(box,"div",[f.kind,f.oldPath?f.oldPath+" →":"",locationOf(i)].filter(Boolean).join(" · "),"path");
  if(f.reason)add(box,"div",f.reason,"warning");
- const content=add(box,"div","","diffbody");
- let focus;
- let hunks=Array.isArray(f.hunks)?f.hunks:[];
- let truncated=false;
- if(compact&&hunks.length){
-  const selected=hunks.find(h=>h.some(([old,next])=>(i.side==="old"?old:next)===i.line))||hunks[0];
-  const focusIndex=Math.max(0,selected.findIndex(([old,next])=>(i.side==="old"?old:next)===i.line));
-  truncated=hunks.length>1||selected.length>7;
-  hunks=[selected.slice(Math.max(0,focusIndex-3),focusIndex+4)];
+ const all=Array.isArray(f.hunks)?f.hunks:[];
+ const basePrimary=inferAnchor(f,i),primary=selectedAnchor||basePrimary;
+ const anchors=[basePrimary,...(i.relatedAnchors||[])].filter(Boolean);
+ if(compact&&anchors.length>1){
+  const tabs=add(box,"div","","row");
+  anchors.forEach((anchor,index)=>{
+   const roleLabels={branch:"分支",method:"方法",line:"范围"};
+   const descriptor=roleLabels[anchor.role]||anchor.role||anchor.match||anchor.symbol;
+   const label=index?"关联"+(descriptor?descriptor:"范围 "+index)+(anchor.match&&descriptor&&descriptor!==anchor.match?" · "+anchor.match:""):"主定位";
+   const b=button(label,()=>{const next=diff(null,i,true,radius,anchor);box.replaceWith(next)});
+   b.setAttribute("aria-pressed",String(anchor===primary));tabs.append(b);
+  });
  }
- if(compact&&truncated)add(box,"div","仅显示定位行附近的上下文。","warning");
+ const content=add(box,"div","","diffbody");
+ let hunks=all,focus;
+ let omitted=0;
+ if(compact&&all.length){
+  const side=primary?.side==="old"?0:1;
+  const selected=all.find(h=>h.some(r=>r&&r[side]&&(r[side]>=primary.startLine&&r[side]<=primary.endLine)))||all[0]||[];
+  const anchorRows=selected.map((r,index)=>r&&r[side]>=primary.startLine&&r[side]<=primary.endLine?index:-1).filter(index=>index>=0);
+  const first=anchorRows.length?anchorRows[0]:0,last=anchorRows.length?anchorRows[anchorRows.length-1]:0;
+  let begin=0,end=selected.length-1;
+  if(radius!==Infinity){
+   begin=Math.max(0,first-radius);end=Math.min(selected.length-1,last+radius);
+   if(radius===2&&end-begin+1>24){
+    const size=Math.min(24,selected.length),anchorSize=last-first+1;
+    if(anchorSize>=size){begin=Math.min(first,selected.length-size);end=begin+size-1}
+    else {const extra=size-anchorSize;begin=Math.max(0,first-Math.floor(extra/2));end=Math.min(selected.length-1,begin+size-1);if(end<last){end=last;begin=Math.max(0,end-size+1)}}
+   }
+  }
+  const selectedRows=selected.slice(begin,end+1);
+  omitted=selected.length-selectedRows.length;
+  hunks=[selectedRows];
+  if(omitted>0){
+   const more=button(radius===2?"展开更多上下文":"展开当前变更块",()=>{const next=diff(null,i,true,radius===2?12:Infinity,primary);box.replaceWith(next)},"link");
+   box.insertBefore(more,content);
+  }
+ }
+ if(compact&&omitted>0)add(box,"div","已省略 "+omitted+" 行上下文。","warning");
  for(const hunk of hunks){
+  if(!hunk.length)continue;
   const start=hunk[0];add(content,"div","@@ 旧 "+(start[0]||"—")+"　新 "+(start[1]||"—"),"hunk");
   for(const [old,next,text] of hunk){
    const row=add(content,"div","","code"+(!old?" add":!next?" remove":""));
    add(row,"span",old||"");add(row,"span",next||"");add(row,"span",!old?"+":!next?"−":" ");add(row,"div",text);
-   if(i.line&&(i.side==="old"?old:next)===i.line){row.classList.add("hit");focus=row;}
+   const number=primary?.side==="old"?old:next;
+   if(number&&primary&&number>=primary.startLine&&number<=primary.endLine){row.classList.add("hit");if(!focus||number===primary.startLine)focus=row;}
   }
  }
  if(focus)content.scrollTop=focus.getBoundingClientRect().top-content.getBoundingClientRect().top-66;
+ return box;
 }
 function feedback(box,i){
  const f=file(i),label=add(box,"label","复核意见"),input=add(label,"textarea");
@@ -655,7 +746,14 @@ function renderDetail(keepOpen=false){
  add(meta,"span",tier,"flag").dataset.level=urgent?"0":core.has(i.file)?"1":"2";
  add(meta,"small",[i.source,i.label].filter(Boolean).join(" · "));
  add(box,"h2",i.question||i.label);
- if(i.before||i.after){
+ const behavior=effectiveBehavior(i,f);
+ if(behavior==="added"){
+  if(i.context||i.before){
+   const background=add(box,"p",(i.context?"背景　":"原有缺口　")+(i.context||i.before),"muted");
+   const implementation=add(box,"div","","added-context");add(implementation,"b","新增行为");add(implementation,"span",i.after||"未记录");
+  }else add(box,"p","新增行为　"+(i.after||"未记录新增行为"));
+ }else if(behavior==="removed")add(box,"p","移除行为　"+(i.before||"未记录移除行为"));
+ else if(i.before||i.after){
   const pair=add(box,"div","","pair");
   for(const [k,label] of [["before","改前"],["after","改后"]]){
    const part=add(pair,"div");add(part,"b",label);add(part,"span",i[k]||"未记录");

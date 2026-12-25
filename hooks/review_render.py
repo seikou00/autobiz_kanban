@@ -8,6 +8,7 @@ from pathlib import Path
 import re
 
 from hooks.review_changes import analyzed_hunks
+from hooks.review_anchors import effective_behavior
 from hooks.review_logic import logic_view
 from hooks.review_projection import reading_view
 
@@ -74,7 +75,16 @@ def _view(report):
 
 
 def _location(f, item):
-    pos = f' · {"旧" if item.get("side") == "old" else "新"} L{int(item["line"])}' if item.get("line") else ""
+    anchor = item.get("anchor") or item.get("resolvedAnchor")
+    if anchor:
+        side = "旧" if anchor.get("side") == "old" else "新"
+        start, end = anchor.get("startLine"), anchor.get("endLine", anchor.get("startLine"))
+        span = f"L{int(start)}" if start == end else f"L{int(start)}-L{int(end)}"
+        pos = f" · {side} {span}"
+        if anchor.get("symbol"):
+            pos += " · " + _text(anchor["symbol"])
+    else:
+        pos = f' · {"旧" if item.get("side") == "old" else "新"} L{int(item["line"])}' if item.get("line") else ""
     name = (f["oldPath"] + " → " if f.get("oldPath") else "") + f["path"]
     reason = " · " + _text(f["reason"]) if f.get("reason") else ""
     return f'{_text(f.get("kind", "变更"))} · {_text(f.get("repo", ""))} / {_text(name)}{pos}{reason}'
@@ -107,12 +117,19 @@ def _overview_lines(report):
     return lines
 
 
-def _highlight_lines(reading, by_key):
+def _highlight_lines(report, reading, by_key):
     lines = ["", "## 先看重点", ""]
     for n, h in enumerate(reading["highlights"], 1):
         i = by_key[h["primaryKey"]]
+        behavior = effective_behavior(i, report["files"][i["file"]])
+        if behavior == "added":
+            summary = "新增行为　" + _short(i.get("after") or "未记录新增行为", 54)
+        elif behavior == "removed":
+            summary = "移除行为　" + _short(i.get("before") or "未记录移除行为", 54)
+        else:
+            summary = _short(i.get("before") or "未记录改前行为", 54) + " → " + _short(i.get("after") or "未记录改后行为", 54)
         lines += [f'{n}. **[{_short(i["question"])}](#review-{int(i["number"])})**  ',
-                  f'   {_short(i["before"], 54)} → {_short(i["after"], 54)}', ""]
+                  f'   {summary}', ""]
     if not reading["highlights"]:
         lines.append("暂无可提炼的业务决定。请按验证记录和实际差异检视。")
     if reading["remainingCount"]:
@@ -133,19 +150,46 @@ def _verification_lines(reading):
 
 
 def _decision_lines(report, item, *, elevated=False):
+    file = report["files"][item["file"]]
+    behavior = effective_behavior(item, file)
     before, after = item.get("before") or "未记录改前行为", item.get("after") or "未记录改后行为"
     priority = "优先核对 · " if elevated else ""
     question = _text(item.get("question") or item["label"])
-    lines = ["", f'{_anchor(item)}**{int(item["number"]):02d}　{priority}{question}**  ',
-             f'改前　{_text(before)} → **改后**　{_text(after)}  ']
+    lines = ["", f'{_anchor(item)}**{int(item["number"]):02d}　{priority}{question}**  ']
+    if behavior == "added":
+        if item.get("context") or item.get("before"):
+            lines.append(("背景　" if item.get("context") else "原有缺口　") +
+                         _text(item.get("context") or item.get("before")) + "  ")
+            lines.append("新增实现　" + _text(item.get("after") or "未记录新增行为") + "  ")
+        else:
+            lines.append("新增行为　" + _text(item.get("after") or "未记录新增行为") + "  ")
+    elif behavior == "removed":
+        lines.append("移除行为　" + _text(item.get("before") or "未记录移除行为") + "  ")
+    else:
+        lines.append(f'改前　{_text(before)} → **改后**　{_text(after)}  ')
     if item.get("impact"):
         lines.append("影响　" + _text(item["impact"]) + "  ")
-    lines.append(_location(report["files"][item["file"]], item))
+    lines.append(_location(file, item))
     extra = [f'- {label}　{_text(item[k])}' for k, label in
              (("trigger", "触发"), ("branch", "分支"), ("ref", "依据")) if item.get(k)]
     if item.get("from") and item.get("to"):
         extra.append("- 说明中的关系　" + _text(item["from"]) + " → " + _text(item["to"]) +
                      (" · " + _text(item["relation"]) if item.get("relation") else ""))
+    if anchor := (item.get("anchor") or item.get("resolvedAnchor")):
+        side_index = 0 if anchor.get("side") == "old" else 1
+        rows = [row for hunk in file.get("hunks", []) for row in hunk
+                if row and row[side_index] and anchor["startLine"] <= row[side_index] <= anchor["endLine"]]
+        if rows:
+            source_lines = [str(row[2]) for row in rows[:16]]
+            longest_fence = max((len(run) for text in source_lines for run in re.findall(r"`+", text)), default=2)
+            fence = "`" * max(3, longest_fence + 1)
+            snippet = ["代码上下文", fence + "text"]
+            for row, source in zip(rows[:16], source_lines):
+                snippet.append(f'{row[side_index]:>5} | {source}')
+            if len(rows) > 16:
+                snippet.append("…")
+            snippet.append(fence)
+            extra.extend(snippet)
     if extra:
         lines += _fold(_text(item["label"]) + " · 展开说明与依据", extra)
     return lines
@@ -319,7 +363,7 @@ def markdown(report):
     by_file, emitted = defaultdict(list), set()
     for i in report["items"]:
         by_file[i["file"]].append(i)
-    lines = [*_overview_lines(report), *_highlight_lines(reading, by_key), *_verification_lines(reading),
+    lines = [*_overview_lines(report), *_highlight_lines(report, reading, by_key), *_verification_lines(reading),
              *_rule_lines(report, by_key, emitted, True)]
     if reading["remainingKeys"]:
         links = [f'- [{_text(i["question"])}](#review-{int(i["number"])})'

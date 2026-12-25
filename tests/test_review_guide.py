@@ -9,6 +9,7 @@ from hooks import code_execution_guard, review_guide as guide, rollback_stage, r
 from hooks.stage_gate import validate_stage
 from hooks.review_render import markdown
 from hooks.review_changes import collect, MAX_ROWS, MAX_TOTAL
+from hooks.review_anchors import effective_behavior
 from hooks.runtime_artifact_guard import protected_path
 from tests import test_lite_workflow as lite, test_batch_fix_integration as standard
 
@@ -68,6 +69,96 @@ class ReviewGroupTest(unittest.TestCase):
         report.update(feature="alpha", phase="进行中", mode="standard", warnings=[], criteria=[], units=[], goal="")
         rendered = markdown(report)
         self.assertIn("List&lt;T&gt;", rendered)
+
+    def test_added_note_uses_one_sided_behavior_and_range_coverage(self):
+        file = dict(repo="R", path="Search.java", kind="新增", reason="", version="v", units=[], key="file",
+                    hunks=[[[0, 91, "public List<X> searchSqzt() {"],
+                            [0, 92, "  checkAccessible();"],
+                            [0, 93, "}"]]])
+        report = dict(files=[file], items=[], units=[], criteria=[], revision="r")
+        payload = {"revision": "r", "notes": [{
+            "repo": "R", "path": "Search.java", "version": "v", "side": "new", "line": 91,
+            "label": "访问范围", "question": "越权是否被拒绝？", "after": "新增范围校验",
+            "anchor": {"side": "new", "startLine": 91, "endLine": 92, "symbol": "searchSqzt",
+                       "match": "checkAccessible"},
+        }]}
+        cache = {}
+        guide._items(report, cache, payload)
+        item = report["items"][0]
+        self.assertEqual(effective_behavior(item, file), "added")
+        self.assertEqual((item["anchor"]["startLine"], item["anchor"]["endLine"]), (91, 92))
+        self.assertEqual(item.get("before", ""), "")
+
+    def test_legacy_note_key_ignores_inferred_behavior_and_anchor(self):
+        file = dict(repo="R", path="Search.java", kind="新增", reason="", version="v", units=[], key="file",
+                    hunks=[[[0, 91, "public List<X> searchSqzt() {"], [0, 92, "}"]]])
+        legacy = dict(repo="R", path="Search.java", version="v", side="new", line=91,
+                      label="访问范围", question="越权？", before="原有缺口", after="新增范围校验",
+                      diagram="flow", order=0, level=0)
+        report = dict(files=[file], items=[], units=[], criteria=[], revision="r")
+        cache = {"notes": {"file": [legacy]}}
+        guide._items(report, cache, None)
+        key = report["items"][0]["key"]
+        report["items"] = []
+        guide._items(report, cache, None)
+        self.assertEqual(key, report["items"][0]["key"])
+        self.assertNotIn("behaviorType", report["items"][0])
+        self.assertNotIn("anchor", report["items"][0])
+
+    def test_behavior_validation_and_related_anchor_pruning(self):
+        file = dict(repo="R", path="Access.java", kind="修改", reason="", version="v", units=[], key="file",
+                    hunks=[[[0, 10, "if (tenant) return deny();"], [0, 11, "checkAccessible();"],
+                            [0, 12, "return rows();"]]])
+        report = dict(files=[file], items=[], units=[], criteria=[], revision="r")
+        missing_before = {"revision": "r", "notes": [{
+            "repo": "R", "path": "Access.java", "version": "v", "side": "new", "line": 10,
+            "behaviorType": "changed", "label": "范围", "question": "越权？", "after": "拒绝",
+        }]}
+        with self.assertRaises(ValueError):
+            guide._items(report, {}, missing_before)
+        removed = {"revision": "r", "notes": [{
+            "repo": "R", "path": "Access.java", "version": "v", "side": "new", "line": 10,
+            "behaviorType": "removed", "label": "范围", "question": "越权？", "before": "允许",
+        }]}
+        cache = {}
+        guide._items(report, cache, removed)
+        self.assertEqual(effective_behavior(report["items"][0], file), "removed")
+        report["items"] = []
+        payload = {"revision": "r", "notes": [{
+            "repo": "R", "path": "Access.java", "version": "v", "side": "new", "line": 10,
+            "behaviorType": "changed", "label": "范围", "question": "越权？", "before": "允许", "after": "拒绝",
+            "anchor": {"side": "new", "startLine": 10, "endLine": 11},
+            "relatedAnchors": [{"side": "new", "startLine": 99, "endLine": 100},
+                               {"side": "new", "startLine": 11, "endLine": 12}],
+        }]}
+        guide._items(report, {}, payload)
+        self.assertEqual(len(report["items"][0]["relatedAnchors"]), 1)
+        self.assertEqual(report["items"][0]["relatedAnchors"][0]["startLine"], 11)
+
+    def test_added_markdown_uses_one_sided_labels(self):
+        report = dict(feature="new", phase="进行中", mode="standard", revision="r", scope="",
+                      files=[dict(repo="R", path="New.java", kind="新增", reason="", version="v", key="f", units=[],
+                                  hunks=[[[0, 10, "public void added() {"], [0, 11, "}"]]])],
+                      items=[dict(number=1, file=0, key="i", label="新行为", source="AI 说明", level=0,
+                                  question="新增行为是否满足约束？", behaviorType="added", after="新增实现",
+                                  line=10, side="new", diagram="flow", scene="新增", order=0)],
+                      units=[], warnings=[], criteria=[], goal="")
+        rendered = markdown(report)
+        self.assertIn("新增行为", rendered)
+        self.assertNotIn("改前", rendered)
+        self.assertNotIn("改后", rendered)
+
+    def test_markdown_context_snippet_uses_dynamic_fence(self):
+        report = dict(feature="fence", phase="进行中", mode="standard", revision="r", scope="",
+                      files=[dict(repo="R", path="New.java", kind="修改", reason="", version="v", key="f", units=[],
+                                  hunks=[[[0, 10, "``` inside"], [0, 11, "return value;"]]])],
+                      items=[dict(number=1, file=0, key="i", label="行为", source="AI 说明", level=0,
+                                  question="代码块是否安全？", before="旧", after="新", trigger="触发",
+                                  line=10, side="new", diagram="flow", scene="场景", order=0,
+                                  anchor={"side": "new", "startLine": 10, "endLine": 10})],
+                      units=[], warnings=[], criteria=[], goal="")
+        rendered = markdown(report)
+        self.assertIn("````text", rendered)
 
 
 def page(base):

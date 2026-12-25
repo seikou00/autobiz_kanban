@@ -14,7 +14,9 @@
 python -X utf8 "${pluginPath}/hooks/review_guide.py" refresh --compact
 ```
 
-只使用当前对话负责的文件，行号必须位于返回的 `changedLines.new` 或 `changedLines.old` 闭区间。删除行使用 old。一个业务决定选一个主定位，写清旧行为、新行为和具体后果，提出一个需要人工判断的问题。涉及多条关键分支时再补定位。以 UTF-8 JSON 通过标准输入一次提交，替换列出文件的整组说明。同一文件的有效说明一起传入，其余文件保持不变。
+需要候选范围时可显式追加 --anchors，默认 compact 输出保持原有定位字段。
+
+只使用当前对话负责的文件。旧格式的 `side`、`line` 继续有效，范围说明可增加 `behaviorType`、`context`、`anchor` 和 `relatedAnchors`。`anchor` 使用 `side`、`startLine`、`endLine`，可附 `symbol`、`role`、`match`。主范围至少覆盖一条变更行，`match` 应落在该范围内。一个问题选一个能证明判断、异常或副作用的主范围，方法签名只有在问题关于入口或签名时使用。以 UTF-8 JSON 通过标准输入一次提交，替换列出文件的整组说明。
 
 ```bash
 python -X utf8 "${pluginPath}/hooks/review_guide.py" refresh --notes --compact
@@ -23,18 +25,16 @@ python -X utf8 "${pluginPath}/hooks/review_guide.py" refresh --notes --compact
 示例中的版本、文件、行号和业务事实均需替换为本次真实数据。
 
 ```json
-{"revision":"<当前 revision>","notes":[{
-  "repo":"R01","path":"src/OrderService.java","version":"<当前 version>",
-  "side":"new","line":42,"level":0,"label":"重复提交",
-  "before":"每次请求都创建订单","after":"按请求编号复用已有订单",
-  "question":"并发请求能否绕过去重，产生两张订单？",
-  "scene":"提交订单","from":"按编号查询","to":"返回原订单","branch":"已有记录","order":1
-}]}
+{"revision":"<revision>","notes":[{"repo":"R01","path":"src/OrderService.java","version":"<version>",
+  "behaviorType":"added","context":"原接口没有幂等处理","after":"按请求编号复用已有订单",
+  "question":"并发请求能否绕过去重？","side":"new","line":42,
+  "anchor":{"side":"new","startLine":42,"endLine":51,"symbol":"findOrCreate","role":"branch","match":"requestId"}}]}
 ```
 
 ## 取舍与证据
 
 - `level=0` 为需要优先确认的决定，如放行条件、损失风险、兼容性取舍。每个 Feature 通常 0～3 个独立决定，真实高风险如实保留。
+- `behaviorType=added` 只写 `after`，旧 `before` 在新增文件中按背景显示。`changed` 写 `before` 和 `after`，`removed` 只写 `before`。省略类型时，新增文件按 added，删除文件按 removed，修改或重命名按 changed。
 - `level=1` 为关键实现，如入口、异常返回和状态变化，默认使用此级。 `level=2` 为必要的配套说明。可选的 trigger、impact、relation 只补充新信息。ref 只填已经核实的验收原文、所属任务标题或引用，无把握则省略。
 - `scene` 按用户操作命名，复用返回的 scenes。跨组件、跨 TASK 复用完全相同的节点名。分支使用相同 from，分别填写 branch 和 to。只记录有依据的边。未知关系省略 from、to，使用 flow 和 order 表示阅读顺序。
 - flow 用于分支，sequence 用于交互，state 用于状态迁移，class 只允许真实类型名称，禁止用「校验信息」「接受提交」等动作充当类名。er 需核实实体关系和 cardinality，允许 `||--||`、`||--o{`、`||--|{`、`||--o|`、`}o--o{`。

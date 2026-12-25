@@ -17,17 +17,19 @@ from hooks import lite_delivery as lite
 from hooks.code_dialogue_ownership import active_batch_fix, read_batch_fix, read_code_dialogues
 from hooks.evidence_kernel import FileLock, _atomic_write_bytes
 from hooks.json_writer_common import read_object_stdin, resolve_feature, resolve_workspace
-from hooks.review_changes import analysis_for, clean, digest, rule_hits
+from hooks.review_changes import analysis_for, anchor_candidates_for, clean, digest, rule_hits
+from hooks.review_anchors import (BEHAVIOR_TYPES, _anchor_index, covered_locations, effective_behavior,
+                                  infer_anchor_range, normalize_anchor, validate_anchor)
 from hooks.review_logic import changed_ranges, guidance, logic_view
 from hooks.review_projection import reading_view
 from hooks.review_render import html_page, markdown, TYPES
 from hooks.review_sources import lite_view, standard_view
 
 DIRECTORY = "review-guide"
-NOTE_KEYS = ("label", "question", "before", "after", "trigger", "impact", "ref", "scene", "branch",
-             "from", "to", "relation")
+NOTE_KEYS = ("label", "question", "before", "after", "context", "trigger", "impact", "ref", "scene", "branch",
+             "from", "to", "relation", "behaviorType", "anchor", "relatedAnchors")
 GROUP_KEYS = ("scene", "diagram", "label", "question", "branch", "source", "level", "from", "to", "relation",
-              "before", "after", "trigger", "impact", "ref")
+              "before", "after", "context", "behaviorType", "anchor", "relatedAnchors", "trigger", "impact", "ref")
 LOCATOR_KEYS = ("repo", "path", "version")
 FOCUS_KEYS = ("level", "label", "question", "line", "side")
 FILE_KEYS = LOCATOR_KEYS + FOCUS_KEYS + ("units", "kind", "reason", "oldPath", "stale", "key", "fixChange")
@@ -35,19 +37,55 @@ UNIT_KEYS = ("id", "title", "status", "refs", "checks", "repo", "head", "evidenc
              "review", "receipt", "fix", "tests", "run", "supporting")
 
 
+def _hunk_rows(row):
+    return [part for hunk in row.get("hunks", []) for part in hunk if part]
+
+
 def _note(raw, row, report):
     if raw.get("version") != row["version"]:
         raise ValueError("说明对应的版本已变化，请 refresh 后重新定位")
-    side = raw.get("side", "new")
-    line = raw.get("line")
-    if side not in ("old", "new") or type(line) is not int or line < 1:
+    info = analysis_for(row)
+    raw_anchor = raw.get("anchor")
+    fallback_side = raw.get("side", "new")
+    fallback_line = raw.get("line")
+    if raw_anchor is None and (fallback_side not in ("old", "new") or type(fallback_line) is not int):
         raise ValueError("需要 old/new 和有效的变更行")
-    if (side, line) not in analysis_for(row).locations:
+    primary = normalize_anchor(raw_anchor, side=fallback_side, line=fallback_line)
+    primary = validate_anchor(primary, info.locations, _hunk_rows(row))
+    side = raw.get("side", primary["side"])
+    line = raw.get("line", primary["startLine"])
+    if side != primary["side"] or type(line) is not int or line < 1:
+        raise ValueError("主定位的 side/line 与 anchor 不一致")
+    if (side, line) not in info.locations and (side, line) not in covered_locations({"anchor": primary}, info):
         raise ValueError("说明必须定位到当前差异中的增删行")
+    optional = {"context", "behaviorType", "anchor", "relatedAnchors"}
     note = {k: clean(raw.get(k, ""), 80 if k in ("scene", "from", "to", "label", "relation") else 280)
-            for k in NOTE_KEYS}
-    if not all(note[k] for k in ("label", "question", "before", "after")):
-        raise ValueError("需要标题、问题、旧行为与新行为")
+            for k in NOTE_KEYS
+            if k not in optional or (k in raw and k not in {"anchor", "relatedAnchors"})}
+    explicit_behavior = raw.get("behaviorType")
+    if explicit_behavior is not None and explicit_behavior not in BEHAVIOR_TYPES:
+        raise ValueError("behaviorType 只能是 added、changed 或 removed")
+    if explicit_behavior:
+        note["behaviorType"] = explicit_behavior
+    behavior = effective_behavior(note, row)
+    if not note["label"] or not note["question"]:
+        raise ValueError("需要标题和问题")
+    if behavior == "added" and not note["after"]:
+        raise ValueError("added 说明需要改后行为")
+    if behavior == "changed" and not all(note[k] for k in ("before", "after")):
+        raise ValueError("changed 说明需要旧行为与新行为")
+    if behavior == "removed" and not note["before"]:
+        raise ValueError("removed 说明需要改前行为")
+    if raw_anchor is not None:
+        note["anchor"] = primary
+    if "relatedAnchors" in raw:
+        related = []
+        for raw_related in raw.get("relatedAnchors") or []:
+            try:
+                related.append(validate_anchor(raw_related, info.locations, _hunk_rows(row)))
+            except ValueError:
+                continue
+        note["relatedAnchors"] = related
     if note["ref"]:
         refs = report["criteria"] + [ref for u in report["units"] if u["id"] in row["units"]
                                      for ref in [u["title"], *u["refs"]]]
@@ -72,7 +110,10 @@ def _note(raw, row, report):
 def _rule_coverage(row, notes):
     if not notes:
         return [row, *row.get("additional", [])]
-    covered = {(note["side"], note["line"]) for note in notes}
+    covered = set()
+    info = analysis_for(row)
+    for note in notes:
+        covered.update(covered_locations(note, info))
     return [hit for hit in rule_hits(analysis_for(row), covered) if hit["level"] == 0]
 
 
@@ -99,7 +140,25 @@ def _items(report, cache, payload, allowed=None):
     items = []
     for idx, row in enumerate(files):
         info = analysis_for(row)
-        notes = [n for n in saved.get(row["key"], []) if (n["side"], n["line"]) in info.locations]
+        notes = []
+        for original in saved.get(row["key"], []):
+            note = dict(original)
+            try:
+                primary = normalize_anchor(note.get("anchor"), side=note.get("side"), line=note.get("line"))
+                primary = validate_anchor(primary, info.locations, _hunk_rows(row))
+            except (TypeError, ValueError):
+                continue
+            if "anchor" in note:
+                note["anchor"] = primary
+            if "relatedAnchors" in note:
+                related = []
+                for related_raw in note.get("relatedAnchors") or []:
+                    try:
+                        related.append(validate_anchor(related_raw, info.locations, _hunk_rows(row)))
+                    except ValueError:
+                        continue
+                note["relatedAnchors"] = related
+            notes.append(note)
         if notes:
             items.extend(dict(note, file=idx, source="AI 说明") for note in notes)
         for focus in _rule_coverage(row, notes):
@@ -116,6 +175,16 @@ def _items(report, cache, payload, allowed=None):
     for i, item in enumerate(items, 1):
         item["key"] = digest([files[item["file"]]["key"], {k: v for k, v in item.items() if k not in ("file", "order")}])
         item["number"] = i
+    for item in items:
+        if "anchor" not in item:
+            source = files[item["file"]]
+            info = analysis_for(source)
+            if info.anchor_index is None:
+                info.anchor_index = _anchor_index(source)
+            inferred = infer_anchor_range(source, item.get("line", 0), item.get("side", "new"),
+                                         indexed=info.anchor_index)
+            if inferred:
+                item["resolvedAnchor"] = inferred
     report["items"] = items
     report["groups"] = _groups(report)
     report.update(logic_view(report))
@@ -149,6 +218,11 @@ def _groups(report):
             "line": item.get("line", 0), "side": item.get("side", "new"),
             "units": file.get("units", []),
         }
+        anchor = item.get("anchor") or item.get("resolvedAnchor")
+        if anchor:
+            location.update(startLine=anchor["startLine"], endLine=anchor["endLine"])
+            if anchor.get("symbol"):
+                location["symbol"] = anchor["symbol"]
         identity = (key, item["file"], location["side"], location["line"])
         if identity not in seen_locations:
             seen_locations.add(identity)
@@ -286,7 +360,7 @@ def _fields(value, keys):
     return {key: value[key] for key in keys if key in value}
 
 
-def _cli_result(report, directory, compact=False, targets=(), payload=None):
+def _cli_result(report, directory, compact=False, targets=(), payload=None, anchors=False):
     result = dict(ok=True, path=str(directory / "index.html"), phase=report["phase"], revision=report["revision"])
     if compact and payload is not None:
         result["accepted"] = len(payload["notes"])
@@ -308,6 +382,12 @@ def _cli_result(report, directory, compact=False, targets=(), payload=None):
         if not compact and "additional" in f:
             row["additional"] = [_fields(hit, FOCUS_KEYS) for hit in f["additional"]]
         row["changedLines"] = changed_ranges(f)
+        if compact and anchors:
+            row["anchorCandidates"] = [
+                {key: value for key, value in candidate.items()
+                 if key in ("side", "startLine", "endLine", "symbol", "role")}
+                for candidate in anchor_candidates_for(f, 24)
+            ]
         result["files"].append(row)
     return result
 
@@ -317,6 +397,7 @@ def main(argv=None):
     parser.add_argument("action", choices=("refresh", "rebuild"))
     parser.add_argument("--notes", action="store_true", help="从 stdin 读取绑定当前差异的 JSON 说明")
     parser.add_argument("--compact", action="store_true", help="仅返回说明定位或提交回执")
+    parser.add_argument("--anchors", action="store_true", help="精简定位中附带有限的锚点候选元数据")
     parser.add_argument("--target", action="append", default=[], help="精简定位只返回相对路径或 仓库:相对路径，可重复")
     parser.add_argument("--workspace")
     parser.add_argument("--feature")
@@ -328,7 +409,7 @@ def main(argv=None):
         payload = read_object_stdin() if args.notes else None
         report = refresh(workspace, feature, payload, rebuild=args.action == "rebuild")
         directory = lite.feature_base(workspace, feature) / DIRECTORY
-        result = _cli_result(report, directory, args.compact, args.target, payload)
+        result = _cli_result(report, directory, args.compact, args.target, payload, args.anchors)
     except Exception as exc:
         result = {"ok": False, "error": clean(exc)}
     print(json.dumps(result, ensure_ascii=not args.compact, separators=(",", ":")))
