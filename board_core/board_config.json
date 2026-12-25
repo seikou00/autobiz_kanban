@@ -182,7 +182,7 @@
                 },
                 {
                   "id": "code_review_report",
-                  "label": "代码检视报告",
+                  "label": "代码检视指引",
                   "artifactType": "file",
                   "path": "review-guide/index.html",
                   "required": false
