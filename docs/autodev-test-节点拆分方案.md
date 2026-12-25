@@ -1,8 +1,10 @@
 # autodev-test 测试阶段拆分独立节点方案（设计稿 v2）
 
-> **2026-12-24 变更（插件 1.5.2）**：新增「自定义」工作流模板（`workflow.templates.custom`）。
+> **2026-12-24 变更（插件 1.5.2）**：新增「自定义」工作流模板（源项目为 `workflow.templates.custom`）。
 > 创建特性时可直接逐节点勾选本轮跑哪些节点 —— 锁死的是主干 + `test.prepare` / `dev.test`，
 > `test.e2e` / `test.review` / `test.runtime` 默认不勾、可勾。
+> **本项目的落地口径**：该模板注册为 `workflow.templates.custom-v1`（独立 id）——
+> 本项目的 `custom` 已被 feature-fix 的旧模板语义占用，不能复用；必选集与源项目一致。
 > **口径与「准备阶段选节点」的关系**：自定义模板下节点集合在创建那一刻定死，
 > `testselection._apply_workflow_scope` 据此把「没进流程的节点」落成**显式跳过**
 > （原因：本轮流程未包含该节点）→ 门禁豁免它负责的证据类别、报告 0.7 呈现为「跳过」、

@@ -371,13 +371,13 @@ def main() -> None:
     parser.add_argument(
         "--workflow-template",
         default=BASE_WORKFLOW_TEMPLATE,
-        help="Workflow template for createFeature: standard or lite-v1",
+        help="Workflow template for createFeature: standard, custom-v1 or lite-v1",
     )
     parser.add_argument(
         "--workflow-nodes",
         default=None,
         type=_parse_workflow_nodes,
-        help="标准版勾选的节点 ID JSON 数组，省略使用默认值，[] 取消全部可选项，必选节点始终保留",
+        help="自定义模板勾选的节点 ID JSON 数组，省略使用默认值（仅主干 + test.prepare + dev.test），[] 只保留必选节点",
     )
     parser.add_argument(
         "--selected-deployUnit",

@@ -82,6 +82,7 @@ python -X utf8 "${pluginPath}/hooks/resolve_next_skill.py" --json
 ```
 
 - `workflowTemplate` 为 `lite-v1` 时，以 `nextAction.slashSkill` 为准。完成归档后只汇报状态。若提示归档待完成，调用 `/autoops-archive` 按原迭代继续移动产物。
+- `workflowTemplate` 为 `custom-v1`（「自定义」）时，节点集合在创建特性那一刻已定死（主干 + `test.prepare` / `dev.test` 必选，Test 阶段的端到端验证 / 代码检视 / 定向测试按勾选结果）：没进流程的 Test 节点本轮不做，不要追问、也不要索取它们的总结与证据。
 - 其他模板的 `currentNodeId` 所属 group 为 `Biz` 时，进入 `/autobiz`。
 - `currentNodeId` 所属 group 为 `Dev`，或 `checkpoint` 为 `prd_done` 且脚本返回 Dev profile 选择时，进入 `/autodev`。
 - `currentNodeId` 所属 group 为 `Test`，或 `checkpoint` 为 `code_done` 时，进入脚本给出的 Test 节点技能：节点内用 `nextAction.slashSkill`，节点完成态用 `recommendedNextSkill`（起点 `code_done` → `/autodev-test-prepare`，随后依次为 `/autodev-test-runtime`、`/autodev-test-e2e`（可选）、`/autodev-test-review`（可选）、`/autodev-test-verify`）；不要进入旧总控 `/autodev-test`。  

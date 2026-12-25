@@ -15,6 +15,7 @@ from contextlib import ExitStack, contextmanager
 from pathlib import Path
 
 from board_core import state_store
+from board_core.workflow_compiler import workflow_template_uses_main_chain
 from hooks import batch_fix as fix, feature_fix_lite as lite_fix, lite_delivery as lite
 from hooks.code_dialogue_ownership import (
     batch_fix_binding, batch_fix_dir, code_dialogue_ledger, fix_status_view, fix_task_binding, require_batch_fix_owner,
@@ -94,7 +95,7 @@ def _contract_paths(base: Path, template: str) -> set[str]:
 
 def _watched_paths(base: Path, template: str) -> set[str]:
     paths = _contract_paths(base, template) | set(fix.STALE_REPORTS) | {"CICD_CHECKLIST.md", "PR_BODY.md"}
-    if template == "standard":
+    if workflow_template_uses_main_chain(template):
         paths |= fix._artifact_paths(base) | {"UI_CONTEXT.json", "IMPLEMENTATION_SCOPE.json", "source-context.json"}
         paths.update(path.relative_to(base).as_posix() for parent in ("sources", ".frontend")
                      for path in (base / parent).rglob("*") if path.is_file() or path.is_symlink())
@@ -195,7 +196,7 @@ def select(workspace: Path, feature: str, targets: list[str], lite_repos: list[s
     base = fix.feature_dir(workspace, feature)
     record = _record(workspace, feature)
     template = record.get("workflowTemplate", "standard")
-    if targets and template == "standard":
+    if targets and workflow_template_uses_main_chain(template):
         fix._checkpoint(workspace, feature)
         batches, tasks, repos = _select_standard(workspace, feature, targets)
         lite_state = None

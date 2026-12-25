@@ -7,6 +7,7 @@ import subprocess
 from pathlib import Path
 
 from board_core.state_store import load_state_json_records_result
+from board_core.workflow_compiler import workflow_template_uses_main_chain
 from hooks import batch_fix as fix
 from hooks.code_dialogue_ownership import read_code_dialogues
 from hooks.evidence_store import read_records, stream_path
@@ -67,7 +68,10 @@ def _standard(base: Path, record: dict) -> tuple[list[dict], dict, list[str]]:
     records = {row["evidenceId"]: row for row in read_records(stream_path(base))}
     rows, diagnostics = [], []
     parallel = any(batch.get("mergeCommitSha") for batch in bundle.batches.values())
-    supported = record.get("workflowTemplate", "standard") == "standard" and record["checkpoint"] in fix.CHECKPOINTS
+    supported = (
+        workflow_template_uses_main_chain(record.get("workflowTemplate", "standard"))
+        and record["checkpoint"] in fix.CHECKPOINTS
+    )
     delivery_error = None
     if parallel:
         delivery_error = "batch_fix_unsupported_delivery:parallel_worktree"
@@ -281,7 +285,7 @@ def locate(workspace: Path, feature: str | None, *, query: str, files: list[str]
         artifact_links = [{"path": doc["path"], "anchor": doc["anchor"], "line": doc["line"]}
                           for doc in docs if (target_refs.intersection(doc["refs"]) or doc["path"] in target_specs
                                              or doc.get("capability") in capability_names)]
-        linked_paths = {"PRD.md", "proposal.md", "design.md", "plan.json", "PLAN.md"} if template == "standard" else {
+        linked_paths = {"PRD.md", "proposal.md", "design.md", "plan.json", "PLAN.md"} if workflow_template_uses_main_chain(template) else {
             "LITE_SPEC.md", "DELIVERY_SUMMARY.md"}
         linked_paths.update(path for row in targets for path in row.get("planPaths", ()))
         artifact_links.extend({"path": name} for name in sorted(linked_paths)

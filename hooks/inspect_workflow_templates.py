@@ -122,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--template",
         default=None,
-        help="closure 模式下并集该模板的 requiredNodes（如 custom 必含 dev.code/ops.archive），保证预览与创建一致",
+        help="closure 模式下并集该模板的 requiredNodes（如 custom-v1 必含主干 + test.prepare + dev.test），保证预览与创建一致",
     )
     args = parser.parse_args(argv)
 

@@ -19,6 +19,7 @@ from board_core.contracts import (
 from board_core.workflow_compiler import (
     BASE_WORKFLOW_PROFILE,
     BASE_WORKFLOW_TEMPLATE,
+    CUSTOM_WORKFLOW_TEMPLATE,
     LITE_WORKFLOW_TEMPLATE,
     WorkflowCompileError,
     normalize_workflow_decisions,
@@ -505,7 +506,10 @@ def render_state_md(records: StateRecords, *, workspace: Path | None = None) -> 
         if record.get("updated_at") and record["updated_at"] != EMPTY_CELL
     ]
     last_updated = max(updated_values) if updated_values else EMPTY_CELL
-    show_template = any(record["workflowTemplate"] == LITE_WORKFLOW_TEMPLATE for record in normalized.values())
+    show_template = any(
+        record["workflowTemplate"] in {LITE_WORKFLOW_TEMPLATE, CUSTOM_WORKFLOW_TEMPLATE}
+        for record in normalized.values()
+    )
     lines = [
         "# 工程状态",
         "",

@@ -153,6 +153,70 @@ try:
     check("行里有节点标签",
           [r.get("label") for r in rows] == ["测试准备", "端到端验证", "代码检视", "定向测试", "测试验收与收口"],
           str([r.get("label") for r in rows]))
+
+    step("9) 「自定义」卡（custom-v1）：按必选集建特性")
+    custom_feature = "F-CUSTOM"
+    custom_dir = PROJECT / ".autobizdevops" / "features" / custom_feature
+    code, out = run(["hooks/init_workspace.py", "--mode", "createFeature",
+                     "--workspace", str(WORK), "--project", "P1", "--feature", custom_feature,
+                     "--workflow-template", "custom-v1"])
+    check("createFeature(custom-v1)", code == 0, out[-600:])
+    data = json.loads(state.read_text(encoding="utf-8"))
+    custom_record = data["features"][custom_feature] if "features" in data else data[custom_feature]
+    check("模板记为 custom-v1", custom_record.get("workflowTemplate") == "custom-v1",
+          str(custom_record.get("workflowTemplate")))
+    expected_required = ["biz.prd", "dev.specs", "dev.design", "dev.plan", "dev.code",
+                         "test.prepare", "dev.test", "ops.cicd", "ops.archive"]
+    check("节点集合 = 主干 + test.prepare + dev.test",
+          list(custom_record.get("workflowNodes") or []) == expected_required,
+          str(custom_record.get("workflowNodes")))
+
+    step("10) 自定义卡：看板只暴露必选节点")
+    from board_core.workflow_compiler import load_record_effective_board_config
+    effective = load_record_effective_board_config(
+        ROOT / "board_core" / "board_config.json", repo_root=ROOT, workspace=PROJECT,
+        record=custom_record,
+    )
+    node_ids = [node["id"] for node in effective["workflow"]["nodes"]]
+    check("看板上没有未勾选的三个 Test 节点",
+          node_ids == expected_required, str(node_ids))
+
+    step("11) 自定义卡：没进流程的 Test 节点按「这轮不做」处理")
+    from board_core.review import testselection
+    selection = testselection.read(str(custom_dir))
+    check("test.e2e 状态为 skipped",
+          testselection.node_state(selection, "test.e2e") == "skipped",
+          testselection.node_state(selection, "test.e2e"))
+    check("跳过原因写明本轮流程未包含",
+          "本轮流程未包含" in testselection.node_skip_reason(selection, "test.e2e"),
+          testselection.node_skip_reason(selection, "test.e2e"))
+    check("门禁豁免端到端相关证据类别",
+          testselection.allows_skip(selection, "e2eTest")
+          and testselection.allows_skip(selection, "browserTest")
+          and testselection.allows_skip(selection, "abCompare"),
+          str([testselection.allows_skip(selection, key)
+               for key in ("e2eTest", "browserTest", "abCompare")]))
+    custom_rows = dict((row["id"], row) for row in testnodes.node_rows(str(custom_dir), []))
+    check("报告 0.7 里 test.e2e 是「跳过」",
+          custom_rows["test.e2e"]["decision"] == "跳过", str(custom_rows["test.e2e"]))
+
+    step("12) 自定义卡：准备阶段不再追问 Test 节点选择")
+    from hooks import prepare_test
+    gaps = prepare_test.collect_gaps({}, {}, {}, [], selection=selection, feature_dir=custom_dir)
+    check("不再追问 test-nodes", "test-nodes" not in [gap.get("id") for gap in gaps],
+          str([gap.get("id") for gap in gaps]))
+
+    step("13) 自定义卡：勾选可选节点后进入流程")
+    code, out = run(["hooks/init_workspace.py", "--mode", "createFeature",
+                     "--workspace", str(WORK), "--project", "P1", "--feature", "F-CUSTOM-PICK",
+                     "--workflow-template", "custom-v1",
+                     "--workflow-nodes", '["test.e2e"]'])
+    check("createFeature(custom-v1 + 勾选 test.e2e)", code == 0, out[-600:])
+    data = json.loads(state.read_text(encoding="utf-8"))
+    pick_record = data["features"]["F-CUSTOM-PICK"] if "features" in data else data["F-CUSTOM-PICK"]
+    check("勾选的节点进了流程",
+          "test.e2e" in (pick_record.get("workflowNodes") or []),
+          str(pick_record.get("workflowNodes")))
 finally:
     print("\n=== 结果")
     if failures:

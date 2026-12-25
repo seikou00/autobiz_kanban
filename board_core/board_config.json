@@ -84,6 +84,22 @@
         "description": "完整主干流程（Biz→Dev→Ops）。",
         "optionalNodes": []
       },
+      "custom-v1": {
+        "kind": "custom",
+        "label": "自定义",
+        "description": "自选节点：主干流程固定，Test 阶段可按需勾选端到端验证 / 代码检视 / 定向测试（默认不勾）；未勾选的节点不进入本轮流程，也不要求对应证据。",
+        "requiredNodes": [
+          "biz.prd",
+          "dev.specs",
+          "dev.design",
+          "dev.plan",
+          "dev.code",
+          "test.prepare",
+          "dev.test",
+          "ops.cicd",
+          "ops.archive"
+        ]
+      },
       "lite-v1": {
         "kind": "fixed",
         "label": "轻量版 · 4 节点",

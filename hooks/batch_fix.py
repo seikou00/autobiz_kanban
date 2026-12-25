@@ -23,6 +23,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from board_core.state_store import load_state_json_records_result
+from board_core.workflow_compiler import workflow_template_uses_main_chain
 from hooks.code_dialogue_ownership import (
     BASELINE_METADATA, BASELINE_PATH_LISTS, BASELINE_VERSION,
     active_batch_fix, batch_fix_artifacts, batch_fix_binding, batch_fix_dir, batch_fix_root, batch_fix_status,
@@ -119,7 +120,7 @@ def _checkpoint(workspace: Path, feature: str) -> str:
         raise BatchFixError("batch_fix_unsupported_checkpoint",
                             checkpoint=raw.get("checkpoint") if isinstance(raw, dict) else raw)
     checkpoint = record.get("checkpoint")
-    if checkpoint not in CHECKPOINTS or record.get("workflowTemplate", "standard") != "standard":
+    if checkpoint not in CHECKPOINTS or not workflow_template_uses_main_chain(record.get("workflowTemplate", "standard")):
         raise BatchFixError("batch_fix_unsupported_checkpoint", checkpoint=checkpoint)
     return checkpoint
 

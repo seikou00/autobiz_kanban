@@ -1,7 +1,7 @@
 {
   "name": "AutobizDevOps_Plugin_Kanban_fullstack",
-  "version": "1.2.0",
-  "description": "面向通用前后端应用架构，构建覆盖 Biz、Dev、Test、Ops 四阶段的 AI Coding 交付接管机制，通过阶段化流程、技能化执行和证据化校验，将 AI 代码生成能力转化为可管控、可验证、可持续优化的稳定交付能力。",
+  "version": "1.3.0",
+  "description": "面向通用前后端应用架构，构建覆盖 Biz、Dev、Test、Ops 四阶段的 AI Coding 交付接管机制，通过阶段化流程、技能化执行和证据化校验，将 AI 代码生成能力转化为可管控、可验证、可持续优化的稳定交付能力。提供标准版、轻量版与「自定义」三张工作流模板：自定义模板可逐节点勾选本轮跑哪些 Test 节点。",
   "author": {
     "name": "CmbCowork Team",
     "email": "cowork@example.com"
