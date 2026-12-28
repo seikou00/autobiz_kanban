@@ -1,0 +1,332 @@
+<?xml version="1.0" encoding="UTF-8" standalone="no"?>
+<!--
+  ============================================================================
+  文件：cmbcodestyle.eclipse.xml
+  用途：Spotless (spotless-maven-plugin) 调用 Eclipse JDT 引擎时使用的格式化规则
+  来源：由 IntelliJ IDEA 的 cmbcodestyle.xml (code_scheme) 手工映射而来
+  引擎：Eclipse JDT Core 的 CodeFormatter，profile kind 必须是 CodeFormatterProfile
+  注意：本文件与 IDEA 的 cmbcodestyle.xml 不是同一种格式，不能互换使用
+        IDEA 用 <option name="XXX" value="Y"/>
+        本文件用 <setting id="org.eclipse.jdt.core.formatter.XXX" value="Y"/>
+  ============================================================================
+-->
+<profiles version="20">
+<profile kind="CodeFormatterProfile" name="cmbcodestyle" version="20">
+
+<!--
+  =========================== 一、行宽 ===========================
+  对应 IDEA：RIGHT_MARGIN = 150
+-->
+
+<!-- 一行代码的最大列数，超出则按“换行策略”折行。IDEA RIGHT_MARGIN=150 -->
+<setting id="org.eclipse.jdt.core.formatter.lineSplit" value="150"/>
+
+<!-- 注释（Javadoc / 块注释）每行的最大列数。与代码行宽独立配置 -->
+<setting id="org.eclipse.jdt.core.formatter.comment.line_length" value="150"/>
+
+<!--
+  是否把已经被手工折行的代码重新合并回长行。
+  false = 尊重开发者已经折好的换行，不主动合并。
+  实测必须为 false：设 true 会把已折的参数合并回一行再重新折，产生大量无意义 diff
+-->
+<setting id="org.eclipse.jdt.core.formatter.join_wrapped_lines" value="false"/>
+
+
+<!--
+  =========================== 二、缩进 ===========================
+  对应 IDEA 默认：INDENT_SIZE=4，续行 2 级（8 空格）
+-->
+
+<!-- 缩进用空格还是制表符。space = 空格（推荐，避免不同编辑器 tab 宽度不一致） -->
+<setting id="org.eclipse.jdt.core.formatter.tabulation.char" value="space"/>
+
+<!-- 一个制表位等于几个空格。设 4 即一级缩进 4 个空格 -->
+<setting id="org.eclipse.jdt.core.formatter.tabulation.size" value="4"/>
+
+<!-- 代码块内部的缩进宽度（每进入一层 { } 增加多少空格） -->
+<setting id="org.eclipse.jdt.core.formatter.indentation.size" value="4"/>
+
+<!--
+  续行缩进级别。1 级 = 4 空格，设 2 即续行比当前行多缩进 8 个空格。
+  这里与 IDEA 的行为有差异：IDEA 默认把续行“对齐到开括号位置”，
+  Eclipse 这里用的是“固定 8 空格”
+-->
+<setting id="org.eclipse.jdt.core.formatter.continuation_indentation" value="2"/>
+
+<!-- 数组初始化块 {a, b, c} 折行时的续行缩进级别 -->
+<setting id="org.eclipse.jdt.core.formatter.continuation_indentation_for_array_initializer" value="2"/>
+
+
+<!--
+  =========================== 三、空行 ===========================
+  对应 IDEA：KEEP_BLANK_LINES / 连续空行折叠策略
+-->
+
+<!-- 最多保留几个连续空行。1 = 连续 3 个空行会被压缩成 1 个 -->
+<setting id="org.eclipse.jdt.core.formatter.number_of_empty_lines_to_preserve" value="1"/>
+
+<!-- package 声明之前保留几个空行。0 = 文件第一行就是 package -->
+<setting id="org.eclipse.jdt.core.formatter.blank_lines_before_package" value="0"/>
+
+<!-- package 声明之后保留几个空行。1 = package 与 import 之间空一行 -->
+<setting id="org.eclipse.jdt.core.formatter.blank_lines_after_package" value="1"/>
+
+<!-- import 区域之前保留几个空行 -->
+<setting id="org.eclipse.jdt.core.formatter.blank_lines_before_imports" value="1"/>
+
+<!-- import 区域之后保留几个空行。1 = import 与类注释之间空一行 -->
+<setting id="org.eclipse.jdt.core.formatter.blank_lines_after_imports" value="1"/>
+
+<!-- 类体第一个成员之前保留几个空行。0 = 紧跟 class 大括号 -->
+<setting id="org.eclipse.jdt.core.formatter.blank_lines_before_first_class_body_declaration" value="0"/>
+
+<!-- 方法定义之前保留几个空行。1 = 方法之间空一行（标准做法） -->
+<setting id="org.eclipse.jdt.core.formatter.blank_lines_before_method" value="1"/>
+
+<!-- 字段定义之前保留几个空行。0 = 字段之间不空行，便于紧凑阅读 -->
+<setting id="org.eclipse.jdt.core.formatter.blank_lines_before_field" value="0"/>
+
+
+<!--
+  =========================== 四、大括号位置 ===========================
+  统一采用 K&R 风格（左大括号跟在语句末尾，不另起一行）
+-->
+
+<!-- 类/接口/枚举声明的大括号位置。end_of_line = 跟在 class 名后面 -->
+<setting id="org.eclipse.jdt.core.formatter.brace_position_for_type_declaration" value="end_of_line"/>
+
+<!-- 方法声明的大括号位置。end_of_line = 跟在方法签名后面 -->
+<setting id="org.eclipse.jdt.core.formatter.brace_position_for_method_declaration" value="end_of_line"/>
+
+<!-- 构造器声明的大括号位置 -->
+<setting id="org.eclipse.jdt.core.formatter.brace_position_for_constructor_declaration" value="end_of_line"/>
+
+<!-- 普通代码块（if/for/while 等的 {}）的大括号位置 -->
+<setting id="org.eclipse.jdt.core.formatter.brace_position_for_block" value="end_of_line"/>
+
+<!-- switch 中 case 分支代码块的大括号位置 -->
+<setting id="org.eclipse.jdt.core.formatter.brace_position_for_block_in_case" value="end_of_line"/>
+
+<!-- switch 语句本身的大括号位置 -->
+<setting id="org.eclipse.jdt.core.formatter.brace_position_for_switch" value="end_of_line"/>
+
+<!-- 匿名内部类 new Runnable() {} 的大括号位置 -->
+<setting id="org.eclipse.jdt.core.formatter.brace_position_for_anonymous_type_declaration" value="end_of_line"/>
+
+<!-- 枚举声明本身的大括号位置 -->
+<setting id="org.eclipse.jdt.core.formatter.brace_position_for_enum_declaration" value="end_of_line"/>
+
+<!-- 枚举常量后面带类体时的大括号位置 -->
+<setting id="org.eclipse.jdt.core.formatter.brace_position_for_enum_constant" value="end_of_line"/>
+
+<!-- 注解类型 @interface 声明的大括号位置 -->
+<setting id="org.eclipse.jdt.core.formatter.brace_position_for_annotation_type_declaration" value="end_of_line"/>
+
+<!-- 数组初始化 {1, 2, 3} 的大括号位置。end_of_line = 跟上文的 = 同一行 -->
+<setting id="org.eclipse.jdt.core.formatter.brace_position_for_array_initializer" value="end_of_line"/>
+
+<!-- else 是否另起一行。do not insert = 跟在 } 后面：} else { -->
+<setting id="org.eclipse.jdt.core.formatter.insert_new_line_before_else_in_if_statement" value="do not insert"/>
+
+<!-- catch 是否另起一行。do not insert = } catch (Xxx e) { -->
+<setting id="org.eclipse.jdt.core.formatter.insert_new_line_before_catch_in_try_statement" value="do not insert"/>
+
+<!-- finally 是否另起一行。do not insert = } finally { -->
+<setting id="org.eclipse.jdt.core.formatter.insert_new_line_before_finally_in_try_statement" value="do not insert"/>
+
+<!-- do-while 的 while 是否另起一行。do not insert = } while (cond); -->
+<setting id="org.eclipse.jdt.core.formatter.insert_new_line_before_while_in_do_statement" value="do not insert"/>
+
+<!-- 数组初始化左大括号后是否换行。do not insert = {1, 2, 3} 写在一行 -->
+<setting id="org.eclipse.jdt.core.formatter.insert_new_line_after_opening_brace_in_array_initializer" value="do not insert"/>
+
+<!-- 数组初始化右大括号前是否换行 -->
+<setting id="org.eclipse.jdt.core.formatter.insert_new_line_before_closing_brace_in_array_initializer" value="do not insert"/>
+
+
+<!--
+  =========================== 五、换行策略（核心） ===========================
+  数值含义（这是 Eclipse 的位掩码，不是简单开关）：
+    0  = 从不换行（DO_NOT_WRAP），超宽也硬顶
+    16 = 需要时才换（WRAP_WHERE_NECESSARY），即 IDEA 的 "wrap if long"
+    20 = 16 + 4，需要时换行 + 对齐到开括号（INDENT_ON_COLUMN）
+    32 = 总是换行，强制每个元素一行
+  对应 IDEA：各类 *_WRAP = 1（wrap if long）
+  实测：16 比 20 更接近 IDEA 的实际输出，差异行数少约 3 倍
+-->
+
+<!-- 方法调用实参 (...) 的折行策略。a.foo(x, y, z) 超宽时怎么折 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_arguments_in_method_invocation" value="16"/>
+
+<!-- 方法声明形参 (...) 的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_parameters_in_method_declaration" value="16"/>
+
+<!-- 构造器声明形参 (...) 的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_parameters_in_constructor_declaration" value="16"/>
+
+<!-- new 对象时实参 (...) 的折行策略。new Foo(a, b) -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_arguments_in_allocation_expression" value="16"/>
+
+<!-- this(...) / super(...) 显式构造器调用实参的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_arguments_in_explicit_constructor_call" value="16"/>
+
+<!-- 带外部类限定的 new 表达式实参策略。outer.new Inner(a, b) -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_arguments_in_qualified_allocation_expression" value="16"/>
+
+<!-- 注解里属性赋值 (...) 的折行策略。@Foo(a = 1, b = 2) -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_arguments_in_annotation" value="16"/>
+
+<!-- try-with-resources 资源列表 (...) 的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_resources_in_try" value="16"/>
+
+<!-- 类声明 implements 列表的折行策略。class A implements B, C -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_superinterfaces_in_type_declaration" value="16"/>
+
+<!-- 枚举声明 implements 列表的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_superinterfaces_in_enum_declaration" value="16"/>
+
+<!-- 方法声明 throws 列表的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_throws_clause_in_method_declaration" value="16"/>
+
+<!-- 构造器声明 throws 列表的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_throws_clause_in_constructor_declaration" value="16"/>
+
+<!-- 方法链式调用的折行策略。a.b().c().d() 超宽时怎么折 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_selector_in_method_invocation" value="16"/>
+
+<!-- 三元运算 a ? b : c 的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_conditional_expression" value="16"/>
+
+<!-- 赋值语句 a = b 的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_assignment" value="16"/>
+
+<!-- 数组初始化元素 {a, b, c} 的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_expressions_in_array_initializer" value="16"/>
+
+<!-- 枚举常量列表的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_enum_constants" value="16"/>
+
+<!-- assert 语句消息部分的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_assertion_message" value="16"/>
+
+<!-- 加减运算 + - 的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_additive_operator" value="16"/>
+
+<!-- 乘除取模 * / % 的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_multiplicative_operator" value="16"/>
+
+<!-- 字符串拼接 + 的折行策略（日志输出常见，重点） -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_string_concatenation" value="16"/>
+
+<!-- 逻辑运算 && || 的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_logical_operator" value="16"/>
+
+<!-- 比较运算 == != < > <= >= 的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_relational_operator" value="16"/>
+
+<!-- 位移运算 << >> >>> 的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_shift_operator" value="16"/>
+
+<!-- 位运算 & | ^ 的折行策略 -->
+<setting id="org.eclipse.jdt.core.formatter.alignment_for_bitwise_operator" value="16"/>
+
+
+<!--
+  =========================== 六、运算符位置 ===========================
+  对应 IDEA：BINARY_OPERATION_SIGN_ON_NEXT_LINE = true
+  折行时运算符放在行首，而不是上一行的行尾
+-->
+
+<!-- true = 二元运算符放下一行行首。例如 a 换行后以 && b 开头 -->
+<setting id="org.eclipse.jdt.core.formatter.insert_before_binary_operator" value="true"/>
+
+<!-- true = 赋值号 = 放下一行行首 -->
+<setting id="org.eclipse.jdt.core.formatter.insert_before_assignment_operator" value="true"/>
+
+
+<!--
+  =========================== 七、类型转换 ===========================
+  对应 IDEA：SPACE_AFTER_TYPE_CAST = false
+-->
+
+<!-- false = 类型转换右括号后不加空格。写成 (String)x 而不是 (String) x -->
+<setting id="org.eclipse.jdt.core.formatter.insert_space_after_closing_paren_in_cast" value="false"/>
+
+<!-- true = 类型转换左括号前加空格。避免 return(String)x 这种粘连写法 -->
+<setting id="org.eclipse.jdt.core.formatter.insert_space_before_opening_paren_in_cast" value="true"/>
+
+
+<!--
+  =========================== 八、注释 ===========================
+  关键点：两个 format_*_comments 都设为 false
+  原因：开 true 会把 @param url  请求URL 拆成两行（参数名一行、描述一行），
+        单个文件能产生 400+ 行无意义 diff。实测关掉后全项目 diff 从 11428 行降到 7171 行
+-->
+
+<!-- false = 不对 // 行注释重新排版，保持原样 -->
+<setting id="org.eclipse.jdt.core.formatter.comment.format_line_comments" value="false"/>
+
+<!-- Javadoc 中根标签（@param/@return 等）前是否插入空行 -->
+<setting id="org.eclipse.jdt.core.formatter.comment.insert_new_line_before_root_tags" value="insert"/>
+
+<!-- false = 不对 Javadoc 重新排版。必须 false，否则 @param 描述会被拆行 -->
+<setting id="org.eclipse.jdt.core.formatter.comment.format_javadoc_comments" value="false"/>
+
+<!-- false = @param 的描述不额外缩进，与参数名同级 -->
+<setting id="org.eclipse.jdt.core.formatter.comment.indent_parameter_description" value="false"/>
+
+<!-- false = 保留 Javadoc 中人为留的空行，不主动清除 -->
+<setting id="org.eclipse.jdt.core.formatter.comment.clear_blank_lines_in_javadoc_comment" value="false"/>
+
+<!-- false = 保留块注释中人为留的空行 -->
+<setting id="org.eclipse.jdt.core.formatter.comment.clear_blank_lines_in_block_comment" value="false"/>
+
+<!-- true = 保留代码与行注释之间的原始空格数，不统一成固定间距 -->
+<setting id="org.eclipse.jdt.core.formatter.comment.preserve_white_space_between_code_and_line_comments" value="true"/>
+
+<!-- false = 第一列的行注释也要跟随代码缩进（不强制顶格） -->
+<setting id="org.eclipse.jdt.core.formatter.never_indent_line_comments_on_first_column" value="false"/>
+
+
+<!--
+  =========================== 九、其他常规 ===========================
+  对应 IDEA：IF/WHILE/FOR/DOWHILE_BRACE_FORCE = 3（强制所有情况都加大括号）
+-->
+
+<!-- false = 单行 if 也强制换行展开，不保留 if (x) return; 这种一行写法 -->
+<setting id="org.eclipse.jdt.core.formatter.keep_simple_if_on_one_line" value="false"/>
+
+<!-- false = then 语句不与 if 条件写在同一行 -->
+<setting id="org.eclipse.jdt.core.formatter.keep_then_statement_on_same_line" value="false"/>
+
+<!-- false = else 语句不与 } 写在同一行 -->
+<setting id="org.eclipse.jdt.core.formatter.keep_else_statement_on_same_line" value="false"/>
+
+<!-- true = 启用 @formatter:off / @formatter:on 注释，可局部关闭格式化 -->
+<setting id="org.eclipse.jdt.core.formatter.use_on_off_tags" value="true"/>
+
+<!-- 关闭格式化的标记 -->
+<setting id="org.eclipse.jdt.core.formatter.disabling_tag" value="@formatter:off"/>
+
+<!-- 恢复格式化的标记 -->
+<setting id="org.eclipse.jdt.core.formatter.enabling_tag" value="@formatter:on"/>
+
+
+<!--
+  =========================== 十、switch 冒号 ===========================
+  case 标签的冒号前后空格。Eclipse 默认输出 "case X :"（冒号前有空格）
+  设为 false 后变成 "case X:"，即 IDEA 的写法
+  MdKiller.java 里 case BLUE : 想改成 case BLUE: 就靠这两条
+-->
+
+<!-- false = case 冒号前不加空格。case BLUE: 而非 case BLUE : -->
+<setting id="org.eclipse.jdt.core.formatter.insert_space_before_colon_in_case" value="false"/>
+
+<!-- false = case 冒号后不加空格，让换行紧跟冒号 -->
+<setting id="org.eclipse.jdt.core.formatter.insert_space_after_colon_in_case" value="false"/>
+
+<!-- false = default 冒号前不加空格。default: 而非 default : -->
+<setting id="org.eclipse.jdt.core.formatter.insert_space_before_colon_in_default" value="false"/>
+
+</profile>
+</profiles>

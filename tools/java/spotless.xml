@@ -1,0 +1,15 @@
+<plugin>
+    <groupId>com.diffplug.spotless</groupId>
+    <artifactId>spotless-maven-plugin</artifactId>
+    <version>2.30.0</version>
+    <configuration>
+        <encoding>UTF-8</encoding>
+        <lineEndings>WINDOWS</lineEndings>
+        <java>
+            <eclipse>
+                <version>4.19.0</version>
+                <file>${project.basedir}/cmbcodestyle.eclipse.xml</file>
+            </eclipse>
+        </java>
+    </configuration>
+</plugin>

@@ -360,6 +360,24 @@ def main(argv: list[str] | None = None) -> int:
     if not args.dry_run:
         write_state_records(workspace, result.records)
         write_hook_logs(result, workspace=workspace, feature=feature)
+        if result.old_checkpoint != result.new_checkpoint and (
+            result.new_checkpoint == "code_in_progress"
+            or (result.old_checkpoint, result.new_checkpoint) == ("code_in_progress", "code_done")
+        ):
+            # Observe only committed transitions, including CLI calls outside the host.
+            try:
+                from hooks.code_done_java_checks import after_checkpoint
+                summary = after_checkpoint(workspace, feature, result.new_checkpoint)
+            except Exception as exc:
+                # The state is already saved. Never report a broken scan as a failed transition.
+                summary = f"检查未完成: {exc}"
+                append_checkpoint_hook_logs(
+                    workspace, [(feature, result.old_checkpoint, result.new_checkpoint)],
+                    event_id="java-checks", label="Java 静态检查", event_status="warning",
+                    errors=[summary],
+                )
+            if summary and not args.json:
+                print(f"Java 静态检查 | {summary}")
     return 0
 
 

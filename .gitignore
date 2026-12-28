@@ -100,3 +100,7 @@ logs/
 *.temp
 *.swp
 *.swo
+
+# Offline Java checks and corresponding LGPL sources
+!tools/java/checkstyle/*.jar
+!tools/java/licenses/checkstyle-9.3-sources.jar
