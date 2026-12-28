@@ -10,4 +10,4 @@ Checkstyle is distributed under the [LGPL 2.1](java/licenses/Checkstyle-LGPL-2.1
 
 The code under `java_checks/` adapts code-simply's [Java tools at b7fd0bf](https://github.com/seikou00/autoDevDoc/tree/b7fd0bf/scripts), licensed under [Apache 2.0](java_checks/LICENSE). The plugin selects its own files, collects structured results, and supports checks only. No skill installation is required.
 
-Spotless runs through Maven or the project wrapper. For offline use cache the Maven distribution, project dependencies, Spotless and formatter. A local configuration takes precedence. The fallback is Spotless 2.30.0 with Eclipse 4.19.0.
+Spotless runs through Maven or the project wrapper using the configured Maven repositories. Existing project configuration takes precedence. If the module has no active Spotless plugin, the hook adds Spotless 2.30.0 with Eclipse 4.19.0 to its POM and keeps the formatter configuration alongside it.

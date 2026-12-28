@@ -7,6 +7,7 @@ import sys
 import tempfile
 import unittest
 from unittest.mock import patch
+import xml.etree.ElementTree as ET
 
 from test_code_done_compile_guard import (
     ROOT, make_workspace, plugin_env, read_hook_events, sample_record,
@@ -63,6 +64,9 @@ class JavaPostHook(unittest.TestCase):
         return report["repositories"][str(self.repo)]
 
     def test_no_change_and_dry_run(self):
+        pom = self.repo / "pom.xml"
+        pom.write_text(POM.split("<build>")[0] + "</project>")
+        original = pom.read_bytes()
         self.advance("code_in_progress", "--dry-run")
         self.assertFalse(self.report.exists())
         (self.src / "Existing.java").write_text("class Existing {}\n")
@@ -74,6 +78,8 @@ class JavaPostHook(unittest.TestCase):
         self.assertEqual(self.result()["files"], {})
         self.assertEqual(self.result()["checkstyle"]["status"], "SKIPPED")
         self.assertEqual(self.result()["spotless"]["status"], "SKIPPED")
+        self.assertEqual(pom.read_bytes(), original)
+        self.assertFalse((self.repo / "cmbcodestyle.eclipse.xml").exists())
 
     def test_multiple_commits_and_dirty_at_entry(self):
         old = self.src / "Old.java"
@@ -128,19 +134,88 @@ class JavaPostHook(unittest.TestCase):
         self.assertEqual(result["status"], "BLOCKED")
         self.assertIn("no Java configuration", result["errors"][0]["error"])
 
-    def test_fallback_only_checks_and_cleans_up(self):
+    def test_config_is_persistent_and_idempotent(self):
         pom = self.repo / "pom.xml"
         pom.write_text(POM.split("<build>")[0] + "</project>")
-        original = pom.read_bytes()
+        style = self.repo / "cmbcodestyle.eclipse.xml"
         target = self.src / "Demo.java"
         target.write_bytes(b"class Demo {}")
         with patch("tools.java_checks.spotless.maven", return_value="") as run:
             checks.run_module(pom, [target])
-        self.assertEqual(run.call_count, 1)
-        self.assertEqual(run.call_args.args[1], "spotless:check")
-        self.assertTrue(run.call_args.args[2].startswith("-DspotlessFiles="))
-        self.assertEqual(pom.read_bytes(), original)
+            installed = pom.read_bytes()
+            self.assertEqual(style.read_bytes(), (ROOT / "tools/java" / style.name).read_bytes())
+            style.write_text("<!-- local customization -->")
+            checks.run_module(pom, [target])
+        self.assertEqual(run.call_count, 2)
+        for call in run.call_args_list:
+            self.assertEqual(call.args[:2], (pom, "spotless:check"))
+            self.assertTrue(call.args[2].startswith("-DspotlessFiles="))
+        self.assertEqual(pom.read_bytes(), installed)
+        self.assertEqual(installed.count(b"spotless-maven-plugin"), 1)
+        self.assertEqual(style.read_text(), "<!-- local customization -->")
         self.assertFalse(list(self.repo.glob(".kanban-spotless-*.xml")))
+
+    def test_insert_keeps_comments_namespaces_and_newlines(self):
+        pom = self.repo / "pom.xml"
+        for section in ("<build />", "<build><plugins/></build>",
+                        "<build><plugins><plugin><artifactId>existing</artifactId></plugin></plugins></build>"):
+            with self.subTest(section=section):
+                head = ('<?xml version="1.0" encoding="UTF-8"?>\r\n'
+                        '<project xmlns="http://maven.apache.org/POM/4.0.0">\r\n'
+                        '  <!-- 保留注释和 </plugins> -->\r\n'
+                        '  <name><![CDATA[a & b]]></name>\r\n').encode()
+                pom.write_bytes(head + b"  " + section.encode() + b"\r\n</project>\r\n")
+                with patch("tools.java_checks.spotless.maven", return_value=""):
+                    checks.run_module(pom, [self.src / "Demo.java"])
+                written = pom.read_bytes()
+                self.assertTrue(written.startswith(head))
+                self.assertNotIn(b"\n", written.replace(b"\r\n", b""))
+                self.assertNotIn(b"ns0:", written)
+                plugins = ET.fromstring(written).findall("{*}build/{*}plugins/{*}plugin")
+                expected = ["existing"] if "existing" in section else []
+                self.assertEqual([p.findtext("{*}artifactId") for p in plugins],
+                                 expected + ["spotless-maven-plugin"])
+
+    def test_existing_and_inherited_config_is_not_duplicated(self):
+        pom = self.repo / "pom.xml"
+        child = POM.split("<build>")[0] + "<parent/></project>"
+
+        def invoke(path, goal, arg):
+            if goal.endswith(":effective-pom"):
+                Path(arg.split("=", 1)[1]).write_text(POM)
+            return ""
+
+        for contents in (POM, child):
+            pom.write_text(contents)
+            original = pom.read_bytes()
+            with patch("tools.java_checks.spotless.maven", side_effect=invoke) as run:
+                checks.run_module(pom, [self.src / "Demo.java"])
+            self.assertEqual(run.call_args.args[:2], (pom, "spotless:check"))
+            self.assertEqual(pom.read_bytes(), original)
+            self.assertFalse((self.repo / "cmbcodestyle.eclipse.xml").exists())
+
+    def test_maven_failure_retains_configuration_and_existing_style(self):
+        pom = self.repo / "pom.xml"
+        pom.write_text(POM.split("<build>")[0] + "</project>")
+        style = self.repo / "cmbcodestyle.eclipse.xml"
+        style.write_bytes(b"<!-- custom -->")
+        with patch("tools.java_checks.spotless.maven", side_effect=ValueError("Maven failed")):
+            result = checks.scan_spotless(self.repo, ["src/main/java/Demo.java"])
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertIn(b"spotless-maven-plugin", pom.read_bytes())
+        self.assertEqual(style.read_bytes(), b"<!-- custom -->")
+
+    def test_concurrent_edit_is_kept(self):
+        pom = self.repo / "pom.xml"
+        pom.write_text(POM.split("<build>")[0] + "</project>")
+        edited = pom.read_bytes() + b"\n<!-- concurrent edit -->"
+        def edit_during_resolution(path, project):
+            path.write_bytes(edited)
+
+        with patch("tools.java_checks.spotless.existing_plugin", side_effect=edit_during_resolution):
+            with self.assertRaisesRegex(ValueError, "Concurrent change"):
+                checks.run_module(pom, [self.src / "Demo.java"])
+        self.assertEqual(pom.read_bytes(), edited)
         self.assertFalse((self.repo / "cmbcodestyle.eclipse.xml").exists())
 
     def test_missing_baseline_is_not_clean(self):
@@ -202,10 +277,9 @@ class Sample {
         })
 
     @unittest.skipUnless(os.environ.get("TEST_JAVA_POST_HOOK") == "1", "needs JDK and Maven")
-    def test_real_fallback_leaves_pom_and_sources_alone(self):
+    def test_real_check_installs_plugin_without_changing_source(self):
         pom = self.repo / "pom.xml"
         pom.write_text(POM.split("<build>")[0] + "</project>")
-        original = pom.read_bytes()
         self.advance("code_in_progress")
         path = self.src / "Demo.java"
         source = b"class Demo{public void f(){int a=1;}}\n"
@@ -215,9 +289,14 @@ class Sample {
         self.assertEqual(result["status"], "FINDINGS", result)
         self.assertIn("Demo.java", result["findings"][0]["details"])
         self.assertEqual(path.read_bytes(), source)
-        self.assertEqual(pom.read_bytes(), original)
+        installed = pom.read_bytes()
+        self.assertEqual(installed.count(b"spotless-maven-plugin"), 1)
+        self.assertTrue((self.repo / "cmbcodestyle.eclipse.xml").is_file())
+        self.assertTrue(checks.run_module(pom, [path]))
+        self.assertEqual(pom.read_bytes(), installed)
+        self.assertEqual(path.read_bytes(), source)
+        self.assertFalse(self.git("diff", "--cached"))
         self.assertFalse(list(self.repo.glob(".kanban-spotless-*.xml")))
-        self.assertFalse((self.repo / "cmbcodestyle.eclipse.xml").exists())
 
     @unittest.skipUnless(os.environ.get("TEST_JAVA_POST_HOOK") == "1", "needs JDK and Maven")
     def test_real_tools_read_only(self):
