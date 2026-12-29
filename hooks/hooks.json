@@ -130,6 +130,13 @@
         },
         {
           "type": "command",
+          "command": "python -X utf8 hooks/java_quality_check.py",
+          "if": "execute(*prepare-compile*)",
+          "timeout": 7200,
+          "persistAfterInterrupt": true
+        },
+        {
+          "type": "command",
           "command": "python -X utf8 hooks/performance_checker.py",
           "timeout": 7200,
           "persistAfterInterrupt": true

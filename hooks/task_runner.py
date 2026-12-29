@@ -1274,6 +1274,8 @@ def _compile_context(workspace: Path, feature: str, task_id: str, code_workspace
     _, batch_id, task = _load_plan_and_task(feature_dir, task_id, require_active_batch=False)
     _assert_parallel_context(workspace, feature, parallel_run_id, batch_id, lease_token, code_workspace)
     path, state = _load_run(feature_dir, task_id, run_id)
+    if state.get("taskId") != task_id or state.get("runId") != run_id or state.get("featureId") != feature:
+        raise TaskRunnerError("compile_task_identity_mismatch")
     if state.get("status") not in {"started", "in_progress"} or state.get("executionMode") != "code":
         raise TaskRunnerError("compile_task_run_inactive", reason=f"TASK run 状态为 {state.get('status')}、executionMode={state.get('executionMode')}，不能登记生产编译")
     if task_execution_lane(task) != "backend":
@@ -1290,10 +1292,65 @@ def _compile_context(workspace: Path, feature: str, task_id: str, code_workspace
     return path, state, repositories, task
 
 
+def _java_sources(state, snapshots):
+    selected = {}
+    for repo in state["repositories"]:
+        key = repo["id"]
+        before = repo["snapshot"]
+        for name, digest in snapshots[key].items():
+            if not name.lower().endswith(".java") or not digest or before.get(name) == digest:
+                continue
+            relative = _requested_workspace_relative_path(state, key, name)
+            if relative is None or _is_code_stage_test_asset_path(relative) or _is_code_stage_test_asset_path(name):
+                continue
+            scoped = f"{key}:{name}" if len(snapshots) > 1 else name
+            scope = state.get("resolvedScopePaths", [])
+            if scope and not any(scoped == p or scoped.startswith(p.rstrip("/") + "/") for p in scope):
+                continue
+            selected.setdefault(key, {})[name] = digest
+    return selected
+
+
+def _prepare_java_quality(path, state, repositories, snapshots):
+    selected = _java_sources(state, snapshots)
+    if not selected:
+        return snapshots
+    previous = state.get("javaQuality", {})
+    if previous.get("status") == "CLEAN" and previous.get("sourceDigest") == _compile_source_digest(snapshots):
+        return snapshots
+
+    from hooks.java_quality import check_task, publish_report
+
+    fix = batch_fix_binding.get()
+    if fix:
+        from hooks.batch_fix import assert_run_paths
+        binding = fix_task_binding(fix, state["taskId"])
+        for files in selected.values():
+            assert_run_paths(binding, state["taskId"], list(files))
+    report = check_task(state, repositories, selected)
+    # Spotless may change source, POM and formatter configuration. Compile only
+    # the bytes Checkstyle actually saw, never the pre-format snapshot.
+    fresh = {name: _git_snapshot(repo) for name, repo in repositories.items()}
+    verified = report["files"]
+    if not report["errors"] and (
+        any(fresh[key].get(name) != digest for key, files in verified.items() for name, digest in files.items())
+        or any(set(files) - verified.get(key, {}).keys() for key, files in _java_sources(state, fresh).items())
+    ):
+        report["errors"].append("Java sources changed during inspection. Retry preparation.")
+    receipt, failure = publish_report(path.parents[2], report, previous)
+    receipt["sourceDigest"] = _compile_source_digest(fresh)
+    state["javaQuality"] = receipt
+    state["integritySha256"] = task_run_integrity_sha256(state)
+    _save_run(path, state)
+    if failure:
+        raise TaskRunnerError(failure["reason"], **failure)
+    return fresh
+
+
 def prepare_compile(workspace: Path, feature: str, task_id: str, code_workspace: Path | list[Path],
                     run_id: str, *, argv: list[str], execution_cwd: Path,
                     parallel_run_id: str | None = None, lease_token: str | None = None,
-                    workspace_ref: str | None = None) -> dict[str, Any]:
+                    workspace_ref: str | None = None, quality_only: bool = False) -> dict[str, Any]:
     """Bind a forthcoming direct Bash compilation to its source snapshot."""
     with _task_run_lock(_feature_dir(workspace, feature)):
         path, state, repositories, task = _compile_context(workspace, feature, task_id, code_workspace, run_id,
@@ -1316,6 +1373,8 @@ def prepare_compile(workspace: Path, feature: str, task_id: str, code_workspace:
             changed_files=_compile_changed_paths(state, snapshots),
         )
         if not compile_policy["required"] and not valid_argv:
+            if quality_only:
+                return {"status": "skipped"}
             _update_compile_policy(state, compile_policy)
             state["integritySha256"] = task_run_integrity_sha256(state)
             _save_run(path, state)
@@ -1343,6 +1402,10 @@ def prepare_compile(workspace: Path, feature: str, task_id: str, code_workspace:
                 target = resolve_path(file, str(cwd))
                 if not any(path_within(target, repo) for repo in repositories.values()):
                     raise TaskRunnerError("compile_build_file_workspace_mismatch", reason=f"Maven 构建文件 {target} 超出当前 TASK 的业务工作区")
+        snapshots = _prepare_java_quality(path, state, repositories, snapshots)
+        if quality_only:
+            # PreToolUse must never create a compile attempt.
+            return {"status": "checked"}
         from hooks.compile_coverage import production_fingerprint
         attempt = {
             "productionFingerprint": production_fingerprint(repositories, argv, snapshots=snapshots),
@@ -2516,7 +2579,7 @@ def _cmd_prepare_compile(args: argparse.Namespace) -> int:
         attempt = prepare_compile(workspace, feature, args.task_id, code_workspace, args.run_id,
                                   argv=argv, execution_cwd=Path(args.execution_cwd),
                                   parallel_run_id=args.parallel_run_id, lease_token=args.lease_token,
-                                  workspace_ref=args.workspace_ref)
+                                  workspace_ref=args.workspace_ref, quality_only=getattr(args, "quality_only", False))
         return _emit(True, **attempt)
     except (TaskRunnerError, ValueError) as exc:
         return _emit_error(exc)
@@ -2683,23 +2746,11 @@ def _code_dialogue_checkpoint(workspace: Path, feature: str, checkpoint: str) ->
     from board_core.state import load_state_rows
     if load_state_rows(workspace).get(feature) == checkpoint:
         return
-    # One Maven invocation can take up to 180s. Allow for multiple modules
-    # after code_done, without extending the normal Code entry timeout.
-    try:
-        result = subprocess.run(
-            [sys.executable, "-X", "utf8", str(ROOT / "hooks" / "update_checkpoint.py"),
-             "--feature", feature, "--checkpoint", checkpoint, "--json"],
-            capture_output=True, text=True, encoding="utf-8",
-            timeout=600 if checkpoint == "code_done" else 120,
-        )
-    except subprocess.TimeoutExpired:
-        if checkpoint != "code_done" or load_state_rows(workspace).get(feature) != checkpoint:
-            raise
-        # The transition succeeded, but the advisory scan did not finish.
-        from hooks.state_checkpoint import append_feature_hook_log
-        append_feature_hook_log(workspace, feature, checkpoint, event_id="java-checks",
-                                event_status="warning", message="Java 检查超时，请查看 java-checks.json")
-        return
+    result = subprocess.run(
+        [sys.executable, "-X", "utf8", str(ROOT / "hooks" / "update_checkpoint.py"),
+         "--feature", feature, "--checkpoint", checkpoint, "--json"],
+        capture_output=True, text=True, encoding="utf-8", timeout=120,
+    )
     if result.returncode:
         raise TaskRunnerError("code_dialogue_checkpoint_rejected", checkpoint=checkpoint,
                               output=(result.stdout or result.stderr).strip())

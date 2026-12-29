@@ -1077,36 +1077,13 @@ def _update(args: argparse.Namespace, workspace: Path, feature: str) -> int:
         try:
             lock = runtime_lock(workspace, feature) if lite_record(workspace, feature) else nullcontext()
             with lock:
-                result = _update_checkpoint_unlocked(args, workspace, feature)
+                return _update_checkpoint_unlocked(args, workspace, feature)
         except (OSError, ValueError) as exc:
             print(json.dumps({"ok": False, "error": str(exc)}, ensure_ascii=False))
             return 1
 
-    # Do not hold the project-wide state lock while running Java or Maven.
-    old, new = result.old_checkpoint, result.new_checkpoint
-    entering_code = new == "code_in_progress" and old != new
-    finishing_code = (old, new) == ("code_in_progress", "code_done")
-    if result.ok and not args.dry_run and (entering_code or finishing_code):
-        _java_checks(workspace, feature, result, args.json)
-    return 0 if result.ok else 1
 
-
-def _java_checks(workspace: Path, feature: str, result: CheckpointUpdate, json_output: bool) -> None:
-    try:
-        from hooks.code_done_java_checks import after_checkpoint
-        summary = after_checkpoint(workspace, feature, result.new_checkpoint)
-    except Exception as exc:
-        # The checkpoint is already committed. Advisory failures must not undo it.
-        summary = f"Java checks incomplete: {exc}"
-        append_checkpoint_hook_logs(
-            workspace, [(feature, result.old_checkpoint, result.new_checkpoint)],
-            event_id="java-checks", label="Java 静态检查", event_status="warning", errors=[summary],
-        )
-    if summary and not json_output:
-        print(f"Java 静态检查 | {summary}")
-
-
-def _update_checkpoint_unlocked(args: argparse.Namespace, workspace: Path, feature: str) -> CheckpointUpdate:
+def _update_checkpoint_unlocked(args: argparse.Namespace, workspace: Path, feature: str) -> int:
     if args.skip_node:
         result = prepare_skip_update(
             workspace=workspace,
@@ -1213,11 +1190,14 @@ def _update_checkpoint_unlocked(args: argparse.Namespace, workspace: Path, featu
         else:
             write_hook_logs(result, workspace=workspace, feature=feature)
 
+    if not result.ok:
+        if not args.dry_run:
+            _write_logs()
+        return 1
     if not args.dry_run:
-        if result.ok:
-            write_state_records_preserving_raw(workspace, result.records, raw_records=result.raw_records)
+        write_state_records_preserving_raw(workspace, result.records, raw_records=result.raw_records)
         _write_logs()
-    return result
+    return 0
 
 
 if __name__ == "__main__":

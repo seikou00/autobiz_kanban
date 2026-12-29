@@ -39,6 +39,7 @@ TASK_RUN_OPTIONAL_INTEGRITY_FIELDS = (
     "productionCompileRequired",
     "productionCompilePolicy",
     "frontendVerificationVersion",
+    "javaQuality",
     "compileAttempts",
     "latestCompileAttemptId",
 )

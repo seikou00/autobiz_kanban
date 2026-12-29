@@ -1,4 +1,4 @@
-"""Persist missing Spotless configuration and check only the selected Java files."""
+"""Persist missing Spotless configuration and format only the selected Java files."""
 
 import os
 from pathlib import Path
@@ -58,7 +58,7 @@ def existing_plugin(pom, project):
             if plugin.find(".//{*}filePatterns") is not None:
                 raise ValueError("Configured filePatterns may override the task scope")
             if plugin.find("{*}configuration/{*}java") is None:
-                raise ValueError("Spotless has no Java configuration for spotless:check")
+                raise ValueError("Spotless has no Java configuration for spotless:apply")
             return plugin
     return None
 
@@ -154,7 +154,7 @@ def filters(files):
         yield batch
 
 
-def run_module(pom, files):
+def run_module(pom, files, *, allow_config=True):
     if pom.is_symlink():
         raise ValueError(f"Refusing symlink POM: {pom}")
     if not files:
@@ -172,6 +172,8 @@ def run_module(pom, files):
         for node in plugin.findall(".//{*}eclipse/{*}file"))
     if needs_style and (style.is_symlink() or (style.exists() and not style.is_file())):
         raise ValueError(f"Invalid formatter configuration path: {style}")
+    if not allow_config and (plugin is None or (needs_style and not style.exists())):
+        raise ValueError("Restricted repair requires an existing Spotless configuration")
     updated = insert_plugin(original) if plugin is None else None
     if needs_style and not style.exists():
         verify_pom(pom, original)
@@ -181,16 +183,7 @@ def run_module(pom, files):
     if updated is not None:
         persist_pom(pom, original, updated)
 
-    violations = []
     for patterns in filters(files):
-        try:
-            output = maven(pom, "spotless:check", "-DspotlessFiles=" + patterns)
-        except subprocess.CalledProcessError as exc:
-            if not exc.stdout or "had format violations" not in exc.stdout:
-                raise
-            details = exc.stdout.split("had format violations", 1)[1].split("Run 'mvn", 1)[0]
-            violations.append(details.lstrip(": \n")[:4000])
-        else:
-            if re.search(r"(?im)^.*(?:skipp(?:ing|ed).*spotless|spotless.*skipp(?:ing|ed)).*$", output):
-                raise ValueError("Maven reported a skipped check")
-    return violations
+        output = maven(pom, "spotless:apply", "-DspotlessFiles=" + patterns)
+        if re.search(r"(?im)^.*(?:skipp(?:ing|ed).*spotless|spotless.*skipp(?:ing|ed)).*$", output):
+            raise ValueError("Maven reported a skipped Spotless execution")
