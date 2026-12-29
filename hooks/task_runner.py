@@ -2683,11 +2683,23 @@ def _code_dialogue_checkpoint(workspace: Path, feature: str, checkpoint: str) ->
     from board_core.state import load_state_rows
     if load_state_rows(workspace).get(feature) == checkpoint:
         return
-    result = subprocess.run(
-        [sys.executable, "-X", "utf8", str(ROOT / "hooks" / "update_checkpoint.py"),
-         "--feature", feature, "--checkpoint", checkpoint, "--json"],
-        capture_output=True, text=True, encoding="utf-8", timeout=120,
-    )
+    # One Maven invocation can take up to 180s. Allow for multiple modules
+    # after code_done, without extending the normal Code entry timeout.
+    try:
+        result = subprocess.run(
+            [sys.executable, "-X", "utf8", str(ROOT / "hooks" / "update_checkpoint.py"),
+             "--feature", feature, "--checkpoint", checkpoint, "--json"],
+            capture_output=True, text=True, encoding="utf-8",
+            timeout=600 if checkpoint == "code_done" else 120,
+        )
+    except subprocess.TimeoutExpired:
+        if checkpoint != "code_done" or load_state_rows(workspace).get(feature) != checkpoint:
+            raise
+        # The transition succeeded, but the advisory scan did not finish.
+        from hooks.state_checkpoint import append_feature_hook_log
+        append_feature_hook_log(workspace, feature, checkpoint, event_id="java-checks",
+                                event_status="warning", message="Java 检查超时，请查看 java-checks.json")
+        return
     if result.returncode:
         raise TaskRunnerError("code_dialogue_checkpoint_rejected", checkpoint=checkpoint,
                               output=(result.stdout or result.stderr).strip())

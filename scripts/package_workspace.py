@@ -15,7 +15,7 @@ ROOT = Path(__file__).resolve().parents[1]
 MANIFEST = ROOT / "plugin.json"
 GRAY_VERSION = ROOT / "scripts" / "gray_release_version.txt"
 RELEASE_HISTORY = ROOT / "scripts" / "package_release_history.json"
-PACKAGE_DIRS = ("board_core", "hooks", "skills", "agents", "workflows")
+PACKAGE_DIRS = ("board_core", "hooks", "skills", "agents", "workflows", "tools")
 GRAY_SUFFIX = "_Gray"
 
 
