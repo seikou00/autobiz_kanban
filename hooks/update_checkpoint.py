@@ -921,6 +921,78 @@ def write_hook_logs(result: CheckpointUpdate, *, workspace: Path, feature: str) 
         )
 
 
+def summary_required(workspace: Path, feature: str, checkpoint: str | None,
+                     record: dict | None = None) -> dict:
+    """「该交哪节」清单 —— 欠哪一节、文件在哪、写成什么样。
+
+    **口径不在这里重算**：直接问 ``board_core/summary.required_sections``
+    （那是"该交什么"的唯一口径，本轮有效节点集已经体现在里面）。
+
+    返回形状::
+
+        {"checkpoint": "code_done",
+         "testStage": "enabled",     # 或 "absent"（本轮没有 Test 阶段）
+         "sections": [{"id", "label", "file", "hint"}, ...]}
+    """
+    empty = {"checkpoint": checkpoint, "testStage": "unknown", "sections": []}
+    if not checkpoint:
+        return empty
+    try:
+        from board_core import summary as summary_contract
+
+        board = summary_contract.load_board()
+        if board is None:
+            return empty
+        feature_dir = str(workspace / ".autobizdevops" / "features" / feature)
+        absent = False
+        if record is None:
+            try:
+                from board_core.review import teststage
+
+                record = teststage.record_for_feature(feature_dir)
+            except Exception:
+                record = None
+        try:
+            from board_core.review import teststage
+
+            absent = bool(teststage.test_stage_absent(feature_dir))
+        except Exception:
+            absent = False
+        sections = summary_contract.summary_required(
+            board, checkpoint, feature_dir, record)
+    except Exception:
+        return empty
+    return {
+        "checkpoint": checkpoint,
+        "testStage": "absent" if absent else "enabled",
+        "sections": sections,
+    }
+
+
+def render_summary_required(required: dict | None) -> list[str]:
+    """把「该交哪节」清单渲染成给人看的几行（**只说事实，不做要求**）。"""
+    if not isinstance(required, dict):
+        return []
+    sections = required.get("sections")
+    if not isinstance(sections, list) or not sections:
+        if required.get("testStage") == "absent":
+            return ["本轮未启用 Test 阶段 —— 总结链路整体跳过（不要求总结、不入库、不出报告产物）。"]
+        return []
+    lines = ["接下来要交 %d 节总结（缺了会被 Stop hook 拦下）：" % len(sections)]
+    for item in sections:
+        if not isinstance(item, dict):
+            continue
+        lines.append("  - %s（%s）→ %s" % (
+            item.get("label") or item.get("id"),
+            item.get("id"),
+            item.get("file") or "(路径未知)"))
+        hint = item.get("hint")
+        if isinstance(hint, str) and hint.strip():
+            for line in hint.splitlines():
+                lines.append("      " + line)
+    return lines
+
+
 def write_result_json(
     result: CheckpointUpdate,
     *,
@@ -930,6 +1002,7 @@ def write_result_json(
     skip_nodes: list[str] | None = None,
     enable_nodes: list[str] | None = None,
     errors_as_message: bool = False,
+    required: dict | None = None,
 ) -> None:
     payload = {
         "ok": result.ok,
@@ -943,6 +1016,9 @@ def write_result_json(
         "workflow_decisions": result.workflow_decisions or {},
         "dry_run": dry_run,
     }
+    if required is not None:
+        # 文档里说的 ``summaryRequired`` —— 从此有真出处（见 ``summary_required``）。
+        payload["summaryRequired"] = required
     if errors_as_message:
         # 前端直调（skip_node.py）取用 message 字符串，便于直接展示
         payload["message"] = "\n".join(result.errors)
@@ -1150,6 +1226,15 @@ def _update_checkpoint_unlocked(args: argparse.Namespace, workspace: Path, featu
             )
 
     requested_checkpoint = args.checkpoint or result.new_checkpoint or ""
+    # 「该交哪节」—— 文档里的 ``summaryRequired`` 从此有真出处。
+    # **只有推进成功才给**：失败时"该交哪节"没有意义（状态压根没动）。
+    required = None
+    if result.ok:
+        record = None
+        if isinstance(result.records, dict):
+            record = result.records.get(feature)
+        required = summary_required(
+            workspace, feature, result.new_checkpoint or requested_checkpoint, record)
     if args.json:
         write_result_json(
             result,
@@ -1158,6 +1243,7 @@ def _update_checkpoint_unlocked(args: argparse.Namespace, workspace: Path, featu
             dry_run=args.dry_run,
             skip_nodes=args.skip_node or None,
             enable_nodes=args.enable_node or None,
+            required=required,
         )
     elif not result.ok:
         print("checkpoint 更新失败:", file=sys.stderr)
@@ -1181,6 +1267,10 @@ def _update_checkpoint_unlocked(args: argparse.Namespace, workspace: Path, featu
         )
     else:
         print(f"checkpoint updated: feature={feature} checkpoint={args.checkpoint}")
+    # **JSON 模式下不再打文本** —— 否则调用方按 JSON 解析会被后面的行打断。
+    if not args.json:
+        for line in render_summary_required(required):
+            print(line)
 
     def _write_logs() -> None:
         if args.skip_node:

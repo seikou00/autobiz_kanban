@@ -5640,6 +5640,11 @@ def model_to_json(model):
     return {
         "version": model.get("version") or MODEL_VERSION,
         "generatedAt": model.get("generatedAt") or "",
+        # **这份数据是不是上一次构建的** —— 复用缓存时为 True。
+        # 读者要能分清「本轮实时算的」与「沿用上次的」（口径见
+        # ``board_core/review/report.py::_delivery_model``）。
+        "reusedFromCache": bool(model.get("reusedFromCache")),
+        "sourceFingerprint": model.get("sourceFingerprint") or "",
         "featureId": model.get("featureId") or "",
         "repoRoot": model.get("repoRoot") or "",
         "context": model.get("context") or {},

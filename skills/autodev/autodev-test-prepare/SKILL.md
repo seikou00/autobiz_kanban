@@ -122,9 +122,12 @@ python "<插件根目录>/hooks/run_test_pipeline.py" --feature "<特性名>" \
 - DDL、ES 索引、Kafka topic 等共享环境资源由谁创建、如何只读确认；
 - 是否做浏览器端到端；
 - **Test 要运行哪些节点（直接选节点，不再选 light / standard / deep 模式）**：
-  `test.prepare` 与 `dev.test` 为必需节点；`test.runtime` 跑定向单测与版本回归测试（含版本回归测试选项）；
+  `test.prepare` 与 `dev.test` 是**勾选后必需**的节点（创建特性时（模板 `custom-v1`）可不勾，
+  勾了就必需、存在即锁定）；`test.runtime` 跑定向单测与版本回归测试（含版本回归测试选项）；
   `test.e2e`（端到端验证）、`test.review`（代码检视）与 `test.runtime` 由用户决定启用或跳过（跳过时写明原因）。
   默认三者均启用；如需跳过在 `testNodes` 中写 `skipped` 与原因。
+  **注意**：本节点（`test.prepare`）自身若没被勾选，就不会执行到这一节 —— 整个 Test 阶段
+  都不启用时不要求任何节点总结、不入库、不生成任何报告产物（口径见 `board_core/review/teststage`）。
   **用户没指定时不能静默按默认组合跑** —— 把 `prepare-gaps.json` 里的 `test-nodes` 缺口
   （`nodes` 给出节点说明，`options` 给出直接节点组合，`customOption.schema` 给出逐节点写法）
   回传主 agent，由主 agent 按共享 `ask-user-question.md` 直接问用户要运行哪些节点；

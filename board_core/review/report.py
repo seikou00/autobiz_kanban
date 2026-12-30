@@ -38,6 +38,7 @@ from .model import (
 from .dimensions import DIMENSIONS, DIMENSION_NAME, DIMENSION_ORDER
 from .acceptance import STATUS_PENDING, STATUS_PENDING_LABEL
 from . import delivery
+from . import incremental
 from . import overview
 from . import page
 
@@ -403,11 +404,24 @@ def write_report(feature_dir, data=None, markdown=False):
     return written
 
 
-REFRESH_MARKER_NAME = ".report-refresh.json"
+#: 报告刷新标记文件名 —— **事实源在 ``incremental``**（增量模块要排除它，
+#: 这里要读写它，两处各写一份字面量迟早会漏）。
+REFRESH_MARKER_NAME = incremental.REFRESH_MARKER_NAME
+
+#: 交付模型的缓存文件 —— ``build_delivery_model`` 太贵（6 个 git 子进程 +
+#: 全仓 Java 扫描 + 全量证据解析），输入没变就复用上次的。
+DELIVERY_CACHE_NAME = incremental.DELIVERY_CACHE_NAME
+
 _REFRESH_OUTPUT_NAMES = frozenset((
     HTML_FILE_NAME, MARKDOWN_FILE_NAME,
     "AI_DELIVERY_REPORT.md", "AI_DELIVERY_REPORT.json",
     REFRESH_MARKER_NAME,
+    DELIVERY_CACHE_NAME,
+    # **增量状态文件** —— 它每一轮都会被写（指纹命中与否都要记），
+    # 不排除的话，报告刷新指纹每轮都变 → 每轮都重渲染一遍。
+    ".incremental-state.json",
+    # 门禁的防卡死计数 —— 同理，它变了不代表报告的输入变了。
+    "summary-gate-state.json",
 ))
 
 
@@ -436,6 +450,90 @@ def _refresh_input_fingerprint(feature_dir):
 
 def _refresh_marker_path(feature_dir):
     return os.path.join(feature_dir, "review", REFRESH_MARKER_NAME)
+
+
+def _delivery_cache_path(feature_dir):
+    return os.path.join(feature_dir, "review", DELIVERY_CACHE_NAME)
+
+
+def _read_delivery_cache(feature_dir):
+    """读交付模型缓存；读不到/坏了返回 ``None``。"""
+    try:
+        with io.open(_delivery_cache_path(feature_dir), encoding="utf-8") as handle:
+            payload = json.load(handle)
+    except (IOError, OSError, ValueError):
+        return None
+    return payload if isinstance(payload, dict) else None
+
+
+def _write_delivery_cache(feature_dir, fingerprint, model):
+    """写交付模型缓存（**原子写**；写不出去就当没缓存，下次照常重算）。"""
+    try:
+        target = _delivery_cache_path(feature_dir)
+        temp = target + ".tmp"
+        with io.open(temp, "w", encoding="utf-8") as handle:
+            handle.write(json.dumps({"fingerprint": fingerprint, "model": model},
+                                    ensure_ascii=False, indent=2,
+                                    sort_keys=True, default=str))
+        os.replace(temp, target)
+    except (IOError, OSError, ValueError, TypeError):
+        pass
+
+
+def _delivery_repo_root(data):
+    """这次交付建模看的仓库根（口径与 ``delivery.build_model`` 一致）。"""
+    data = data if isinstance(data, dict) else {}
+    review = data.get("review") if isinstance(data.get("review"), dict) else {}
+    repo_root = data.get("repoRoot") or review.get("repoRoot") or ""
+    return to_text(repo_root).strip()
+
+
+def _delivery_fingerprint(feature_dir, data):
+    """交付模型的**输入指纹** —— 特性目录内容 + 仓库状态。
+
+    **判不出输入有没有变时返回空串** —— 调用方看到空串必须重算
+    （跳过 = 用旧模型 = 可能漏掉一次改动）。
+    """
+    try:
+        from . import incremental
+    except Exception:
+        return ""
+    feature_part = incremental.delivery_feature_fingerprint(feature_dir)
+    if not feature_part:
+        return ""
+    repo_root = _delivery_repo_root(data)
+    if not repo_root:
+        # 没有仓库 → 模型里没有仓库相关的内容 → 只有特性目录这一半输入。
+        return feature_part
+    repo_part = incremental.repo_fingerprint(repo_root)
+    if not repo_part:
+        # **仓库在、但 git 状态判不出来** → 不缓存（保守：宁可重算）。
+        return ""
+    return "%s:%s" % (feature_part, repo_part)
+
+
+def _delivery_model(feature_dir, data):
+    """交付模型 —— **输入没变就复用上次的**。
+
+    返回 ``(模型, 是否复用了缓存)``。
+
+    复用条件：输入指纹一致 **且** 缓存文件读得到。指纹为空（判不出输入
+    有没有变）时**一律重算**。
+    """
+    fingerprint = _delivery_fingerprint(feature_dir, data)
+    if fingerprint:
+        cached = _read_delivery_cache(feature_dir)
+        if cached and cached.get("fingerprint") == fingerprint:
+            model = cached.get("model")
+            if isinstance(model, dict) and model:
+                model = dict(model)
+                model["reusedFromCache"] = True
+                model["sourceFingerprint"] = fingerprint
+                return model, True
+    model = build_delivery_model(data)
+    if fingerprint:
+        _write_delivery_cache(feature_dir, fingerprint, model)
+    return model, False
 
 
 def _read_refresh_marker(feature_dir):
@@ -500,7 +598,10 @@ def refresh_artifacts(feature_dir):
     # **模型只建一次** —— 每次 ``build_model`` 都要重跑 git 子进程、全仓 Java
     # 扫描与全量证据解析；页面、Markdown、交付产物三处各建一遍，等于把最贵的
     # 一步做了三遍。
-    model = build_delivery_model(data)
+    #
+    # **输入没变就复用上次的模型** —— 这一步是 Stop hook 最贵的一段，
+    # 而"这一步都跑完了、产物没动"的重复收工非常常见。
+    model, reused = _delivery_model(feature_dir, data)
     written = [write_report_html(feature_dir, data, model),
                write_report_markdown(feature_dir, data, model)]
     delivery_files = delivery.write_delivery_artifacts(feature_dir, model)

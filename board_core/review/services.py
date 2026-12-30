@@ -3625,6 +3625,17 @@ def test_stage_state(project_dir, feature):
         checkpoint = record.get("checkpoint") or ""
         if not checkpoint:
             return STAGE_UNKNOWN
+        # **整个 Test 阶段都不启用 → 视为「没有待跑的测试阶段」** ——
+        # 这一轮压根没有 Test 节点，服务没有"要留着继续测"的理由
+        # （口径见 ``board_core/review/teststage``）。
+        try:
+            from . import teststage
+            feature_dir = os.path.join(
+                project_dir, ".autobizdevops", "features", feature)
+            if teststage.test_stage_absent(feature_dir):
+                return STAGE_COMPLETED
+        except Exception:
+            pass
         test_nodes = _test_stage_nodes(board)
         if not test_nodes:
             return STAGE_UNKNOWN

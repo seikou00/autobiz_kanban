@@ -87,15 +87,13 @@
       "custom-v1": {
         "kind": "custom",
         "label": "自定义",
-        "description": "自选节点：主干流程固定，Test 阶段可按需勾选端到端验证 / 代码检视 / 定向测试（默认不勾）；未勾选的节点不进入本轮流程，也不要求对应证据。",
+        "description": "自选节点：主干流程固定，Test 阶段可按需勾选测试准备 / 端到端验证 / 代码检视 / 定向测试 / 测试验收；Test 节点一个都不勾时整个 Test 阶段不启用（不要求总结、不生成报告产物）。未勾选的节点不进入本轮流程，也不要求对应证据。",
         "requiredNodes": [
           "biz.prd",
           "dev.specs",
           "dev.design",
           "dev.plan",
           "dev.code",
-          "test.prepare",
-          "dev.test",
           "ops.cicd",
           "ops.archive"
         ]

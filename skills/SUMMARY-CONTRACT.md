@@ -22,6 +22,28 @@ Test 的 5 个节点技能 `/autodev-test-prepare` / `-runtime` / `-e2e` / `-rev
 推进状态的命令（`hooks/update_checkpoint.py`）返回 JSON 里会带 `summaryRequired` ——
 里面写着"这一节欠着、文件在哪、写成什么样"。照着写就行。
 
+```json
+{
+  "checkpoint": "code_done",
+  "testStage": "enabled",
+  "sections": [
+    {
+      "id": "dev.code",
+      "label": "代码实现",
+      "file": "<FEATURE_DIR>/summaries/dev.code.json",
+      "hint": "写成这样（尖括号里的换成你自己的话）：{ ... }"
+    }
+  ]
+}
+```
+
+- `sections` 就是**本轮该交的全部总结** —— 按 `id` 找文件、按 `hint` 写内容；
+- `testStage` 是 `absent` 时（见下节）说明本轮没有 Test 阶段，`sections` 里不会有 `dev.test`；
+- 不带 `--json` 时，同一份清单会以文字形式直接打在命令输出后面。
+
+**口径只有一处**：`summaryRequired` 的内容直接来自 `board_core/summary.required_sections`
+（"该交哪几节"的唯一口径），它已经算过本轮实际存在的节点 —— 缺席的节点不会出现在清单里。
+
 ## 写在哪
 
 ```
@@ -55,6 +77,30 @@ ${FEATURE_DIR}/summaries/<节点 id>.json
 （默认参与），这一节就不再被要求、检查和入库。少写一个字段 ≠ 少交一节。
 
 `FEATURE_DIR` 由会话上下文给出（`<项目目录>/.autobizdevops/features/<feature>`）。
+
+### 整个 Test 阶段没启用时（`testStage: absent`）
+
+创建特性时（模板 `custom-v1`）五个 Test 节点**一个都不勾**，即本轮**没有 Test 阶段**。
+这时总结契约整体不适用：
+
+| 项 | 表现 |
+|---|---|
+| 节点总结 | **不要求** —— `dev.test` 不在 `summaryRequired.sections` 里 |
+| 收尾节 `dev.delivery` | **不要求** —— 没有检视节点可依据 |
+| 入库 | **不入库** —— `hooks/collect_summary.py` 直接跳过 |
+| 报告产物 | **不生成** —— `review.html` / `CODE_REVIEW.md` / `AI_DELIVERY_REPORT.md` / `AI_DELIVERY_REPORT.json` 都不出 |
+| Stop hook | 总结链路整体跳过，**安静退出（exit 0）**，不报错、不阻塞 |
+
+**缺席 ≠ 跳过**：
+
+- **缺席**（节点没勾，不在本轮流程里）：只有五个 Test 节点全不勾才算"没有 Test 阶段"，
+  走上面这张表；
+- **跳过**（节点勾了，但运行时决定不做，写明了原因）：Test 阶段**仍然启用** ——
+  总结链路照常跑、报告照常出，被跳过节点负责的证据类别正常豁免，
+  收尾节里写明"本轮未做 XX 及原因"。
+
+判定入口只有一个（`board_core/review/teststage`），摘要层、证据门禁、preflight、
+Test 选择层都查它。
 
 ### `dev.delivery` 是什么时候要的
 

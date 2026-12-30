@@ -23,6 +23,7 @@ from hooks.paths import get_plugin_output_workspace  # noqa: E402
 from hooks.update_checkpoint import (  # noqa: E402
     prepare_enable_update,
     prepare_skip_update,
+    summary_required,
     write_enable_hook_logs,
     write_result_json,
     write_skip_hook_logs,
@@ -144,6 +145,12 @@ def main(argv: list[str] | None = None) -> int:
                 skip_nodes=None if enabling else args.skip_node,
                 enable_nodes=args.enable_node if enabling else None,
                 errors_as_message=True,
+                # 「该交哪节」也跟着变（跳过的节点可能影响收尾节）—— 口径同源。
+                required=summary_required(
+                    workspace, feature, result.new_checkpoint or "",
+                    record=(result.records or {}).get(feature)
+                    if isinstance(result.records, dict) else None)
+                if result.ok else None,
             )
         elif not result.ok:
             print("skip 失败:", file=sys.stderr)

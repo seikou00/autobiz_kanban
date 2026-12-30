@@ -24,6 +24,15 @@
 | ``observe`` | 照常检查，缺口写 stderr，**不拦** —— 上线期看误报用 |
 | ``off`` | 不检查，直接放行 |
 
+## 另有一条硬规则：整个 Test 阶段都不启用 → 整个总结链路跳过
+
+创建特性时一个 Test 节点都没勾（``custom-v1`` 模板），这一轮就**没有**
+Test 阶段 —— 也就没有"测试收口"这件事要总结。此时不要求任何节点总结、
+不入库、不生成报告产物（口径见 ``board_core/review/teststage``）。
+
+这条规则**优先于 mode**：配置成 ``enforce`` 也不检查 —— 没东西可检查时
+硬拦只会把用户的流程卡死。
+
 ## 输入输出
 
 - stdin：宿主的 hook 载荷（与 ``require_summary.py`` 同一份，本脚本原样转交）；
@@ -124,6 +133,55 @@ def _first_line(text, limit=400):
     return ""
 
 
+def _pick(payload, payload_keys, env_keys):
+    """依次从载荷与环境变量里取第一个非空值。"""
+    for key in payload_keys:
+        value = payload.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    for key in env_keys:
+        value = os.environ.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return None
+
+
+def _feature_dir(payload):
+    """宿主载荷 → 这次的 feature 产物目录（认不出返回空串）。"""
+    try:
+        from board_core.review import teststage
+    except Exception:
+        return ""
+    feature = _pick(payload, ["feature_id"], ["FEATURE_ID"])
+    if not feature:
+        return ""
+    project_dir = _pick(payload, ["project_dir"], ["PROJECT_DIR", "PROJECT_CODE"])
+    if not project_dir:
+        return ""
+    if not os.path.isabs(project_dir):
+        workspace = _pick(payload, ["plugin_workspace"], ["PLUGIN_WORKSPACE"])
+        if not workspace:
+            return ""
+        project_dir = os.path.join(workspace, project_dir)
+    return teststage.resolve_feature_dir(os.path.normpath(project_dir), feature)
+
+
+def _test_stage_absent(payload):
+    """本轮流程里一个 Test 节点都没有 → 整个总结链路跳过。
+
+    **认不出来就当"没有缺席"** —— 判断失败时宁可照常检查（老口径），
+    也不能因为一次读不到就把门禁整体关掉。
+    """
+    feature_dir = _feature_dir(payload)
+    if not feature_dir:
+        return False
+    try:
+        from board_core.review import teststage
+        return teststage.test_stage_absent(feature_dir)
+    except Exception:
+        return False
+
+
 def main():
     mode, source = resolve_mode()
 
@@ -132,6 +190,15 @@ def main():
         return 0
 
     payload_text = read_stdin_text()
+    payload = _parse_decision(payload_text)
+
+    # **整个 Test 阶段都不启用** → 总结链路整体跳过（优先于 mode）。
+    if _test_stage_absent(payload):
+        emit(sys.stderr,
+             "%s 本轮未启用 Test 阶段（创建特性时一个 Test 节点都没勾）—— "
+             "总结链路整体跳过：不要求总结、不入库、不生成报告产物。\n" % TAG)
+        return 0
+
     # ``require_summary`` 自己从 stdin 读载荷 —— 回填给它，别让两份读法打架。
     sys.stdin = io.StringIO(payload_text)
 

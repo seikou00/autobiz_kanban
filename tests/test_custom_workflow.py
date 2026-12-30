@@ -34,11 +34,16 @@ from hooks.init_workspace import create_feature, init_workspace  # noqa: E402
 
 BOARD_CONFIG = ROOT / "board_core" / "board_config.json"
 
-#: 自定义模板里锁死的节点（主干 + 两个必做 Test 节点）。
+#: 自定义模板里**锁死**的节点（只有主干）。
+#:
+#: **Test 节点不在必选之列** —— 勾了就跑（且那时必需），
+#: 一个都不勾就是「整个 Test 阶段不启用」（见 ``tests/test_test_stage_scope.py``）。
 EXPECTED_REQUIRED = (
     "biz.prd", "dev.specs", "dev.design", "dev.plan", "dev.code",
-    "test.prepare", "dev.test", "ops.cicd", "ops.archive",
+    "ops.cicd", "ops.archive",
 )
+#: 5 个 Test 节点 —— 可勾可不勾。
+TEST_NODES = ("test.prepare", "test.e2e", "test.review", "test.runtime", "dev.test")
 #: 中间三个 Test 节点 —— 可勾可不勾。
 OPTIONAL_TEST_NODES = ("test.e2e", "test.review", "test.runtime")
 
@@ -112,7 +117,8 @@ class CustomCardTests(unittest.TestCase):
         self.assertEqual(card["templateType"], "custom")
         self.assertEqual(card["label"], "自定义")
         self.assertEqual(tuple(card["requiredNodes"]), EXPECTED_REQUIRED)
-        for node_id in OPTIONAL_TEST_NODES:
+        # **Test 节点不在必选之列** —— 勾不勾由人定。
+        for node_id in TEST_NODES:
             self.assertNotIn(node_id, card["requiredNodes"])
 
     def test_默认创建只带必选节点(self):

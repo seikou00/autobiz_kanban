@@ -64,7 +64,8 @@ license: MIT
 每个节点完成并推进 checkpoint 后按 `<插件根目录>/skills/references/ui-continuation-guide.md` 处理阶段完成：
 输出结果并提醒用户回到项目 UI、打开当前 Feature，按看板下一步提示新建对话进入下一个已启用节点，
 不在当前对话直接调用下一节点技能。`test.e2e`、`test.review` 与 `test.runtime` 可按用户决定启用或跳过（须写原因）；
-`test.prepare` 与 `dev.test` 为必需节点。用户口径只落一处：`review/test-context.json.testNodes`：
+`test.prepare` 与 `dev.test` 是**勾选后必需**的节点（模板 `custom-v1` 中可不勾，勾了就必需、存在即锁定）。
+用户口径只落一处：`review/test-context.json.testNodes`：
 
 ```json
 {
@@ -180,8 +181,12 @@ python "<插件根目录>/hooks/stop_services.py" --feature "<特性名>"
 | `test_verification_json` | `review/evidence/verification.json` 缺失、不是合法 JSON、`outcome` 不在约定取值内、或结论不是 `pass`（`incomplete` / `blocked` / `pending` 都不算通过） | 重跑受影响验证并刷新产物；被环境、认证或路由阻塞时先解决阻塞 |
 | `test_evidence_commands` | `commands` 为空（空壳 `{"outcome":"pass"}`），命令缺文本或退出码，或 `outcome=pass` 与某个非 0 退出码自相矛盾 | 逐条记录真正执行过的命令（`phase` / `command` / `exitCode`）；确实整类不适用时用 `review/evidence/not-applicable.json` 声明并写原因 |
 
-`dev.test` 已在 `skipPolicy.lockedNodes` 里**锁定**：看板与脚本都不提供跳过入口。
+`dev.test` 一旦被勾选就已在 `skipPolicy.lockedNodes` 里**锁定**：看板与脚本都不提供跳过入口。
 不做测试的唯一合法路径是把本轮缺口如实写进产物与总结，而不是跳过节点。
+
+**整个 Test 阶段不启用**是另一回事：创建特性时（模板 `custom-v1`）五个 Test 节点一个都不勾，
+即本轮没有 Test 阶段 —— 不要求任何节点总结、不入库、不生成任何报告产物
+（`review.html` / `CODE_REVIEW.md` / `AI_DELIVERY_REPORT.*`），Stop hook 的总结链路整体跳过。
 
 ## 重试与收口上限
 

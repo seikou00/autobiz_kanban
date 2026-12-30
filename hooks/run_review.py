@@ -455,6 +455,21 @@ def main(argv):
         emit(sys.stderr, "[run_review] 看板配置读不到，本次不跑检视\n")
         return 0
 
+    feature_dir = os.path.join(project_dir, ".autobizdevops", "features", feature)
+    # **整个 Test 阶段都不启用 → 本轮没有检视节点** ——
+    # 代码检视（``test.review``）是 Test 阶段的节点；Test 阶段不启用时
+    # 不该产出 ``review.json`` / 报告页（口径见 ``board_core/review/teststage``）。
+    try:
+        from board_core.review import teststage
+        test_stage_absent = teststage.test_stage_absent(feature_dir)
+    except Exception:
+        test_stage_absent = False
+    if test_stage_absent:
+        emit(sys.stdout,
+             "本轮未启用 Test 阶段（创建特性时一个 Test 节点都没勾）—— "
+             "没有代码检视节点，这次不跑检视、不生成报告。\n")
+        return 0
+
     done = summary_contract.completed_nodes(board, checkpoint)
     done_ids = [node["id"] for node in done]
     # 流程记录里"该有哪几节"的中文名（收尾节也在其中）。
@@ -464,7 +479,6 @@ def main(argv):
         emit(sys.stdout, "编码节点还没完成（当前：%s），这次不跑检视。\n" % checkpoint)
         return 0
 
-    feature_dir = os.path.join(project_dir, ".autobizdevops", "features", feature)
     repo_root = find_repo_root(args, feature_dir)
     if not repo_root:
         emit(sys.stderr,

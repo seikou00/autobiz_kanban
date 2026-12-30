@@ -692,7 +692,7 @@ def load_board(path=None):
     return {"nodes": nodes}
 
 
-def completed_nodes(board, checkpoint):
+def completed_nodes(board, checkpoint, node_ids=None):
     """当前 checkpoint 之前（含）已经完成的节点 —— **只含参与总结的**。
 
     **定位用全量节点，输出用参与节点**：先在完整流程里找到 checkpoint 所属
@@ -703,6 +703,11 @@ def completed_nodes(board, checkpoint):
     **按节点顺序判定，不按 checkpoint 链的下标** —— 口径与
     ``board_core/runtime.py::locate()`` 一致：当前 checkpoint 落在哪个节点上，
     就说明前面的节点都已完成；落在节点的"开始"checkpoint 上，则该节点还没完成。
+
+    ``node_ids`` —— 本轮流程里**实际存在**的节点 id 集合（``None`` = 不过滤）。
+    缺席的节点（创建特性时没勾）**不参与**总结要求 —— 否则「整个 Test 阶段
+    都不勾」时，``dev.test`` 的五块总结照样会被要求。口径由
+    ``board_core/review/teststage`` 提供。
     """
     if not isinstance(board, dict) or not isinstance(checkpoint, STRING_TYPES):
         return []
@@ -719,6 +724,9 @@ def completed_nodes(board, checkpoint):
     current = raw[index]
     if _participates(current) and current["checkpoints"][1] == checkpoint:
         done.append(_shape(current))
+    if node_ids is not None:
+        scope = set(str(item) for item in node_ids)
+        done = [node for node in done if node.get("id") in scope]
     return done
 
 
@@ -758,7 +766,12 @@ def delivery_required(board, checkpoint, feature_dir=None, record=None):
        比整节不交强（少了它，交付结论就没有依据与边界说明）；
     3. 检视**该做却没做**（既没跳过、也没有检视结果）时不要求 ——
        没有依据，写出来只会变成没根据的结论。
+
+    **整个 Test 阶段都不启用时一律不要求** —— 本轮没有检视节点，
+    收尾总结没有依据（口径见 ``board_core/review/teststage``）。
     """
+    if feature_dir and _test_stage_absent(feature_dir):
+        return False
     if not review_done(board, checkpoint):
         return False
     if review_skipped(feature_dir, record):
@@ -768,15 +781,71 @@ def delivery_required(board, checkpoint, feature_dir=None, record=None):
     return True
 
 
+def _test_stage_absent(feature_dir):
+    """本轮流程里一个 Test 节点都没有（读不出来时按"没有缺席"处理）。"""
+    try:
+        from .review import teststage
+        return teststage.test_stage_absent(feature_dir)
+    except Exception:
+        return False
+
+
+def _scope_node_ids(feature_dir, record=None):
+    """本轮流程里实际存在的节点 id 集合（``None`` = 不过滤）。
+
+    事实源是 ``board_core/review/teststage`` —— 「本轮有哪些节点」只有
+    一处实现。
+    """
+    if not feature_dir:
+        return None
+    try:
+        from .review import teststage
+        return teststage.effective_node_ids(feature_dir)
+    except Exception:
+        return None
+
+
 def required_sections(board, checkpoint, feature_dir=None, record=None):
     """这次流程**该有哪几节总结** —— 看板已完成的节点 + 该交的收尾节。
 
     **这是"该交什么"的唯一口径** —— 入库脚本、收工兜底、报告页的缺口计算
     都从这里取，别在别处再抄一遍"哪些节点完成了"。
+
+    **只算本轮流程里实际存在的节点** —— 缺席的节点（创建特性时没勾）
+    不要求总结。
     """
-    sections = list(completed_nodes(board, checkpoint))
+    scope = _scope_node_ids(feature_dir, record)
+    sections = list(completed_nodes(board, checkpoint, scope))
     if delivery_required(board, checkpoint, feature_dir, record):
         sections.append(delivery_node())
+    return sections
+
+
+def summary_required(board, checkpoint, feature_dir=None, record=None):
+    """「该交哪节」清单 —— 欠哪一节、文件在哪、写成什么样。
+
+    **口径就是 ``required_sections``**（不另抄一份"哪些节点完成了"），
+    只是把节点字典摊平成调用方能直接用的形状：
+
+    ```python
+    [{"id": "dev.code", "label": "增量编码", "file": ".../summaries/dev.code.json",
+      "hint": "写成这样（尖括号里的换成你自己的话）：..."}]
+    ```
+
+    ``hooks/update_checkpoint.py`` 的返回里带的就是它（字段名 ``summaryRequired``）——
+    文档里说的"欠哪一节、文件在哪、写成什么样"从此有真出处。
+    """
+    sections = []
+    for node in required_sections(board, checkpoint, feature_dir, record):
+        node_id = node.get("id")
+        if not isinstance(node_id, STRING_TYPES) or not node_id:
+            continue
+        sections.append({
+            "id": node_id,
+            "label": node.get("label") or node_id,
+            "file": summary_path(feature_dir, node_id) if feature_dir else None,
+            "hint": template_hint_text(node),
+        })
     return sections
 
 

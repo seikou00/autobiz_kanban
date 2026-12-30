@@ -20,10 +20,13 @@
 
 ## 平时是谁在写总结
 
-**节点推进到"完成"的那一刻**（``hooks/update_checkpoint.py`` 的返回值里有
-``summaryRequired``），宿主 agent 就会把这一节的总结写好并交给
-``hooks/collect_summary.py`` 入库。本 hook 是**兜底**：万一那一轮没写、
+**节点推进到"完成"的那一刻**（``hooks/update_checkpoint.py --json`` 的返回值里有
+``summaryRequired`` —— 欠哪一节、文件在哪、写成什么样），宿主 agent 就会把这一节的总结写好
+并交给 ``hooks/collect_summary.py`` 入库。本 hook 是**兜底**：万一那一轮没写、
 或者入库失败没被发现，这里把它揪出来。
+
+**整个 Test 阶段没启用时**（创建特性时五个 Test 节点一个都不勾），总结链路整体跳过：
+本 hook 直接安静退出（exit 0），不要求总结、不入库、不生成任何报告产物。
 
 ## 入库失败不再静默
 
@@ -188,22 +191,17 @@ def _refresh_report(feature_dir):
                          "下次跑检视会重出）：%s\n" % error)
 
 
-def _evcheck_problems(feature_dir, repo_root, node_id):
-    """跑一遍**证据自检**（``board_core.review.evcheck``）→ ``(errors, warnings)``。
+def _test_stage_absent(feature_dir):
+    """本轮流程里一个 Test 节点都没有（认不出来时按"没有缺席"处理）。"""
+    try:
+        from board_core.review import teststage
+        return teststage.test_stage_absent(feature_dir)
+    except Exception:
+        return False
 
-    **为什么在这里跑** —— ``hooks/evidence_check.py`` 不是 hook，Stop 链路里
-    跑的是 ``preflight.check_all``（不含 evcheck），于是「总结写了通过、
-    关联用例没全通过」这类最典型的假绿在自动链路里没人拦。
 
-    **不重复跑 preflight** —— preflight 已经单独跑过并单独计数；
-    这里只取 evcheck 自己的那些检查。
-
-    **单个检查跑不起来不算 ERROR** —— 体检工具自己坏了不该把用户的流程卡住，
-    只当没查到。
-
-    每条结果都带上 ``check`` 字段（检查名）—— 调用方据此**按节点分组**
-    （见 ``evcheck.runs_for_node``）。
-    """
+def _run_evcheck(feature_dir, repo_root, node_id):
+    """真跑一遍证据自检 → ``(errors, warnings)``。"""
     from board_core.review import evcheck
 
     errors = []
@@ -259,6 +257,39 @@ def _evcheck_problems(feature_dir, repo_root, node_id):
     return errors, warnings
 
 
+def _evcheck_problems(feature_dir, repo_root, node_id):
+    """跑一遍**证据自检**（``board_core.review.evcheck``）→ ``(errors, warnings)``。
+
+    **为什么在这里跑** —— ``hooks/evidence_check.py`` 不是 hook，Stop 链路里
+    跑的是 ``preflight.check_all``（不含 evcheck），于是「总结写了通过、
+    关联用例没全通过」这类最典型的假绿在自动链路里没人拦。
+
+    **不重复跑 preflight** —— preflight 已经单独跑过并单独计数；
+    这里只取 evcheck 自己的那些检查。
+
+    **单个检查跑不起来不算 ERROR** —— 体检工具自己坏了不该把用户的流程卡住，
+    只当没查到。
+
+    每条结果都带上 ``check`` 字段（检查名）—— 调用方据此**按节点分组**
+    （见 ``evcheck.runs_for_node``）。
+
+    **输入没变就复用上次的结论** —— Stop hook 每个步骤都会跑一遍，
+    产物没动时重跑一遍纯浪费（口径见 ``board_core/review/incremental``）。
+    """
+    try:
+        from board_core.review import incremental
+        fingerprint = incremental.checks_fingerprint(feature_dir, repo_root)
+        cached, _ = incremental.cached(
+            feature_dir, "evcheck", fingerprint,
+            lambda: _run_evcheck(feature_dir, repo_root, node_id))
+        if isinstance(cached, dict):
+            return list(cached.get("errors") or []), list(cached.get("warnings") or [])
+    except Exception:
+        pass
+    errors, warnings = _run_evcheck(feature_dir, repo_root, node_id)
+    return errors, warnings
+
+
 def main():
     payload = read_stdin()
 
@@ -289,6 +320,15 @@ def main():
 
     feature_dir = os.path.join(project_dir, ".autobizdevops", "features", feature)
     summaries_dir = os.path.join(feature_dir, "summaries")
+    # **整个 Test 阶段都不启用 → 总结链路整体跳过** ——
+    # 创建特性时一个 Test 节点都没勾，这一轮就没有"测试收口"要总结；
+    # 按「全关」口径：不要求总结、不入库、不生成报告产物
+    # （口径见 ``board_core/review/teststage``）。
+    if _test_stage_absent(feature_dir):
+        emit(sys.stderr,
+             "[require_summary] 本轮未启用 Test 阶段 —— 总结链路整体跳过"
+             "（不要求总结、不入库、不生成报告产物）。\n")
+        return 0
     # **该交哪几节** —— 看板已完成的节点 + 该交的收尾节（见 summary_contract）。
     done = summary_contract.required_sections(board, checkpoint, feature_dir)
     done_ids = [node["id"] for node in done]
@@ -466,7 +506,7 @@ def main():
         from board_core.review import preflight
         current_node = node_scope.resolve_session_node(
             feature_dir, session_id, _used_skills(payload))
-        if preflight.test_stage_reached(board, checkpoint):
+        if preflight.test_stage_reached(board, checkpoint, feature_dir):
             # **全量口径** —— 只用来判断「能不能停服务」（见下面的收工标记）。
             # 这里跑全量是对的：e2e 会话正在写的半成品会让全量口径报错，
             # 报出来就**不落标记** → 服务留着给 e2e 用，正是我们要的。
@@ -507,7 +547,7 @@ def main():
     try:
         from board_core.review import evcheck as evcheck_module
         from board_core.review import preflight as preflight_module
-        if preflight_module.test_stage_reached(board, checkpoint):
+        if preflight_module.test_stage_reached(board, checkpoint, feature_dir):
             all_errors, all_warnings = _evcheck_problems(
                 feature_dir, repo_root or "", summary_contract.TEST_NODE_ID)
             # **全量口径** —— 只用来判断「能不能停服务」（见下面的收工标记）。

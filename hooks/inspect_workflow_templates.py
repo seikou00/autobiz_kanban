@@ -18,6 +18,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from board_core.contracts import BoardConfigError, load_board_config  # noqa: E402
+from board_core.review.teststage import TEST_NODE_IDS  # noqa: E402
 from board_core.workflow_closure import solve_node_closure  # noqa: E402
 from board_core.workflow_compiler import (  # noqa: E402
     WorkflowCompileError,
@@ -55,6 +56,9 @@ def _node_catalog(base_config: dict) -> list[dict]:
             "group": node.get("group", ""),
             "skill": node.get("skill", ""),
             "description": node.get("description", ""),
+            # **Test 阶段节点** —— UI 靠它把 Test 节点摆成一组，
+            # 并允许「一个都不勾」（整个 Test 阶段不启用）。
+            "testStage": node.get("id") in TEST_NODE_IDS,
             "inputs": [
                 {
                     "path": artifact.get("path", ""),
@@ -122,7 +126,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument(
         "--template",
         default=None,
-        help="closure 模式下并集该模板的 requiredNodes（如 custom-v1 必含主干 + test.prepare + dev.test），保证预览与创建一致",
+        help="closure 模式下并集该模板的 requiredNodes（如 custom-v1 必含主干节点；Test 节点不在必含之列 —— 一个都不勾即整个 Test 阶段不启用），保证预览与创建一致",
     )
     args = parser.parse_args(argv)
 

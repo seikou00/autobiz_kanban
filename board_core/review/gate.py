@@ -204,7 +204,13 @@ def required_classes(repo_root, feature_dir=""):
     **测试节点选择允许「不做」的类别不算必需** —— 轻量预设或被跳过
     节点豁免的类别不算必需（口径在 ``testselection.allows_skip``，
     读不到新选择数据时回退 ``testdepth``）。
+
+    **整个 Test 阶段都不启用时一律没有必需类别** —— 12 个类别全部由
+    Test 节点产出（见 ``GATE_CLASS_OWNERS``），没人跑就没有人要交；
+    点名要它们只会让这一轮永远过不去（口径见 ``teststage``）。
     """
+    if feature_dir and _test_stage_absent(feature_dir):
+        return []
     classes = _detected_classes(repo_root, feature_dir)
     if not feature_dir:
         return classes
@@ -229,6 +235,15 @@ def required_classes(repo_root, feature_dir=""):
                     if not testdepth.allows_skip(depth, name)]
         except Exception:
             return classes
+
+
+def _test_stage_absent(feature_dir):
+    """本轮流程里一个 Test 节点都没有（读不出来时按"没有缺席"处理）。"""
+    try:
+        from . import teststage
+        return teststage.test_stage_absent(feature_dir)
+    except Exception:
+        return False
 
 
 def _detected_classes(repo_root, feature_dir=""):

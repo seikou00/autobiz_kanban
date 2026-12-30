@@ -243,6 +243,15 @@ def stop_allowed(feature_dir):
     """
     marker = read_marker(feature_dir)
     if not marker:
+        # **整个 Test 阶段都不启用 → 没有收工检查要跑** ——
+        # 这一轮压根没有 Test 节点（也就没有实时探活那套收工检查），
+        # 不该因为"检查没跑过"把服务永远留着（口径见 ``teststage``）。
+        try:
+            from . import teststage
+            if teststage.test_stage_absent(feature_dir):
+                return True, u"本轮未启用 Test 阶段 —— 没有收工检查要跑。"
+        except Exception:
+            pass
         return False, (u"收工检查（preflight_check.py --finish）还没跑过 —— "
                        u"现在停服务，收工检查里的实时探活必然失败，两边互锁。"
                        u"正确顺序：" + STOP_ORDER)

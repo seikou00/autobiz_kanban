@@ -136,6 +136,15 @@ def _refresh_report(feature_dir):
                          "下次跑检视会重出）：%s\n" % error)
 
 
+def _test_stage_absent(feature_dir):
+    """本轮流程里一个 Test 节点都没有（认不出来时按"没有缺席"处理）。"""
+    try:
+        from board_core.review import teststage
+        return teststage.test_stage_absent(feature_dir)
+    except Exception:
+        return False
+
+
 def main(argv):
     args = parse_args(argv)
 
@@ -170,6 +179,15 @@ def main(argv):
         return 0
 
     feature_dir = os.path.join(project_dir, ".autobizdevops", "features", feature)
+    # **整个 Test 阶段都不启用 → 总结链路整体跳过** ——
+    # 创建特性时一个 Test 节点都没勾，这一轮就没有"测试收口"要总结；
+    # 按「全关」口径：不要求总结、不入库、不生成报告产物
+    # （口径见 ``board_core/review/teststage``）。
+    if _test_stage_absent(feature_dir):
+        emit(sys.stderr,
+             "[collect_summary] 本轮未启用 Test 阶段 —— 总结链路整体跳过"
+             "（不要求总结、不入库、不生成报告产物）。\n")
+        return 0
     # **该交哪几节** —— 看板已完成的节点 + 该交的收尾节（见 summary_contract）。
     all_done = summary_contract.required_sections(board, checkpoint, feature_dir)
     # **要处理哪几节** —— 在"该交的"之外，**文件已经写好的收尾节也要处理**：
@@ -198,6 +216,7 @@ def main(argv):
         feature_dir, feature, project_code, os.path.basename(project_dir))
 
     stored = []
+    stored_new = []
     missing = []
     failed = []
     warned = []
@@ -247,13 +266,17 @@ def main(argv):
         if ok:
             summary_store.mark_stored(feature_dir, node["id"], parsed)
             stored.append({"node": node["id"], "label": node["label"], "state": "已入库"})
+            stored_new.append(node["id"])
         else:
             summary_store.mark_error(feature_dir, node["id"], detail)
             failed.append({"node": node["id"], "label": node["label"], "reason": detail})
 
     # **报告页是快照** —— 入库后重出一份（**只重出一次**，不是每节一次）：
     # 重出时会**重算总体结论**，后入库的总结才进得了页面顶部与「阻断及风险关注问题」。
-    if stored:
+    #
+    # **只有真的入了新的才重出** —— 「已在库」（这一轮没改内容）时重出是白花
+    # 时间：报告要读的东西一个都没变。
+    if stored_new:
         _refresh_report(feature_dir)
 
     payload = {

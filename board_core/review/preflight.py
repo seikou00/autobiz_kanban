@@ -175,6 +175,7 @@ from . import node_scope
 from . import skipped as review_skipped
 from . import testdepth
 from . import testselection
+from . import teststage
 from .safewrite import to_text
 
 ERROR = "error"
@@ -3575,19 +3576,38 @@ def check_early_http_probe(feature_dir, finishing=False):
 # ── 对外入口 ────────────────────────────────────────────────────────────
 
 
-TEST_NODE_ID = "dev.test"
+#: 「测试验收与收口」节点 id —— 统一从 ``teststage`` 取，别再各处手写字符串。
+TEST_NODE_ID = teststage.VERIFY_NODE_ID
 
 
-def test_stage_reached(board, checkpoint):
+def _test_stage_absent(feature_dir):
+    """本轮流程里一个 Test 节点都没有（读不出来时按"没有缺席"处理）。"""
+    try:
+        return teststage.test_stage_absent(feature_dir)
+    except Exception:
+        return False
+
+
+def test_stage_reached(board, checkpoint, feature_dir=None):
     """流程走到测试阶段了吗（没到就别拿前置检查去卡人）。
 
     口径与 ``board_core/summary.py::completed_nodes`` 一致 ——
     按**节点顺序**判定，不按 checkpoint 链的下标。Test 阶段现在由多个
     子节点组成（``test.prepare`` / ``test.runtime`` / ``test.e2e`` /
     ``dev.test``），任意一个 Test 子节点的 checkpoint 都算已经进入测试阶段。
+
+    **整个 Test 阶段都不启用时永远返回 False** —— 没有 Test 节点，
+    就没有前置可查（口径见 ``board_core/review/teststage``）。
+
+    ``feature_dir`` 给了就按**本轮流程**判定（创建特性时一个 Test 节点
+    都没勾 → 缺席）；没给就退回"看板里有 Test 节点就算有"。
     """
+    if not board or not checkpoint:
+        return False
+    if feature_dir and _test_stage_absent(feature_dir):
+        return False
     nodes = _nodes_of(board)
-    if not nodes or not checkpoint:
+    if not nodes:
         return False
     test_ids = set(testselection.node_ids()) | {TEST_NODE_ID}
     test_indexes = []
@@ -4349,8 +4369,42 @@ def check_scope(feature_dir):
     return problems
 
 
+def _check_fingerprint(feature_dir):
+    """前置检查的**输入指纹** —— 特性目录内容 + 仓库状态。
+
+    **判不出输入有没有变时返回空串** —— 空串意味着"必须重算"
+    （跳过 = 用旧结论 = 漏检）。
+    """
+    try:
+        from . import incremental
+        return incremental.checks_fingerprint(feature_dir)
+    except Exception:
+        return ""
+
+
 def check_all(feature_dir):
-    """跑完全部前置检查 → 问题列表（与 ``evcheck`` 同一结构）。"""
+    """跑完全部前置检查 → 问题列表（与 ``evcheck`` 同一结构）。
+
+    **输入没变就复用上次的结论** —— Stop hook 每个步骤都会跑一遍，
+    产物没动时重跑一遍纯浪费（实测一次 0.1 秒，大仓库上更久）。
+    """
+    if _test_stage_absent(feature_dir):
+        # **整个 Test 阶段都不启用** —— 没有任何前置可查，也没人要交证据。
+        # （口径见 ``board_core/review/teststage``）
+        return []
+    try:
+        from . import incremental
+        fingerprint = _check_fingerprint(feature_dir)
+        problems, _ = incremental.cached(
+            feature_dir, "preflight:all", fingerprint,
+            lambda: _run_all_checks(feature_dir))
+        return list(problems or [])
+    except Exception:
+        return list(_run_all_checks(feature_dir) or [])
+
+
+def _run_all_checks(feature_dir):
+    """真正跑一遍全部前置检查（**不缓存**）。"""
     problems = []
     waived = _e2e_checks_waived(feature_dir)
     groups = [
@@ -4492,11 +4546,21 @@ def check_for_node(feature_dir, node_id):
     节点认不出来（不是看板节点 / 没有阶段口径）→ 返回**空列表** ——
     调用方据此放行：门禁认不出归属时**宁可少拦，也不能让一个节点去补
     另一个节点的产物**。
+
+    **输入没变就复用上次的结论**（口径与 ``check_all`` 一致）。
     """
     runner = NODE_CHECK_SCOPES.get(node_id or "")
     if runner is None:
         return []
-    return list(runner(feature_dir) or [])
+    try:
+        from . import incremental
+        fingerprint = _check_fingerprint(feature_dir)
+        problems, _ = incremental.cached(
+            feature_dir, "preflight:node:%s" % (node_id or ""), fingerprint,
+            lambda: list(runner(feature_dir) or []))
+        return list(problems or [])
+    except Exception:
+        return list(runner(feature_dir) or [])
 
 
 def problem_owners(problem):

@@ -115,7 +115,9 @@ NODE_REGISTRY = (
         "skill": "autodev-test-review",
         "checkpoints": ("test_review_in_progress", "test_review_done"),
         "policy": "optional",
-        "waives": (),
+        # **归属本节点的证据类别** —— 节点不在本轮流程里（创建时没勾）
+        # 或被人明确跳过时，这些类别一并豁免（没人产出，就别点名要）。
+        "waives": ("independentReview",),
         "evidence": (
             "review/review.json", "review/summary.json",
             "CODE_REVIEW.md",
@@ -130,7 +132,9 @@ NODE_REGISTRY = (
         # **可跳过** —— 服务与编译在「测试准备」节点已经做完，这个节点只做
         # 定向单测与版本回归测试；用户不想要定向单测时可以跳过（须写原因）。
         "policy": "optional",
-        "waives": ("abCompare",),
+        # 编译 / 单测 / 版本回归测试都是**这个节点产出**的（见
+        # ``gate.GATE_CLASS_OWNERS``）—— 它不跑，这些证据就没人产出。
+        "waives": ("compile", "unitTest", "differentialTest", "abCompare"),
         "evidence": (
             "review/evidence/unit-test.json",
             "review/evidence/differential-test.json",
@@ -143,7 +147,12 @@ NODE_REGISTRY = (
         "skill": "autodev-test-verify",
         "checkpoints": ("test_verify_in_progress", "test_done"),
         "policy": "required",
-        "waives": (),
+        # 验收判定 / 质量底线 / 新鲜验证 / 测试有效性 / 运行时检查 / 覆盖率
+        # 都是**这个节点产出**的（见 ``gate.GATE_CLASS_OWNERS``）。
+        "waives": (
+            "acceptance", "qualityFloor", "freshVerification",
+            "testEffectiveness", "runtimeCheck", "coverage",
+        ),
         "evidence": (
             "review/evidence/verification.json",
             "review/evidence/acceptance.json",
@@ -547,6 +556,12 @@ def _finalize(selection):
     if options.get(E2E_NODE, {}).get("required") is True:
         required.append(E2E_NODE)
 
+    # **「缺席」与「跳过」是两件事** ——
+    # - 缺席（创建特性时没勾这个节点）→ 节点根本不在本轮流程里，
+    #   「必需节点不能跳过」这条报错不适用（没人要求它做），它也不进 required；
+    # - 跳过（节点在流程里，人决定不做）→ 必需节点仍然报错。
+    required = [node_id for node_id in required if not _is_absent(decisions, node_id)]
+
     # 显式跳过必需节点 → 不静默接受。
     for node_id in required:
         entry = decisions.get(node_id) or {}
@@ -607,7 +622,7 @@ def _finalize(selection):
             continue
         if node_id not in explicit_nodes:
             continue
-        if spec.get("policy") == "required":
+        if spec.get("policy") == "required" and not _is_absent(decisions, node_id):
             # 必需节点被跳过是错误（上面已报）—— 不因此放宽门禁。
             continue
         for cls in spec.get("waives") or ():
@@ -939,15 +954,14 @@ def node_skip_reason(selection, node_id):
 
 
 def _state_record(feature_dir):
-    """feature 目录 → 项目 ``state.json`` 里这条 feature 的记录。"""
-    if not feature_dir:
-        return {}
-    project_dir = os.path.dirname(os.path.dirname(os.path.dirname(feature_dir)))
-    payload = _read_json(os.path.join(project_dir, ".autobizdevops", "state.json"))
-    features = payload.get("features") if isinstance(payload, dict) else {}
-    name = os.path.basename(os.path.normpath(feature_dir))
-    record = features.get(name) if isinstance(features, dict) else None
-    return record if isinstance(record, dict) else {}
+    """feature 目录 → 项目 ``state.json`` 里这条 feature 的记录。
+
+    **统一走 ``teststage``** —— 「这条 feature 的记录」只有一处实现，
+    别在两个模块里各读一遍 ``state.json``（读法一漂移，两边就对不上了）。
+    """
+    from . import teststage
+
+    return teststage.record_for_feature(feature_dir)
 
 
 def runtime_skipped_nodes(feature_dir):
@@ -971,6 +985,23 @@ def runtime_skip_reasons(feature_dir):
 ABSENT_NODE_REASON = u"本轮流程未包含该节点（创建特性时未勾选）"
 
 
+def _is_absent(decisions, node_id):
+    """这个节点是不是**缺席**（创建特性时没勾，压根不在本轮流程里）。
+
+    **缺席 ≠ 跳过** ——
+
+    - 缺席：节点不在流程里，没有人会去做它（不报错、不进 required，
+      但它负责的证据类别要豁免 —— 没人产出，就别点名要）；
+    - 跳过：节点在流程里，人决定不做（必需节点仍然报错）。
+    """
+    entry = (decisions or {}).get(node_id)
+    if not isinstance(entry, dict):
+        return False
+    if entry.get("state") != SKIPPED:
+        return False
+    return str(entry.get("reason") or "") == ABSENT_NODE_REASON
+
+
 def workflow_node_ids(feature_dir):
     """这条 feature **实际流程**里的节点 id 集合。
 
@@ -987,6 +1018,19 @@ def workflow_node_ids(feature_dir):
     return node_ids or None
 
 
+def workflow_scope_node_ids(feature_dir):
+    """本轮流程里的节点 id 集合（含模板合并后的结果）。
+
+    与 :func:`workflow_node_ids` 的区别：这里走的是**模板解析后的有效集合**
+    （例如 ``lite-v1`` 这种固定链模板本身就没有 Test 节点），
+    口径统一由 ``board_core.review.teststage`` 提供 —— 「本轮有哪些节点」
+    只有一处实现。
+    """
+    from . import teststage
+
+    return teststage.effective_node_ids(feature_dir)
+
+
 def _apply_workflow_scope(selection, feature_dir):
     """自定义流程下，Test 节点的口径**以创建特性时勾了什么为准**。
 
@@ -997,17 +1041,20 @@ def _apply_workflow_scope(selection, feature_dir):
       盖掉（例如「本次无前端改动就不做端到端」这种自动判定）。
 
     用户自己在 ``review/test-context.json`` 里写过的决定**优先** —— 这里只补
-    没有被人明确决定过的节点。必需节点（``test.prepare`` / ``dev.test``）在模板里
-    被锁死，不该缺席；真缺席了由流程本身报错，不在这里静默跳过。
+    没有被人明确决定过的节点。
+
+    **必需节点（``test.prepare`` / ``dev.test``）也会缺席** —— 创建特性时
+    一个 Test 节点都没勾是**合法选择**（整个 Test 阶段不启用）。这时它们
+    记成「缺席」而不是「跳过」：不报「必需节点不能跳过」，也不进 required。
     """
-    node_ids = workflow_node_ids(feature_dir)
+    node_ids = workflow_scope_node_ids(feature_dir)
     if node_ids is None or not isinstance(selection, dict):
         return
     decisions = selection.setdefault("decisions", {})
     explicit = list(selection.get("explicitNodes") or [])
     for item in NODE_REGISTRY:
         node_id = item.get("id")
-        if not node_id or item.get("policy") == "required":
+        if not node_id:
             continue
         if node_id in explicit:
             # 人已经明确决定过（写进 testNodes 或看板跳过）—— 不动。
