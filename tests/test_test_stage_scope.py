@@ -121,6 +121,31 @@ class AbsentStageEffectsTests(unittest.TestCase):
         self.assertNotIn("dev.test", ids)
         self.assertNotIn("dev.delivery", ids)
 
+    def test_缺席时任何节点总结都不要求(self):
+        """**「全关」口径 —— 连主干节点也不要求**。
+
+        少了这一条就会出这样的事：流程提示还让 agent 交 ``biz.prd`` 的总结，
+        而收工门禁早就整体跳过了 —— 提示说"缺了会被拦"，实际没人拦，
+        agent 白写一节总结，页面上还什么都没有。
+        """
+        for checkpoint in ("prd_done", "specs_done", "design_done",
+                           "plan_done", "code_done"):
+            sections = summary_contract.required_sections(
+                self.board, checkpoint, self.p.feature_dir)
+            self.assertEqual(sections, [], "checkpoint=%s 仍然要求总结" % checkpoint)
+
+    def test_缺席时不提示要交总结(self):
+        """``update_checkpoint`` 的输出不能再说"接下来要交几节总结"。"""
+        from hooks import update_checkpoint
+
+        payload = update_checkpoint.summary_required(
+            Path(self.p.project_dir), "F", "code_done")
+        self.assertEqual(payload["sections"], [])
+        lines = update_checkpoint.render_summary_required(payload)
+        text = "\n".join(lines)
+        self.assertIn("不要写任何节点总结", text)
+        self.assertNotIn("接下来要交", text)
+
     def test_收尾节也不要求(self):
         self.assertFalse(summary_contract.delivery_required(
             self.board, "code_done", self.p.feature_dir))
@@ -200,14 +225,12 @@ class SummaryRequiredTests(unittest.TestCase):
         self.addCleanup(self.p.cleanup)
         self.board = summary_contract.load_board()
 
-    def test_缺席时清单里没有Test相关节(self):
+    def test_缺席时清单是空的(self):
+        """缺席 → 一节都不该交（主干节点也不交）。"""
         self.p.write_state(_record("custom-v1", TRUNK))
         sections = summary_contract.summary_required(
             self.board, "code_done", self.p.feature_dir)
-        ids = [item["id"] for item in sections]
-        self.assertIn("dev.code", ids)
-        self.assertNotIn("dev.test", ids)
-        self.assertNotIn("dev.delivery", ids)
+        self.assertEqual(sections, [])
 
     def test_启用时清单里有dev_test(self):
         self.p.write_state(_record("custom-v1", TRUNK + ("test.prepare", "dev.test")))
@@ -216,7 +239,7 @@ class SummaryRequiredTests(unittest.TestCase):
         self.assertIn("dev.test", [item["id"] for item in sections])
 
     def test_每一节都带文件路径与写法提示(self):
-        self.p.write_state(_record("custom-v1", TRUNK))
+        self.p.write_state(_record("custom-v1", TRUNK + ("dev.test",)))
         sections = summary_contract.summary_required(
             self.board, "code_done", self.p.feature_dir)
         self.assertTrue(sections)
@@ -232,7 +255,7 @@ class SummaryRequiredTests(unittest.TestCase):
         payload = update_checkpoint.summary_required(
             Path(self.p.project_dir), "F", "code_done")
         self.assertEqual(payload["testStage"], "absent")
-        self.assertNotIn("dev.test", [item["id"] for item in payload["sections"]])
+        self.assertEqual(payload["sections"], [])
 
         self.p.write_state(_record("custom-v1", TRUNK + ("dev.test",)))
         payload = update_checkpoint.summary_required(

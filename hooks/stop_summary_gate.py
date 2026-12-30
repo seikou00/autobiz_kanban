@@ -196,7 +196,8 @@ def main():
     if _test_stage_absent(payload):
         emit(sys.stderr,
              "%s 本轮未启用 Test 阶段（创建特性时一个 Test 节点都没勾）—— "
-             "总结链路整体跳过：不要求总结、不入库、不生成报告产物。\n" % TAG)
+             "总结链路整体跳过：任何节点总结都不要求（含主干节点），"
+             "不入库、不生成报告产物。\n" % TAG)
         return 0
 
     # ``require_summary`` 自己从 stdin 读载荷 —— 回填给它，别让两份读法打架。

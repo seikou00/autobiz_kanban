@@ -303,8 +303,10 @@ python "<插件根目录>/hooks/prepare_test.py" --feature "<特性名>" --stage
 ## 九、执行约束
 
 1. **Test 阶段整体可配置，但在流程内不可跳过**。创建特性时（自定义模板 `custom-v1`）
-   五个 Test 节点**一个都不勾**，即本轮整个 Test 阶段不启用：不要求任何节点总结、不入库、
-   不生成任何报告产物（`review.html` / `CODE_REVIEW.md` / `AI_DELIVERY_REPORT.*`），
+   五个 Test 节点**一个都不勾**，即本轮整个 Test 阶段不启用：**任何节点总结都不要求**
+   （主干节点 `biz.prd` / `dev.specs` / `dev.design` / `dev.plan` / `dev.code` 也不要求，
+   `summaries/` 一律不用写）、不入库、不生成任何报告产物
+   （`review.html` / `CODE_REVIEW.md` / `AI_DELIVERY_REPORT.*`），
    Stop hook 的总结链路整体安静跳过。节点一旦被勾选，它就落在 `workflow.skipPolicy.lockedNodes`
    里锁定，看板与跳过脚本均不提供跳过入口 —— 此时不做测试的唯一合规路径是将本轮缺口如实
    记录于产物与总结，而不是跳过节点。

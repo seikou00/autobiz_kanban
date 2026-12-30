@@ -976,7 +976,13 @@ def render_summary_required(required: dict | None) -> list[str]:
     sections = required.get("sections")
     if not isinstance(sections, list) or not sections:
         if required.get("testStage") == "absent":
-            return ["本轮未启用 Test 阶段 —— 总结链路整体跳过（不要求总结、不入库、不出报告产物）。"]
+            # **缺席时的说法必须斩钉截铁** —— 提示还让 agent 交总结，
+            # 而收工门禁其实早就整体跳过了，agent 会白写一节。
+            return [
+                "本轮未启用 Test 阶段（创建特性时一个 Test 节点都没勾）—— "
+                "总结链路整体跳过：**不要写任何节点总结**"
+                "（<FEATURE_DIR>/summaries/ 一律不用写），不入库、不生成任何报告产物。"
+            ]
         return []
     lines = ["接下来要交 %d 节总结（缺了会被 Stop hook 拦下）：" % len(sections)]
     for item in sections:

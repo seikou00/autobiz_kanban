@@ -186,7 +186,7 @@ def main(argv):
     if _test_stage_absent(feature_dir):
         emit(sys.stderr,
              "[collect_summary] 本轮未启用 Test 阶段 —— 总结链路整体跳过"
-             "（不要求总结、不入库、不生成报告产物）。\n")
+             "（任何节点总结都不要求，含主干节点；不入库、不生成报告产物）。\n")
         return 0
     # **该交哪几节** —— 看板已完成的节点 + 该交的收尾节（见 summary_contract）。
     all_done = summary_contract.required_sections(board, checkpoint, feature_dir)

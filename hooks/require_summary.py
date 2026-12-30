@@ -26,7 +26,8 @@
 或者入库失败没被发现，这里把它揪出来。
 
 **整个 Test 阶段没启用时**（创建特性时五个 Test 节点一个都不勾），总结链路整体跳过：
-本 hook 直接安静退出（exit 0），不要求总结、不入库、不生成任何报告产物。
+本 hook 直接安静退出（exit 0），**任何节点总结都不要求**（含主干节点）、不入库、
+不生成任何报告产物。
 
 ## 入库失败不再静默
 
@@ -327,7 +328,7 @@ def main():
     if _test_stage_absent(feature_dir):
         emit(sys.stderr,
              "[require_summary] 本轮未启用 Test 阶段 —— 总结链路整体跳过"
-             "（不要求总结、不入库、不生成报告产物）。\n")
+             "（任何节点总结都不要求，含主干节点；不入库、不生成报告产物）。\n")
         return 0
     # **该交哪几节** —— 看板已完成的节点 + 该交的收尾节（见 summary_contract）。
     done = summary_contract.required_sections(board, checkpoint, feature_dir)

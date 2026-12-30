@@ -813,7 +813,17 @@ def required_sections(board, checkpoint, feature_dir=None, record=None):
 
     **只算本轮流程里实际存在的节点** —— 缺席的节点（创建特性时没勾）
     不要求总结。
+
+    **整个 Test 阶段都不启用时，这里返回空** —— 「全关」口径：
+    **任何节点总结都不要求**（含主干节点），一个都不写、一个都不入库，
+    也不生成任何报告产物（口径见 ``board_core/review/teststage``）。
+
+    少了这一条就会出这样的事：流程提示还让 agent 交 ``biz.prd`` 的总结，
+    而收工门禁其实早就整体跳过了 —— 提示说"缺了会被拦"，实际根本没人拦，
+    agent 白写一节总结，页面上还什么都没有。
     """
+    if feature_dir and _test_stage_absent(feature_dir):
+        return []
     scope = _scope_node_ids(feature_dir, record)
     sections = list(completed_nodes(board, checkpoint, scope))
     if delivery_required(board, checkpoint, feature_dir, record):

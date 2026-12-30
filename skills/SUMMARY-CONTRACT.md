@@ -85,11 +85,16 @@ ${FEATURE_DIR}/summaries/<节点 id>.json
 
 | 项 | 表现 |
 |---|---|
-| 节点总结 | **不要求** —— `dev.test` 不在 `summaryRequired.sections` 里 |
+| **任何节点总结** | **一律不要求** —— **主干节点（`biz.prd` / `dev.specs` / `dev.design` / `dev.plan` / `dev.code`）也不要求**，`summaryRequired.sections` 是空的 |
 | 收尾节 `dev.delivery` | **不要求** —— 没有检视节点可依据 |
+| 要不要写 `summaries/*.json` | **一个都不用写** —— `update_checkpoint.py` 的输出会直接说"不要写任何节点总结" |
 | 入库 | **不入库** —— `hooks/collect_summary.py` 直接跳过 |
 | 报告产物 | **不生成** —— `review.html` / `CODE_REVIEW.md` / `AI_DELIVERY_REPORT.md` / `AI_DELIVERY_REPORT.json` 都不出 |
 | Stop hook | 总结链路整体跳过，**安静退出（exit 0）**，不报错、不阻塞 |
+
+**这一点最容易搞错**：缺席不是"Test 那几节不交、别的照交" —— 是**整轮都不交**。
+流程提示说"缺了会被 Stop hook 拦下"这句话在缺席时**不成立**（门禁已整体跳过），
+所以别去写那几节总结：写了也不会入库，页面上同样什么都没有。
 
 **缺席 ≠ 跳过**：
 

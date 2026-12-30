@@ -10,7 +10,7 @@ version: v1.4.0
 - Specs、Design、Plan 默认在主会话执行，局部问题定向查证；只有范围明确且有独立检索价值时才使用 `Explore-autodev`。Design 独立审查用于用户要求或高风险变更；Plan 保留一次聚焦的语义回检，修复后按影响范围复核；Code 按固定 Workflow 执行。
 - 所有阶段启动 Python 脚本时统一使用 `python -X utf8 <script.py>`；它等效于设置 `PYTHONUTF8=1`，并兼容 Windows、macOS 与 Linux。不得裸运行 `python <script.py>`，也不得只依赖 `PYTHONIOENCODING`。
 - **命令一条一条跑**：不要用 `cd <目录> && <命令>` 把多条命令拼成一条，也不要随手接管道或 `2>&1`。宿主会直接拒掉这种复合写法（`Command forbidden: unsupported or dynamic shell syntax`），被拒后改成单命令形态重跑，不要重试原命令。脚本路径写绝对路径（`"<插件根目录>/hooks/xxx.py"`）。详见 `<插件根目录>/skills/references/command-execution.md`。
-- **节点完成必须交总结**：每个节点推进到"完成"checkpoint 后，把这一节写到 `<FEATURE_DIR>/summaries/<节点 id>.json`（形状与口径见 `SUMMARY-CONTRACT.md`）；`update_checkpoint.py --json` 的返回里带 `summaryRequired`，写着欠哪一节、文件在哪、写成什么样（不带 `--json` 时同一份清单会以文字形式打在输出后面）。收工时 `hooks/stop_summary_gate.py` 会拦下缺总结的一轮 —— 别把这当提示，它是门禁。创建特性时五个 Test 节点一个都不勾（`summaryRequired.testStage` 为 `absent`）时，本轮没有 Test 阶段，总结链路整体跳过 —— 不要求总结、不入库、不出报告产物。
+- **节点完成必须交总结**：每个节点推进到"完成"checkpoint 后，把这一节写到 `<FEATURE_DIR>/summaries/<节点 id>.json`（形状与口径见 `SUMMARY-CONTRACT.md`）；`update_checkpoint.py --json` 的返回里带 `summaryRequired`，写着欠哪一节、文件在哪、写成什么样（不带 `--json` 时同一份清单会以文字形式打在输出后面）。收工时 `hooks/stop_summary_gate.py` 会拦下缺总结的一轮 —— 别把这当提示，它是门禁。创建特性时五个 Test 节点一个都不勾（`summaryRequired.testStage` 为 `absent`）时，本轮没有 Test 阶段：**一个节点总结都不用写**（含主干节点）、不入库、不出报告产物，Stop hook 的总结链路整体跳过。
 
 ## 目录结构与路径约定
 
