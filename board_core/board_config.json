@@ -1711,6 +1711,13 @@
               "required": false
             },
             {
+              "id": "e2e_data",
+              "label": "E2E 数据处理记录",
+              "artifactType": "json",
+              "path": "review/evidence/e2e-data.json",
+              "required": false
+            },
+            {
               "id": "selfcheck",
               "label": "证据自检",
               "artifactType": "json",

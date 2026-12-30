@@ -1,0 +1,12 @@
+{
+  "outcome": "partial",
+  "summary": "已采集本地版本；发布冻结与 CI 状态未提供",
+  "branch": "feature/F-DEMO",
+  "shortHead": "dace704",
+  "head": "dace704aaaa",
+  "commitTime": "2026-11-25T23:20:00+08:00",
+  "commitMessage": "feat: staff export",
+  "tags": [],
+  "freezeStatus": "unknown",
+  "ciStatus": "unknown"
+}

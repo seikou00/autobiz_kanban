@@ -1,0 +1,36 @@
+{
+  "required": true,
+  "outcome": "pass",
+  "checks": [
+    {
+      "kind": "console",
+      "status": "pass",
+      "detail": "0 error / 0 warning"
+    },
+    {
+      "kind": "network",
+      "status": "pass",
+      "detail": "关键请求状态码正确"
+    },
+    {
+      "kind": "a11y",
+      "status": "pass",
+      "detail": "键盘与标签检查通过"
+    },
+    {
+      "kind": "security",
+      "status": "pass",
+      "detail": "越权与非法输入用例通过"
+    },
+    {
+      "kind": "observability",
+      "status": "pass",
+      "detail": "requestId 与超时存在"
+    },
+    {
+      "kind": "performance",
+      "status": "pass",
+      "detail": "LCP 2.1s / CLS 0.03"
+    }
+  ]
+}

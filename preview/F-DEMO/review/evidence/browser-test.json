@@ -1,0 +1,36 @@
+{
+  "total": 3,
+  "passed": 2,
+  "failed": 1,
+  "skipped": 0,
+  "cases": [
+    {
+      "name": "人员列表分页（第 2 页）",
+      "status": "通过",
+      "page": "/staff/list?page=2",
+      "shot": "screenshots/list-p2.png",
+      "dataRows": 10,
+      "readyEvidence": {
+        "ready": true,
+        "overlayClosed": true,
+        "focusReached": true
+      }
+    },
+    {
+      "name": "导出人员报表",
+      "status": "未通过",
+      "page": "/staff/export",
+      "shot": "screenshots/list-empty.png",
+      "dataRows": 0
+    },
+    {
+      "name": "人员详情页字段展示",
+      "status": "通过",
+      "page": "/staff/detail/1024",
+      "dataRows": 1
+    }
+  ],
+  "manualSteps": [
+    "登录（用户在宿主内置浏览器里手动完成，agent 复用会话继续）"
+  ]
+}

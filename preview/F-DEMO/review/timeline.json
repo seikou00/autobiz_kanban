@@ -1,0 +1,128 @@
+[
+  {
+    "step": "步骤 1 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "compile",
+    "status": "ok",
+    "startedAt": "2026-11-16T18:20:00",
+    "endedAt": "2026-11-16T18:20:30",
+    "durationSeconds": 30.0,
+    "detail": "退出码 0"
+  },
+  {
+    "step": "步骤 2 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "compile",
+    "status": "ok",
+    "startedAt": "2026-11-16T18:21:01",
+    "endedAt": "2026-11-16T18:21:31",
+    "durationSeconds": 47.5,
+    "detail": "退出码 0"
+  },
+  {
+    "step": "步骤 3 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "test",
+    "status": "ok",
+    "startedAt": "2026-11-16T18:22:02",
+    "endedAt": "2026-11-16T18:22:32",
+    "durationSeconds": 65.0,
+    "detail": "退出码 0"
+  },
+  {
+    "step": "步骤 4 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "test",
+    "status": "failed",
+    "startedAt": "2026-11-16T18:23:03",
+    "endedAt": "2026-11-16T18:23:33",
+    "durationSeconds": 82.5,
+    "detail": "退出码 1"
+  },
+  {
+    "step": "步骤 5 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "test",
+    "status": "ok",
+    "startedAt": "2026-11-16T18:24:04",
+    "endedAt": "2026-11-16T18:24:34",
+    "durationSeconds": 100.0,
+    "detail": "退出码 0"
+  },
+  {
+    "step": "步骤 6 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "service",
+    "status": "timeout",
+    "startedAt": "2026-11-16T18:25:05",
+    "endedAt": "2026-11-16T18:25:35",
+    "durationSeconds": 117.5,
+    "detail": "退出码 1"
+  },
+  {
+    "step": "步骤 7 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "service",
+    "status": "ok",
+    "startedAt": "2026-11-16T18:26:06",
+    "endedAt": "2026-11-16T18:26:36",
+    "durationSeconds": 135.0,
+    "detail": "退出码 0"
+  },
+  {
+    "step": "步骤 8 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "service",
+    "status": "skipped",
+    "startedAt": "2026-11-16T18:27:07",
+    "endedAt": "2026-11-16T18:27:37",
+    "durationSeconds": 152.5,
+    "detail": "退出码 1"
+  },
+  {
+    "step": "步骤 9 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "e2e",
+    "status": "ok",
+    "startedAt": "2026-11-16T18:28:08",
+    "endedAt": "2026-11-16T18:28:38",
+    "durationSeconds": 170.0,
+    "detail": "退出码 0"
+  },
+  {
+    "step": "步骤 10 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "e2e",
+    "status": "ok",
+    "startedAt": "2026-11-16T18:29:09",
+    "endedAt": "2026-11-16T18:29:39",
+    "durationSeconds": 187.5,
+    "detail": "退出码 0"
+  },
+  {
+    "step": "步骤 11 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "verify",
+    "status": "ok",
+    "startedAt": "2026-11-16T18:30:10",
+    "endedAt": "2026-11-16T18:30:40",
+    "durationSeconds": 205.0,
+    "detail": "退出码 0"
+  },
+  {
+    "step": "步骤 12 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "verify",
+    "status": "running",
+    "startedAt": "2026-11-16T18:31:11",
+    "endedAt": "2026-11-16T18:31:41",
+    "durationSeconds": 222.5,
+    "detail": "退出码 1"
+  },
+  {
+    "step": "步骤 13 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "compare",
+    "status": "ok",
+    "startedAt": "2026-11-16T18:32:12",
+    "endedAt": "2026-11-16T18:32:42",
+    "durationSeconds": 240.0,
+    "detail": "退出码 0"
+  },
+  {
+    "step": "步骤 14 · mvn -q -pl ruoyi-admin -am test",
+    "phase": "compare",
+    "status": "ok",
+    "startedAt": "2026-11-16T18:33:13",
+    "endedAt": "2026-11-16T18:33:43",
+    "durationSeconds": 257.5,
+    "detail": "退出码 0"
+  }
+]

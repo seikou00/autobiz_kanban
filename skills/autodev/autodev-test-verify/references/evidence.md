@@ -197,6 +197,38 @@ python "<插件根目录>/hooks/acceptance_facts.py" --feature "<特性名>"
 - 显式关联只有两条路：浏览器用例的 `criteria`，或测试名/类名包含 `FR1-1` / `FR1_1`。不做关键词模糊匹配。
 - 写通过但没有通过用例时会被降级为待人工确认；要么补证据，要么按事实改结论。
 
+### 接口 / E2E 类的数据处理记录（报告 2.2 的三格）
+
+**2.2「数据处理逻辑验证」逐条要「输入 → 预期 → 实际」** —— 这三格有两个来源，
+**人工写的优先**：
+
+1. `review/evidence/acceptance.json` 里对应条目的 `input` / `expected` / `actual`；
+2. `review/evidence/e2e-data.json` —— **接口 / E2E 用例的入参、断言与实测结果**。
+
+`e2e-data.json` 的形状：
+
+```json
+{
+  "cases": [
+    {"name": "E2E-01 人员分页查询",
+     "criteria": ["FR1-1"],
+     "input": "POST /system/person/list {\"pageNo\":2,\"pageSize\":10}",
+     "expected": "HTTP 200，返回第 2 页 10 条",
+     "actual": "HTTP 200，返回 10 条，total=23",
+     "source": "E2E_REPORT.md · E2E-01"}
+  ]
+}
+```
+
+- `criteria` 写**验收标准编号**（显式关联，不做关键词模糊匹配）；一条用例关联多条标准时，
+  同一份三格对每条都适用。
+- 别名也认：`request` → `input`、`expect` → `expected`、`result` → `actual`。
+- **接口 / E2E 类必填，UI 类不强制** —— 判据是这条验收标准**关联到的用例来源**
+  （关联到 `e2e-results.json` 的用例 = 接口 / E2E 类；只关联浏览器用例 = UI 类）。
+  UI 类的「输入 / 预期 / 实际」已经在浏览器用例清单与截图核对里，不重复要求。
+- **接口 / E2E 类缺三格会被自检拦下**（错误级，收工前必须补齐）；
+  `e2e-data.json` 里条目缺 `criteria` 或缺格只**点名**不拦。
+
 需求到代码映射写 `review/evidence/traceability.json`：
 
 ```json

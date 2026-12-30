@@ -1,0 +1,19 @@
+{
+  "outcome": "pass",
+  "summary": "通过（命令、日志与当前代码版本一致）",
+  "stage": "test",
+  "commands": [
+    {
+      "phase": "compile",
+      "command": "mvn -q -DskipTests compile",
+      "exitCode": 0,
+      "fresh": true
+    },
+    {
+      "phase": "tests",
+      "command": "mvn -q test",
+      "exitCode": 0,
+      "fresh": true
+    }
+  ]
+}

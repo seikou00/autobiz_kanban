@@ -1,0 +1,20 @@
+{
+  "outcome": "pass",
+  "summary": "通过",
+  "baseUrl": "http://localhost:18090",
+  "cases": [
+    {
+      "name": "health",
+      "path": "/api/health",
+      "ok": true,
+      "statuses": [
+        200,
+        200,
+        200
+      ],
+      "p50Ms": 4.2,
+      "p95Ms": 5.1
+    }
+  ],
+  "boundary": "只验证可达性与状态码，不代表完整业务联调或容量结论"
+}

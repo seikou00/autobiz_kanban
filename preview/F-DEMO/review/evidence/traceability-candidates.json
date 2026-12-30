@@ -1,0 +1,19 @@
+{
+  "items": [
+    {
+      "requirement": "FR1-1",
+      "code": "ruoyi-admin/src/main/java/com/ruoyi/web/controller/system/PersonController.java:42",
+      "evidence": "UT-01",
+      "note": "高置信候选：编号显式出现，仍需人工确认",
+      "confidence": "high"
+    },
+    {
+      "requirement": "FR2-1",
+      "code": "ruoyi-admin/src/main/java/com/ruoyi/web/controller/system/PersonExportController.java:31",
+      "evidence": "E2E-02",
+      "note": "中置信候选：关键词匹配，需人工确认",
+      "confidence": "medium"
+    }
+  ],
+  "summary": "2 条候选映射"
+}

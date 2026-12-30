@@ -1,0 +1,16 @@
+{
+  "outcome": "pass",
+  "summary": "已运行工具未发现阻断项",
+  "checks": [
+    {
+      "name": "gitleaks",
+      "status": "pass",
+      "exitCode": 0
+    },
+    {
+      "name": "npm-audit",
+      "status": "pass",
+      "exitCode": 0
+    }
+  ]
+}

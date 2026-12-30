@@ -1,0 +1,21 @@
+{
+  "actions": [
+    {
+      "action": "修复越权校验",
+      "object": "E2E-07",
+      "detail": "越权请求未被拒绝",
+      "command": "mvn -q -Dtest=PersonControllerTest test",
+      "owner": "开发同学",
+      "blockedBy": []
+    },
+    {
+      "action": "确认复制候选",
+      "object": "PersonExportController.java",
+      "detail": "与 PersonController.java 相似度 78%",
+      "command": "",
+      "owner": "评审人",
+      "blockedBy": []
+    }
+  ],
+  "summary": "2 条后续动作"
+}

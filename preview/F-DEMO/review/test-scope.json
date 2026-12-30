@@ -1,0 +1,108 @@
+{
+  "backend": {
+    "repoRoot": "D:\\workspace\\demo\\ruoyi-backend",
+    "changedFiles": [
+      "ruoyi-admin/src/main/java/com/ruoyi/web/controller/system/PersonController.java",
+      "ruoyi-system/src/main/java/com/ruoyi/system/service/system/PersonService.java",
+      "ruoyi-system/src/main/java/com/ruoyi/system/mapper/system/PersonMapper.java",
+      "ruoyi-admin/src/main/java/com/ruoyi/web/controller/system/PersonExportController.java"
+    ],
+    "modules": [
+      {
+        "name": "ruoyi-admin",
+        "marker": "pom.xml",
+        "changedFiles": [
+          "ruoyi-admin/src/main/java/com/ruoyi/web/controller/system/PersonController.java",
+          "ruoyi-admin/src/main/java/com/ruoyi/web/controller/system/PersonExportController.java"
+        ],
+        "tests": [
+          "ruoyi-admin/src/test/java/com/ruoyi/web/controller/system/PersonControllerTest.java"
+        ],
+        "commands": [
+          "mvn -q -pl ruoyi-admin -am test -Dtest=PersonControllerTest"
+        ]
+      },
+      {
+        "name": "ruoyi-system",
+        "marker": "pom.xml",
+        "changedFiles": [
+          "ruoyi-system/src/main/java/com/ruoyi/system/service/system/PersonService.java",
+          "ruoyi-system/src/main/java/com/ruoyi/system/mapper/system/PersonMapper.java"
+        ],
+        "tests": [
+          "ruoyi-system/src/test/java/com/ruoyi/system/service/system/PersonServiceTest.java"
+        ],
+        "commands": [
+          "mvn -q -pl ruoyi-system -am test -Dtest=PersonServiceTest"
+        ]
+      }
+    ],
+    "suggestedTests": [
+      "ruoyi-admin/src/test/java/com/ruoyi/web/controller/system/PersonControllerTest.java",
+      "ruoyi-system/src/test/java/com/ruoyi/system/service/system/PersonServiceTest.java"
+    ],
+    "untested": [
+      "ruoyi-admin/src/main/java/com/ruoyi/web/controller/system/PersonExportController.java"
+    ],
+    "commands": [
+      "mvn -q -pl ruoyi-admin -am test -Dtest=PersonControllerTest",
+      "mvn -q -pl ruoyi-system -am test -Dtest=PersonServiceTest"
+    ],
+    "stack": "java"
+  },
+  "frontend": {
+    "repoRoot": "D:\\workspace\\demo\\ruoyi-ui",
+    "changedFiles": [
+      "src/views/person/index.vue",
+      "src/api/person.js"
+    ],
+    "modules": [
+      {
+        "name": "(仓库根)",
+        "marker": "package.json",
+        "changedFiles": [
+          "src/views/person/index.vue",
+          "src/api/person.js"
+        ],
+        "tests": [
+          "src/views/person/__tests__/index.test.js"
+        ],
+        "commands": [
+          "npm test -- src/views/person/__tests__/index.test.js"
+        ]
+      }
+    ],
+    "suggestedTests": [
+      "src/views/person/__tests__/index.test.js"
+    ],
+    "untested": [
+      "src/api/person.js"
+    ],
+    "commands": [
+      "npm test -- src/views/person/__tests__/index.test.js"
+    ],
+    "stack": "node"
+  },
+  "targets": {
+    "backend": {
+      "path": "D:\\workspace\\demo\\ruoyi-backend",
+      "launch": "mvn spring-boot:run -pl ruoyi-admin -am",
+      "baseUrl": "http://localhost:8080",
+      "auth": {
+        "enabled": true,
+        "type": "jwt",
+        "howToGet": "用测试用户登录拿 token，不硬编码在配置里"
+      }
+    },
+    "frontend": {
+      "path": "D:\\workspace\\demo\\ruoyi-ui",
+      "launch": "npm run dev",
+      "baseUrl": "http://localhost:80"
+    },
+    "browser": {
+      "enabled": true,
+      "manualLogin": true,
+      "note": "登录这一步由用户在宿主内置浏览器里手动完成"
+    }
+  }
+}

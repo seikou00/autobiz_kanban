@@ -1,0 +1,19 @@
+{
+  "outcome": "pass",
+  "summary": "已采集轻量基线",
+  "repeat": 3,
+  "cases": [
+    {
+      "name": "staff",
+      "path": "/api/staff",
+      "p50Ms": 18.0,
+      "p95Ms": 24.0,
+      "samples": [
+        16,
+        18,
+        24
+      ]
+    }
+  ],
+  "boundary": "小样本冒烟基线，不是压测、SLA 或生产性能结论"
+}

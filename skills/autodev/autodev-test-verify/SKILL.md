@@ -31,9 +31,16 @@ license: MIT
 | | 产物 |
 |---|---|
 | 只读输入 | `review/test-context.json`、前四个阶段的全部产物与 `review/evidence/` 证据 |
-| 产出 | `review/evidence/verification.json`、`review/evidence/acceptance.json`、`review/evidence/selfcheck.json`、`review/evidence/traceability.json`、`review/evidence/test-effectiveness.json`、`review/evidence/runtime-check.json`、`review/script/`（临时查数 / 造数脚本）、**`dev.test` 五块总结** |
+| 产出 | `review/evidence/verification.json`、`review/evidence/acceptance.json`、**`review/evidence/e2e-data.json`**（接口 / E2E 用例的输入 / 预期 / 实际）、`review/evidence/selfcheck.json`、`review/evidence/traceability.json`、`review/evidence/test-effectiveness.json`、`review/evidence/runtime-check.json`、`review/script/`（临时查数 / 造数脚本）、**`dev.test` 五块总结** |
 
 判定：关联显式；机器判定需全部候选通过；高风险改动做 RED→GREEN 抽查；没有假绿。
+
+**接口 / E2E 类的验收标准必须有三格** —— 报告 2.2「数据处理逻辑验证」逐条要
+「输入 → 预期 → 实际」：把用例的入参、断言与实测结果写进
+`review/evidence/e2e-data.json`（`criteria` 写验收标准编号），插件按编号自动并进
+2.2；人工写进 `acceptance.json` 的优先。**只关联浏览器用例的（UI 类）不强制**。
+缺三格会被自检拦下（错误级）—— 形状与写法见
+`references/evidence.md`「接口 / E2E 类的数据处理记录」。
 
 **先读 `review/test-context.json`** —— 验收判定要按用户给的**签名口径**分清
 「令牌过期 / 签名不匹配 / 普通未授权」，这份口径只在用户上下文产物里。

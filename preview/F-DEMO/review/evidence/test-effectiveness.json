@@ -1,0 +1,17 @@
+{
+  "required": true,
+  "outcome": "pass",
+  "cases": [
+    {
+      "name": "越权请求被拒",
+      "file": "PersonController.java",
+      "mutation": "临时去掉角色校验",
+      "testCommand": "mvn -q -Dtest=PersonControllerTest test",
+      "redObserved": true,
+      "restored": true,
+      "greenObserved": true,
+      "greenExitCode": 0,
+      "evidence": "review/logs/effectiveness-red.log"
+    }
+  ]
+}

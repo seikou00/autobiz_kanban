@@ -1,0 +1,16 @@
+{
+  "total": 330,
+  "covered": 287,
+  "missed": 43,
+  "percent": 87,
+  "scope": "changed",
+  "method": "coverage/lcov.info",
+  "files": [
+    {
+      "file": "PersonController.java",
+      "total": 120,
+      "covered": 110,
+      "missed": 10
+    }
+  ]
+}

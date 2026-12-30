@@ -1,0 +1,62 @@
+{
+  "outcome": "完成",
+  "reason": "",
+  "cases": 3,
+  "diffs": [
+    {
+      "name": "人员分页",
+      "kind": "body",
+      "detail": "字段 name 不一致"
+    }
+  ],
+  "comparisons": [
+    {
+      "name": "人员分页",
+      "method": "GET",
+      "path": "/api/staff",
+      "oldStatus": 200,
+      "newStatus": 200,
+      "bodyEqual": false,
+      "bodyDiffFields": [
+        "name"
+      ],
+      "oldMedianMs": 18,
+      "newMedianMs": 20,
+      "deltaPct": 11.1
+    },
+    {
+      "name": "慢接口",
+      "method": "GET",
+      "path": "/api/slow",
+      "oldStatus": 200,
+      "newStatus": 200,
+      "bodyEqual": true,
+      "bodyDiffFields": [],
+      "oldMedianMs": 32,
+      "newMedianMs": 76,
+      "deltaPct": 137.5
+    }
+  ],
+  "timing": {
+    "oldTotalMs": 54,
+    "newTotalMs": 96,
+    "deltaPct": 77.8,
+    "thresholdPct": 20,
+    "slower": [
+      {
+        "name": "慢接口",
+        "oldMedianMs": 32,
+        "newMedianMs": 76,
+        "deltaPct": 137.5,
+        "thresholdPct": 20
+      }
+    ]
+  },
+  "baseline": {
+    "ref": "HEAD",
+    "commit": "dace704"
+  },
+  "current": {
+    "port": 60195
+  }
+}

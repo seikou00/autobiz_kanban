@@ -154,6 +154,24 @@ def render(facts):
         else:
             lines.append("- 关联用例：**无** —— 没有用例显式关联到这条，"
                          "结论只能写「待人工确认」。")
+        kind = item.get("kind") or ""
+        if kind:
+            lines.append("- 场景类型：**%s**" % (
+                "接口 / E2E 类（2.2 的输入 / 预期 / 实际必填）" if kind == "e2e"
+                else "UI 类（2.2 的三格不强制）" if kind == "browser"
+                else kind))
+        auto = item.get("e2eData") or {}
+        if auto:
+            lines.append("- **已登记的数据处理记录**（来自 `review/evidence/e2e-data.json`，"
+                         "可直接沿用到 2.2）：")
+            for key, label in (("input", "输入"), ("expected", "预期"),
+                               ("actual", "实际")):
+                lines.append("  - %s：%s" % (label, auto.get(key) or "（没写）"))
+            if auto.get("source"):
+                lines.append("  - 出处：%s" % auto.get("source"))
+        elif kind == "e2e":
+            lines.append("- **数据处理记录**：还没有 —— 接口 / E2E 类必须在 "
+                         "`review/evidence/e2e-data.json` 里登记输入 / 预期 / 实际。")
         lines.append("")
     orphans = facts.get("orphanCases") or []
     if orphans:
@@ -175,6 +193,11 @@ def render(facts):
                  "（每条一个对象，`id` 对上编号，`status` 写「通过 / 未通过 / "
                  "待人工确认」；要填 2.2 的数据处理验证就补 `input` / "
                  "`expected` / `actual`）。")
+    lines.append("")
+    lines.append("**接口 / E2E 类的三格另有专用通道**：把用例的入参、断言与实测结果"
+                 "写进 `review/evidence/e2e-data.json`"
+                 "（`criteria` 写验收标准编号）—— 插件按编号自动并进报告 2.2，"
+                 "人工写进 `acceptance.json` 的优先。")
     lines.append("")
     return "\n".join(lines)
 

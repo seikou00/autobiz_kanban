@@ -1,0 +1,106 @@
+{
+  "failures": [],
+  "notApplicable": {},
+  "sources": [
+    {
+      "from": "auto-run.json",
+      "key": "autoRun",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "boundary-test-plan.json",
+      "key": "boundaryTestPlan",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "browser-test.json",
+      "key": "browserTest",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "changed-line-coverage.json",
+      "key": "coverage",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "copy-files.json",
+      "key": "copyFiles",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "differential-test.json",
+      "key": "differentialTest",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "environment.md",
+      "key": "environment",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "independent-review.json",
+      "key": "independentReview",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "integration.json",
+      "key": "integration",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "next-actions.json",
+      "key": "nextActions",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "observability-check.json",
+      "key": "observabilityCheck",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "performance-baseline.json",
+      "key": "performanceBaseline",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "property-test.json",
+      "key": "propertyTest",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "quality-floor.json",
+      "key": "qualityFloor",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "release-record.json",
+      "key": "releaseRecord",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "runtime-check.json",
+      "key": "runtimeCheck",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "security-scan.json",
+      "key": "securityScan",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "test-effectiveness.json",
+      "key": "testEffectiveness",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "evidence/",
+      "key": "traceability",
+      "source": "evidence-dir"
+    },
+    {
+      "from": "verification.json",
+      "key": "freshVerification",
+      "source": "evidence-dir"
+    }
+  ]
+}

@@ -1,0 +1,7 @@
+{
+  "outcome": "pass",
+  "summary": "通过",
+  "scannedFiles": 3,
+  "findings": [],
+  "boundary": "静态检查不能证明日志、指标和追踪已真实生效"
+}

@@ -581,6 +581,7 @@ ${FEATURE_DIR}/review/evidence/
   changed-line-coverage.json → 真实变更行覆盖率（与 git diff 求交集）
   coverage.xml           → JaCoCo 全量报告
   acceptance.json        → 验收标准清单（**逐条判定**；见下）
+  e2e-data.json          → 接口 / E2E 用例的「输入 / 预期 / 实际」（**报告 2.2 的三格**；`criteria` 写验收标准编号；人工写进 acceptance.json 的优先。**接口 / E2E 类必填**，只关联浏览器用例的 UI 类不强制）
   scenarios.json         → 业务场景清单
   traceability.json      → 需求→代码映射（**code 必须是真实存在的路径**）
   property-test.json     → 属性测试（{"property": "...", "cases": 100, "violations": 0}）

@@ -1,0 +1,4 @@
+{"ts": "2026-11-16T18:12:03", "eventId": "evt-001", "from": "draft", "to": "spec", "nodeId": "biz.prd", "sessionId": "demo-session", "message": "需求澄清完成"}
+{"ts": "2026-11-16T18:15:41", "eventId": "evt-002", "from": "spec", "to": "plan", "nodeId": "dev.plan", "sessionId": "demo-session", "message": "实施计划已生成"}
+{"ts": "2026-11-16T18:20:11", "eventId": "evt-003", "from": "plan", "to": "dev", "nodeId": "dev.code", "sessionId": "demo-session", "message": "进入增量编码"}
+{"ts": "2026-11-16T18:21:02", "eventId": "evt-004", "from": "dev", "to": "review", "nodeId": "dev.delivery", "sessionId": "demo-session", "message": "交付总结已入库"}

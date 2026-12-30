@@ -1,0 +1,21 @@
+{
+  "outcome": "planned",
+  "summary": "已生成 8 条边界/属性测试建议（未执行）",
+  "cases": [
+    {
+      "file": "PersonController.java",
+      "scenario": "空值/缺省",
+      "status": "未执行"
+    },
+    {
+      "file": "PersonController.java",
+      "scenario": "最大值",
+      "status": "未执行"
+    },
+    {
+      "file": "PersonExportController.java",
+      "scenario": "重复提交/幂等",
+      "status": "未执行"
+    }
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "verdict": "pass",
+  "reviewer": "demo-reviewer",
+  "reviewedAt": "2026-11-25T23:31:00",
+  "base": "dace704",
+  "head": "dace704",
+  "codeFingerprint": "demo-current-workspace",
+  "strengths": [
+    "分页与导出契约清晰"
+  ],
+  "findings": [],
+  "cannotVerify": [
+    "并发容量未验证"
+  ]
+}

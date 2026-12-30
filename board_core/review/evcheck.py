@@ -352,6 +352,124 @@ def _check_ref(problems, label, ref, known, pending):
             u"没依据就别拿它当豁免" % (label, name)))
 
 
+# ── 数据处理验证记录（2.2 的三格） ────────────────────────────────────────
+
+def check_data_flow_records(feature_dir, repo_root=""):
+    """**数据处理验证记录** —— 接口 / E2E 类验收标准的三格齐不齐。
+
+    **两类场景分档**（判据是**关联到的用例来源**，脚本自己算，不是人工标注）：
+
+    - **接口 / E2E 类**（关联到 ``e2e-results.json`` 的用例）→ **必填**
+      输入 / 预期 / 实际，缺一格就报 ERROR；
+    - **UI 类**（只关联到浏览器用例）→ **不强制** —— 浏览器用例的
+      「输入 / 预期 / 实际」本来就在用例清单与截图核对里，不重复要求。
+
+    **三格从哪来**（人工写的优先，插件兜底）：
+
+    1. ``review/evidence/acceptance.json`` / ``review/delivery.json`` 里的
+       ``input`` / ``expected`` / ``actual``；
+    2. ``review/evidence/e2e-data.json`` —— 接口 / E2E 用例的入参、断言与实测结果。
+    """
+    from . import acceptance as review_acceptance
+    from . import delivery
+
+    problems = []
+    feature_dir = feature_dir or ""
+    directory = os.path.join(feature_dir, "review", "evidence")
+
+    try:
+        prd_text = delivery.read_text_file(os.path.join(feature_dir, "PRD.md"))
+        criteria = delivery.extract_acceptance_criteria(prd_text)
+    except Exception:
+        criteria = []
+    if not criteria:
+        return problems
+
+    # **已写好的三格** —— 自动收编的 acceptance.json 与人工补写的 delivery.json，
+    # **人工优先**（与报告侧口径一致）。
+    written = {}
+    auto_result = _read_json(os.path.join(directory, "acceptance.json"))
+    auto_items = auto_result.get("payload") if auto_result.get("status") == "ok" else None
+    for item in auto_items or []:
+        if isinstance(item, dict):
+            key = to_text(item.get("id") or "").strip()
+            if key:
+                written[key] = item
+    try:
+        human = delivery.load_override(feature_dir)
+        for item in delivery.override_section(human, "acceptance") or []:
+            if isinstance(item, dict):
+                key = to_text(item.get("id") or "").strip()
+                if key:
+                    written[key] = item
+    except Exception:
+        pass
+
+    try:
+        e2e_data = review_acceptance.e2e_data_by_criterion(feature_dir)
+    except Exception:
+        e2e_data = {}
+    try:
+        facts = review_acceptance.build_facts(feature_dir, repo_root, criteria)
+    except Exception:
+        facts = {"criteria": []}
+
+    missing = []
+    for row in facts.get("criteria") or []:
+        if row.get("kind") != review_acceptance.KIND_E2E:
+            continue
+        key = to_text(row.get("id") or "").strip()
+        item = written.get(key) or {}
+        auto_row = e2e_data.get(key) or {}
+        cells = {
+            u"输入": to_text(item.get("input") or auto_row.get("input") or "").strip(),
+            u"预期": to_text(item.get("expected") or auto_row.get("expected") or "").strip(),
+            u"实际": to_text(item.get("actual") or auto_row.get("actual") or "").strip(),
+        }
+        gaps = [name for name, value in cells.items() if not value]
+        if gaps:
+            missing.append(u"%s（缺 %s）" % (key, u"、".join(gaps)))
+    if missing:
+        problems.append(_problem(
+            u"数据处理验证", ERROR,
+            u"接口 / E2E 类的验收标准缺「输入 / 预期 / 实际」：%s —— "
+            u"这类标准必须有可核对的数据处理过程记录：把入参、断言与实测结果写进 "
+            u"`review/evidence/e2e-data.json`（`criteria` 写验收标准编号），"
+            u"或在 `review/evidence/acceptance.json` 里补 "
+            u"`input` / `expected` / `actual`。" % u"、".join(missing)))
+
+    # **产物本身的质量** —— 只点名，不拦。
+    known_ids = set()
+    for item in criteria:
+        key = to_text(item.get("id") or "").strip()
+        if key:
+            known_ids.add(key)
+    try:
+        rows = review_acceptance.read_e2e_data(feature_dir)
+    except Exception:
+        rows = []
+    for row in rows:
+        label = row.get("name") or u"（无名用例）"
+        if not row.get("criteria"):
+            problems.append(_problem(
+                u"数据处理验证", WARN,
+                u"`e2e-data.json` 里的用例「%s」没写 criteria —— "
+                u"关联不到任何验收标准，这段记录不会进报告 2.2。" % label))
+        for key in ("input", "expected", "actual"):
+            if not row.get(key):
+                problems.append(_problem(
+                    u"数据处理验证", WARN,
+                    u"`e2e-data.json` 里的用例「%s」没写 %s —— "
+                    u"这条记录只会被部分采纳。" % (label, key)))
+        for criterion_id in row.get("criteria") or []:
+            if known_ids and criterion_id not in known_ids:
+                problems.append(_problem(
+                    u"数据处理验证", WARN,
+                    u"`e2e-data.json` 里的用例「%s」关联的验收标准「%s」"
+                    u"在 PRD 里不存在。" % (label, criterion_id)))
+    return problems
+
+
 # ── ⑤ 验收判定 ───────────────────────────────────────────────────────────
 
 
@@ -1065,6 +1183,7 @@ CHECK_NODE_OWNERS = {
     "silent_skips": ("test.runtime",),
     "evidence_classes": None,
     "acceptance_verdicts": ("dev.test",),
+    "data_flow_records": ("dev.test",),
     "quality_floor": ("dev.test",),
     "fresh_verification": ("dev.test",),
     "test_effectiveness": ("dev.test",),
@@ -1122,6 +1241,7 @@ def check_all(feature_dir, repo_root="", node_id=""):
         ("evidence_classes",
          check_evidence_classes(feature_dir, repo_root, node_id)),
         ("acceptance_verdicts", check_acceptance_verdicts(feature_dir, repo_root)),
+        ("data_flow_records", check_data_flow_records(feature_dir, repo_root)),
         ("quality_floor", check_quality_floor(feature_dir)),
         ("fresh_verification", check_fresh_verification(feature_dir)),
         ("test_effectiveness", check_test_effectiveness(feature_dir)),

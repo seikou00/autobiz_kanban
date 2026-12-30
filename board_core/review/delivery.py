@@ -903,8 +903,14 @@ def build_model(data, feature_dir=None, repo_root=None, current_git=None):
     else:
         verdict_source = ""
     criteria = _merge_acceptance(criteria, acceptance_override)
+    # **接口 / E2E 的「输入 / 预期 / 实际」兜底** —— 人工 / 模型写的优先，
+    # 没写的那几格从 ``review/evidence/e2e-data.json`` 补上（报告 2.2 用）。
+    try:
+        e2e_data = review_acceptance.e2e_data_by_criterion(feature_dir)
+    except Exception:
+        e2e_data = {}
     criteria = review_acceptance.merge_verdicts(
-        criteria, acceptance_override, acceptance_facts, verdict_source)
+        criteria, acceptance_override, acceptance_facts, verdict_source, e2e_data)
     # **PRD 的需求 / 功能骨架** —— 项目信息的需求编号 / 需求名称 / 主要实现的功能从这里来。
     prd_features = parse_prd_features(prd_text)
     # 验收证据里的文件名也要是真的 —— 否则"通过"是假的。
@@ -2521,8 +2527,11 @@ def _evidence_cell(item):
 def _sec_data_flow(model):
     """2.2 数据处理逻辑验证 —— 逐条「输入 → 预期 → 实际 → 结论」。
 
-    **数据来自验收判定产物**（``review/evidence/acceptance.json`` 的
-    ``input`` / ``expected`` / ``actual`` 三个字段）——
+    **数据来自两处**（人工写的优先，插件兜底）：
+
+    1. ``review/evidence/acceptance.json`` 的 ``input`` / ``expected`` / ``actual``；
+    2. ``review/evidence/e2e-data.json`` —— 接口 / E2E 用例的入参、断言与实测结果。
+
     没有这三项就如实写「未提供」，不拿别的内容凑。
     """
     criteria = model.get("criteria") or []
@@ -2530,12 +2539,20 @@ def _sec_data_flow(model):
         return ["**没有可逐条验证的验收标准** —— 本次没拿到验收标准清单（见 2.1）。", ""]
     rows = []
     covered = 0
+    from_auto = 0
+    required_missing = []
     for item in criteria:
         input_text = to_text(item.get("input") or "").strip()
         expected = to_text(item.get("expected") or "").strip()
         actual = to_text(item.get("actual") or "").strip()
         if input_text or expected or actual:
             covered += 1
+        if item.get("dataFlowSource") == "e2e-data.json":
+            from_auto += 1
+        # **接口 / E2E 类必填三格** —— UI 类不强制（浏览器用例的
+        # 「输入 / 预期 / 实际」本来就在用例清单与截图核对里，不重复要求）。
+        if item.get("kind") == "e2e" and not (input_text and expected and actual):
+            required_missing.append(item.get("id") or "")
         rows.append([
             item.get("id") or "",
             input_text or "未提供",
@@ -2551,16 +2568,26 @@ def _sec_data_flow(model):
                      "剩下 %d 条只登记了验收标准原文，没有可核对的处理过程记录。"
                      % (covered, len(criteria) - covered))
         lines.append("")
-        lines.append("**补齐通道：** 在 `review/evidence/acceptance.json` 的对应条目里补 "
-                     "`input` / `expected` / `actual` 三个字段，重跑 "
-                     "`hooks/refresh_report.py` 即并入本节。")
+        if from_auto:
+            lines.append("**其中 %d 条的三格来自 `review/evidence/e2e-data.json`** —— "
+                         "接口 / E2E 用例的入参、断言与实测结果；"
+                         "人工写进 `acceptance.json` 的优先。" % from_auto)
+            lines.append("")
     else:
         lines.append("**本轮没有可自动呈现的数据处理验证记录** —— "
-                     "验收标准清单拿到了（%d 条），但没有一条写了输入 / 预期 / 实际。" % len(criteria))
+                     "验收标准清单拿到了（%d 条），但没有一条写了输入 / 预期 / 实际。"
+                     % len(criteria))
         lines.append("")
-        lines.append("**补齐通道：** 在 `review/evidence/acceptance.json` 的对应条目里补 "
-                     "`input` / `expected` / `actual` 三个字段，重跑 "
-                     "`hooks/refresh_report.py` 即并入本节。")
+    if required_missing:
+        lines.append("**接口 / E2E 类的 %d 条缺输入 / 预期 / 实际**（%s）—— "
+                     "这类验收标准必须有可核对的数据处理过程记录。"
+                     % (len(required_missing), "、".join(required_missing)))
+        lines.append("")
+    lines.append("**补齐通道：** 接口 / E2E 类把入参、断言与实测结果写进 "
+                 "`review/evidence/e2e-data.json`（`criteria` 写验收标准编号），"
+                 "或在 `review/evidence/acceptance.json` 的对应条目里补 "
+                 "`input` / `expected` / `actual` 三个字段，"
+                 "重跑 `hooks/refresh_report.py` 即并入本节。")
     lines.append("")
     return lines
 

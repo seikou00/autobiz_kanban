@@ -1,0 +1,11 @@
+{
+  "items": [
+    {
+      "source": "PersonController.java",
+      "target": "PersonExportController.java",
+      "similarity": 0.78,
+      "method": "content-similarity"
+    }
+  ],
+  "summary": "1 个复制候选"
+}

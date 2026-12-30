@@ -242,6 +242,112 @@ def _browser_cases(feature_dir):
     return result
 
 
+# ── E2E 数据处理记录（e2e-data.json）─────────────────────────────────────
+
+#: **接口 / E2E 用例的「输入 / 预期 / 实际」记录** —— 报告 2.2 的三格来源之一。
+E2E_DATA_FILE = "e2e-data.json"
+
+#: 场景类型 —— 判据是**关联到的用例来源**，不是人工标注。
+KIND_E2E = "e2e"
+KIND_BROWSER = "browser"
+
+
+def read_e2e_data(feature_dir):
+    """读 ``review/evidence/e2e-data.json`` → 归一后的用例列表。
+
+    **形状**::
+
+        {"cases": [{"name", "criteria", "input", "expected", "actual", "source"}]}
+
+    别名都收：``request`` → ``input``、``expect`` → ``expected``、
+    ``result`` → ``actual``、``acceptance`` → ``criteria``。
+
+    **为什么要有这个产物**：接口 / E2E 用例的请求入参、断言与实测结果
+    只在被测项目的测试框架里，``e2e-results.json`` 压根没存这三样
+    （它只有 ``name`` / ``status`` / ``criteria``）。不落一份出来，
+    报告 2.2「数据处理逻辑验证」永远是「未提供」。
+    """
+    payload = _read_json(_e2e_data_path(feature_dir))
+    if not isinstance(payload, dict):
+        return []
+    raw = payload.get("cases") or payload.get("results") or payload.get("tests") or []
+    if not isinstance(raw, list):
+        return []
+    rows = []
+    for item in raw:
+        if not isinstance(item, dict):
+            continue
+        rows.append({
+            "name": _text(item.get("name") or item.get("title")
+                          or item.get("id") or "").strip(),
+            "criteria": _criteria_ids(item.get("criteria") or item.get("acceptance")
+                                      or item.get("criterion")),
+            "input": _text(item.get("input") or item.get("request") or "").strip(),
+            "expected": _text(item.get("expected") or item.get("expect") or "").strip(),
+            "actual": _text(item.get("actual") or item.get("result") or "").strip(),
+            "source": _text(item.get("source") or item.get("evidence") or "").strip(),
+        })
+    return rows
+
+
+def _e2e_data_path(feature_dir):
+    return os.path.join(feature_dir or "", "review", "evidence", E2E_DATA_FILE)
+
+
+def e2e_data_by_criterion(feature_dir):
+    """验收标准 id → 该标准的「输入 / 预期 / 实际」。
+
+    **只认显式 ``criteria``** —— 与用例关联同一条硬规矩，不做关键词模糊匹配。
+
+    **一条用例关联多条标准时，三格对每条都适用** —— 那条用例跑的就是
+    这个流程本身。同一条标准有多份记录时：**先登记的优先，只补空格**。
+    """
+    result = {}
+    for row in read_e2e_data(feature_dir):
+        if not (row["input"] or row["expected"] or row["actual"]):
+            continue
+        for criterion_id in row["criteria"]:
+            existing = result.get(criterion_id)
+            if existing is None:
+                result[criterion_id] = {
+                    "input": row["input"], "expected": row["expected"],
+                    "actual": row["actual"], "source": row["source"],
+                    "case": row["name"],
+                }
+                continue
+            for key in ("input", "expected", "actual"):
+                if not existing.get(key) and row.get(key):
+                    existing[key] = row[key]
+            if not existing.get("source") and row.get("source"):
+                existing["source"] = row["source"]
+            if not existing.get("case") and row.get("name"):
+                existing["case"] = row["name"]
+    return result
+
+
+def criterion_kind(candidates):
+    """这条验收标准的场景类型 —— ``e2e`` / ``browser`` / 空。
+
+    **判据是关联到的用例来源**（脚本自己算的事实，不是人工标注）：
+
+    - 关联到 ``e2e-results.json`` 的用例 → **接口 / E2E 类**；
+    - 只关联到浏览器用例 → **UI 类**；
+    - 没有任何关联用例 → **空**（本来就没证据，不强制填三格）。
+    """
+    kinds = set()
+    for row in candidates or []:
+        if not isinstance(row, dict):
+            continue
+        kind = _text(row.get("kind") or "").strip()
+        if kind:
+            kinds.add(kind)
+    if KIND_E2E in kinds:
+        return KIND_E2E
+    if KIND_BROWSER in kinds:
+        return KIND_BROWSER
+    return ""
+
+
 # ── 事实：每条验收标准的候选证据与机器判定 ───────────────────────────────
 
 def build_facts(feature_dir, repo_root="", criteria=None, changed_files=None):
@@ -266,6 +372,7 @@ def build_facts(feature_dir, repo_root="", criteria=None, changed_files=None):
     """
     criteria = criteria or []
     cases = collect_cases(feature_dir)
+    e2e_data = e2e_data_by_criterion(feature_dir)
     rows = []
     used = set()
     for item in criteria:
@@ -305,6 +412,11 @@ def build_facts(feature_dir, repo_root="", criteria=None, changed_files=None):
             "skipped": skipped,
             "machineVerdict": verdict,
             "machineReason": reason,
+            # **场景类型** —— 接口 / E2E 类必填三格，UI 类不强制。
+            "kind": criterion_kind(candidates),
+            # **e2e-data.json 里已登记的三格** —— 给模型当底稿看，
+            # 它可以直接沿用，也可以在 acceptance.json 里改。
+            "e2eData": e2e_data.get(criterion_id) or {},
         })
     orphans = []
     for index, case in enumerate(cases):
@@ -396,7 +508,8 @@ def _normalize_item(item):
     }
 
 
-def merge_verdicts(criteria, acceptance_items, facts=None, source_kind=""):
+def merge_verdicts(criteria, acceptance_items, facts=None, source_kind="",
+                    e2e_data=None):
     """把模型写的结论并进验收标准清单。
 
     ``criteria`` 每条会被补上这些字段：
@@ -407,6 +520,13 @@ def merge_verdicts(criteria, acceptance_items, facts=None, source_kind=""):
     - ``verdictSource`` —— 结论出处（``acceptance.json`` / ``delivery.json``）；
     - ``missingVerdict`` —— PRD 里有、但结论文件里没写；
     - ``downgradedReason`` —— 结论与事实矛盾被降级的原因。
+
+    **三格（``input`` / ``expected`` / ``actual``）的优先级**：
+
+    1. 人工 / 模型写的（``acceptance.json`` 或 ``delivery.json``）—— **优先**；
+    2. ``review/evidence/e2e-data.json`` 里登记的接口 / E2E 处理记录 —— 兜底。
+
+    ``dataFlowSource`` 记下这三条格最终**出自哪条通道**，报告 2.2 会标出来。
 
     **降级规则**（结论与事实矛盾时）：
 
@@ -467,6 +587,14 @@ def merge_verdicts(criteria, acceptance_items, facts=None, source_kind=""):
                           "已降级为「待人工确认」")
             status = STATUS_PENDING
         merged = dict(item)
+        # **三格兜底** —— 人工 / 模型写的优先，``e2e-data.json`` 兜底。
+        auto = (e2e_data or {}).get(criterion_id) or {}
+        data_flow_source = ""
+        if written and (verdict.get("input") or verdict.get("expected")
+                        or verdict.get("actual")):
+            data_flow_source = source_kind or "acceptance.json"
+        elif auto:
+            data_flow_source = E2E_DATA_FILE
         merged.update({
             "status": status,
             "evidence": evidence,
@@ -475,9 +603,13 @@ def merge_verdicts(criteria, acceptance_items, facts=None, source_kind=""):
             "machineReason": fact.get("machineReason") or "",
             "candidates": candidates,
             "candidateSummary": _candidate_summary(candidates),
-            "input": verdict.get("input") or "",
-            "expected": verdict.get("expected") or "",
-            "actual": verdict.get("actual") or "",
+            "input": verdict.get("input") or auto.get("input") or "",
+            "expected": verdict.get("expected") or auto.get("expected") or "",
+            "actual": verdict.get("actual") or auto.get("actual") or "",
+            # **场景类型** —— 接口 / E2E 类必填三格，UI 类不强制。
+            "kind": fact.get("kind") or criterion_kind(candidates),
+            "dataFlowSource": data_flow_source,
+            "dataFlowCase": auto.get("case") or "",
             "missingVerdict": not bool(written),
             "downgradedReason": downgraded,
             "verdictSource": source_kind if written else "",

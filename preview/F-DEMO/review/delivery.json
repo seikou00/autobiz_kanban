@@ -1,0 +1,68 @@
+{
+  "acceptance": [
+    {
+      "id": "FR1-1",
+      "status": "通过",
+      "evidence": "UNIT_TEST_REPORT.md · UT-01"
+    },
+    {
+      "id": "FR1-3",
+      "status": "未通过",
+      "evidence": "E2E_REPORT.md · E2E-07（越权请求未被拒绝）"
+    }
+  ],
+  "scenarios": [
+    {
+      "name": "人员分页查询",
+      "steps": "1. 打开人员列表\n2. 传 pageNo=2&pageSize=10",
+      "expected": "返回第二页 10 条",
+      "actual": "返回第二页 10 条",
+      "evidence": "review/evidence/screenshots/list-p2.png"
+    },
+    {
+      "name": "空结果查询",
+      "steps": "1. 用不存在的姓名查询",
+      "expected": "返回空列表",
+      "actual": "返回空列表",
+      "evidence": "review/evidence/screenshots/list-empty.png"
+    }
+  ],
+  "traceability": [
+    {
+      "requirement": "FR1-1",
+      "code": "ruoyi-admin/src/main/java/com/ruoyi/web/controller/system/PersonController.java:42",
+      "evidence": "UT-01",
+      "note": ""
+    },
+    {
+      "requirement": "FR1-2",
+      "code": "ruoyi-admin/src/main/java/com/ruoyi/web/controller/system/PersonController.java:58",
+      "evidence": "",
+      "note": "缺回归用例"
+    }
+  ],
+  "compile": {
+    "status": "通过",
+    "evidence": "build.log"
+  },
+  "unitTest": {
+    "status": "24 通过 / 0 失败 / 0 跳过",
+    "evidence": "UNIT_TEST_REPORT.md"
+  },
+  "e2eTest": {
+    "status": "6 通过 / 1 失败 / 0 跳过",
+    "evidence": "E2E_REPORT.md"
+  },
+  "coverage": {
+    "status": "变更行覆盖率 87%",
+    "evidence": "coverage-report.md"
+  },
+  "performance": {
+    "status": "未执行",
+    "evidence": "本次不做生产吞吐与并发容量的结论"
+  },
+  "verification": {
+    "status": "verify_done",
+    "evidence": "VERIFY_REPORT.md"
+  }
+}
