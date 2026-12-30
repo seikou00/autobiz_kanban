@@ -1,16 +1,16 @@
 ---
 name: autobizdevops
-description: 完成项目研发的全流程，按 biz / dev / test / ops 四个可独立起步的阶段组织
+description: 按看板推进项目研发全流程。标准流程为 Biz → Dev → Ops，自选流程可在 Dev 与 Ops 之间加入测试节点。
 version: v1.4.0
 ---
 
 # 核心工作原则
 
-- 根工作目录总入口，分为 `biz`、`dev`、`test`、`ops` 四个阶段。用户请求完整链路时，`biz -> dev -> test -> ops` 按状态自动续跑，不因内部阶段切换反复确认；仅在存在关键歧义、真实方案取舍、外部授权或不可逆操作时暂停。用户明确只请求某个阶段时，完成该阶段后直接汇报，不追问是否继续。
+- 用户请求完整链路时，按当前 Feature 的有效流程自动续跑，不因内部阶段切换反复确认。仅在存在关键歧义、真实方案取舍、外部授权或不可逆操作时暂停。用户明确只请求某个阶段时，完成该阶段后直接汇报，不追问是否继续。
 - Specs、Design、Plan 默认在主会话执行，局部问题定向查证；只有范围明确且有独立检索价值时才使用 `Explore-autodev`。Design 独立审查用于用户要求或高风险变更；Plan 保留一次聚焦的语义回检，修复后按影响范围复核；Code 按固定 Workflow 执行。
 - 所有阶段启动 Python 脚本时统一使用 `python -X utf8 <script.py>`；它等效于设置 `PYTHONUTF8=1`，并兼容 Windows、macOS 与 Linux。不得裸运行 `python <script.py>`，也不得只依赖 `PYTHONIOENCODING`。
 - **命令一条一条跑**：不要用 `cd <目录> && <命令>` 把多条命令拼成一条，也不要随手接管道或 `2>&1`。宿主会直接拒掉这种复合写法（`Command forbidden: unsupported or dynamic shell syntax`），被拒后改成单命令形态重跑，不要重试原命令。脚本路径写绝对路径（`"<插件根目录>/hooks/xxx.py"`）。详见 `<插件根目录>/skills/references/command-execution.md`。
-- **节点完成必须交总结**：每个节点推进到"完成"checkpoint 后，把这一节写到 `<FEATURE_DIR>/summaries/<节点 id>.json`（形状与口径见 `SUMMARY-CONTRACT.md`）；`update_checkpoint.py --json` 的返回里带 `summaryRequired`，写着欠哪一节、文件在哪、写成什么样（不带 `--json` 时同一份清单会以文字形式打在输出后面）。收工时 `hooks/stop_summary_gate.py` 会拦下缺总结的一轮 —— 别把这当提示，它是门禁。创建特性时五个 Test 节点一个都不勾（`summaryRequired.testStage` 为 `absent`）时，本轮没有 Test 阶段：**一个节点总结都不用写**（含主干节点）、不入库、不出报告产物，Stop hook 的总结链路整体跳过。
+- **按 `summaryRequired` 交总结**。节点完成后查看 `update_checkpoint.py --json` 返回的清单，按 `SUMMARY-CONTRACT.md` 写入 `<FEATURE_DIR>/summaries/<节点 id>.json`，缺少必交总结时 `hooks/stop_summary_gate.py` 会拦截。标准流程和未勾选任何测试节点的自选流程均为 `summaryRequired.testStage: absent`，所有节点都不用写总结，Stop hook 跳过总结入库与报告生成。
 
 ## 目录结构与路径约定
 
@@ -45,7 +45,7 @@ version: v1.4.0
 |---------------------|------------|-------------------------------------|
 | autobiz             | `/autobiz` | `autobiz/SKILL.md`                  |
 | autodev             | `/autodev` | `autodev/SKILL.md`                  |
-| test（Test 节点链）   | 按节点：`/autodev-test-prepare` → `/autodev-test-runtime` → `/autodev-test-e2e`（可选）→ `/autodev-test-review`（可选）→ `/autodev-test-verify` | `autodev/autodev-test-prepare/SKILL.md`、`autodev-test-runtime/SKILL.md`、`autodev-test-e2e/SKILL.md`、`autodev-test-review/SKILL.md`、`autodev-test-verify/SKILL.md` |  
+| test（自选） | 仅执行已勾选的节点，按看板顺序进入 `/autodev-test-prepare`、`/autodev-test-e2e`、`/autodev-test-review`、`/autodev-test-runtime`、`/autodev-test-verify` | `autodev/<技能名>/SKILL.md` |
 | autoops             | `/autoops` | `autoops/SKILL.md`                  |
 
 > `/autodev-test` 已降级为**手动一次跑完整 Test** 的总控与文档索引（保留用于旧习惯/旧测试）；看板与托管流程按当前 Test 节点直接进入对应节点技能，不经过它。  
@@ -82,11 +82,10 @@ python -X utf8 "${pluginPath}/hooks/resolve_next_skill.py" --json
 ```
 
 - `workflowTemplate` 为 `lite-v1` 时，以 `nextAction.slashSkill` 为准。完成归档后只汇报状态。若提示归档待完成，调用 `/autoops-archive` 按原迭代继续移动产物。
-- `workflowTemplate` 为 `custom-v1`（「自定义」）时，节点集合在创建特性那一刻已定死（主干 + `test.prepare` / `dev.test` 必选，Test 阶段的端到端验证 / 代码检视 / 定向测试按勾选结果）：没进流程的 Test 节点本轮不做，不要追问、也不要索取它们的总结与证据。
-- 其他模板的 `currentNodeId` 所属 group 为 `Biz` 时，进入 `/autobiz`。
-- `currentNodeId` 所属 group 为 `Dev`，或 `checkpoint` 为 `prd_done` 且脚本返回 Dev profile 选择时，进入 `/autodev`。
-- `currentNodeId` 所属 group 为 `Test`，或 `checkpoint` 为 `code_done` 时，进入脚本给出的 Test 节点技能：节点内用 `nextAction.slashSkill`，节点完成态用 `recommendedNextSkill`（起点 `code_done` → `/autodev-test-prepare`，随后依次为 `/autodev-test-runtime`、`/autodev-test-e2e`（可选）、`/autodev-test-review`（可选）、`/autodev-test-verify`）；不要进入旧总控 `/autodev-test`。  
-- `currentNodeId` 所属 group 为 `Ops`，或 `checkpoint` 为 `test_done` / `cicd_done` 时，进入 `/autoops`。  
+- `standard`（标准）流程不含 Test 阶段，`code_done` 后直接进入 CI/CD。
+- 只有 `custom-v1`（「自选测试环节」）在创建特性时提供测试节点选择。主干固定，测试准备、端到端验证、代码检视、定向测试、测试验收与收口均可选，默认全不勾。未勾选的节点不执行，不追问、不索取总结或证据。
+- `code_done` 或任一 Test 节点完成后，按 `recommendedNextSkill` 路由。若推荐 `autodev-test-*`，进入对应节点技能。若推荐 `autoops-cicd`，进入 `/autoops`。只在选了 `dev.test` 时才会经过 `test_done`。
+- 其余情况按 `currentNodeId` 所属 group 进入对应入口。Biz 进入 `/autobiz`，Dev 进入 `/autodev`，Test 按 `nextAction.slashSkill` 进入当前节点技能，Ops 进入 `/autoops`。`prd_done` 且脚本返回 Dev profile 选择时，进入 `/autodev`。
 - `ok: false`、checkpoint 为空/未知，或无法唯一确定当前 Feature 时，必须停止并提示用户选择或修复状态。
 
 ### Checkpoint 更新命令

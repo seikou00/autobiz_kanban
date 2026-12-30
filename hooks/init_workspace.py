@@ -377,7 +377,7 @@ def main() -> None:
         "--workflow-nodes",
         default=None,
         type=_parse_workflow_nodes,
-        help="自定义模板勾选的节点 ID JSON 数组，省略使用默认值（仅主干 + test.prepare + dev.test），[] 只保留必选节点",
+        help="勾选的节点 ID JSON 数组。仅 custom-v1 可选测试节点，省略或传 [] 时只保留主干节点",
     )
     parser.add_argument(
         "--selected-deployUnit",

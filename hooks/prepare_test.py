@@ -747,7 +747,7 @@ def collect_gaps(targets, explored, scope, cases, user_visible=None,
     selection_problem = ""
     # **自定义模板下，Test 节点集合在创建特性时就定死了** —— 没进流程的节点这轮
     # 本来就不做（门禁也已按「跳过」豁免），不该再问一遍「这轮跑哪些节点」。
-    workflow_fixed = testselection.workflow_node_ids(feature_dir) is not None
+    workflow_fixed = testselection.workflow_scope_node_ids(feature_dir) is not None
     if isinstance(selection, dict):
         missing_selection = (selection.get("source") == "default"
                              and not selection.get("custom"))
@@ -1461,7 +1461,7 @@ def prepare(feature_dir, args):
     return {"targets": targets, "explored": explored, "scope": scope,
             "impact": impact_payload, "cases": cases, "gaps": gaps,
             "depth": depth, "selection": selection, "stage": stage,
-            "workflowFixed": testselection.workflow_node_ids(feature_dir) is not None,
+            "workflowFixed": testselection.workflow_scope_node_ids(feature_dir) is not None,
             "userVisibleOutput": uv_result,
             "authClues": auth_clues, "proxyClues": proxy_clues,
             "prepared": prepared, "skipped": skipped,

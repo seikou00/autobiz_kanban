@@ -81,13 +81,13 @@
       "standard": {
         "kind": "profile",
         "label": "标准",
-        "description": "完整主干流程（Biz→Dev→Ops）。",
+        "description": "主干流程（Biz→Dev→Ops），代码实现完成后直接进入 CI/CD。",
         "optionalNodes": []
       },
       "custom-v1": {
         "kind": "custom",
         "label": "自选测试环节",
-        "description": "自选节点：主干流程固定，Test 阶段可按需勾选端到端验证 / 代码检视 / 定向测试（默认不勾）；未勾选的节点不进入本轮流程，也不要求对应证据。",
+        "description": "在标准流程上按需勾选测试准备、端到端验证、代码检视、定向测试、测试验收与收口。默认全部不勾选，未选节点不要求对应证据。",
         "requiredNodes": [
           "biz.prd",
           "dev.specs",
@@ -267,7 +267,7 @@
           "code_done"
         ],
         "code_done": [
-          "test_in_progress"
+          "cicd_in_progress"
         ],
         "cicd_in_progress": [
           "cicd_done"
@@ -838,9 +838,9 @@
             "nodeStatus": "done",
             "label": "已完成",
             "nextAction": {
-              "slashSkill": "autodev-test-prepare",
-              "userMessage": "请使用 /autodev-test-prepare 开始当前 Feature 的测试准备（Test 节点链：test.prepare → test.runtime → test.e2e（可选）→ test.review（可选）→ dev.test）。请先提供：前端地址、后端地址、token（或 token 所在的环境变量），以及其它重要信息（启动方式、环境、数据库、造数要求）。本轮要运行的 Test 节点（如是否启用 test.e2e、test.review，以及 test.runtime.ab、dev.test.extraEvidence 等节点选项）在准备阶段由用户直接决定并写入 testNodes。",
-              "dialogTips": "当前阶段：测试验证。批次内 review 与证据汇总已完成，不重复执行；测试范围以本次代码改动为准；可在「代码实现」节点的「产物」列表点击「代码检视报告」直接打开 HTML。"
+              "slashSkill": "autoops-cicd",
+              "userMessage": "请使用 /autoops-cicd 继续推进当前 Feature。",
+              "dialogTips": "当前阶段：CI/CD。可在「代码实现」节点的「产物」列表点击「代码检视报告」直接打开 HTML。"
             }
           }
         ],
@@ -1000,7 +1000,7 @@
             ]
           }
         },
-        "description": "测试范围（只覆盖本次改动）、前后端影响分析、测试方案、缺口一次问完与用户信息确认（含用户直接选择要运行的 Test 节点与节点选项）、共享环境资源只读探测（env-probe.json）、编译构建与前后端服务托管。\n 产物：review/test-scope.json、review/test-plan.md、review/prepare-gaps.json、review/impact-analysis.json、review/processes.json、review/evidence/compile.txt",
+        "description": "按创建特性时勾选的测试节点确定本次改动的测试范围，分析前后端影响、制定测试方案、一次确认缺失信息与节点选项、只读探测共享环境资源（env-probe.json）、编译构建与托管前后端服务。\n 产物：review/test-scope.json、review/test-plan.md、review/prepare-gaps.json、review/impact-analysis.json、review/processes.json、review/evidence/compile.txt",
         "states": [
           {
             "nodeStatus": "not_started",
@@ -1930,20 +1930,9 @@
         }
       },
       {
-        "id": "code-to-test",
+        "id": "code-to-cicd",
         "from": {
           "nodeId": "dev.code",
-          "state": "done"
-        },
-        "to": {
-          "nodeId": "dev.test",
-          "state": "in_progress"
-        }
-      },
-      {
-        "id": "test-to-cicd",
-        "from": {
-          "nodeId": "dev.test",
           "state": "done"
         },
         "to": {

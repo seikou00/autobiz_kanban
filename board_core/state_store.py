@@ -22,6 +22,7 @@ from board_core.workflow_compiler import (
     CUSTOM_WORKFLOW_TEMPLATE,
     LITE_WORKFLOW_TEMPLATE,
     WorkflowCompileError,
+    migrate_standard_test_record,
     normalize_workflow_decisions,
     normalize_workflow_profile,
     normalize_workflow_skipped_nodes,
@@ -50,7 +51,9 @@ BOARD_CONFIG = load_board_config(BOARD_CONFIG_PATH)
 WORKFLOW_CONTRACTS = load_workflow_contracts(BOARD_CONFIG_PATH)
 KNOWN_CHECKPOINTS = WORKFLOW_CONTRACTS.known_checkpoints
 FIXED_TEMPLATE_CHECKPOINTS = fixed_template_checkpoints(BOARD_CONFIG)
-KNOWN_TABLE_CHECKPOINTS = KNOWN_CHECKPOINTS.union(*FIXED_TEMPLATE_CHECKPOINTS.values())
+KNOWN_TABLE_CHECKPOINTS = KNOWN_CHECKPOINTS.union(
+    BOARD_CONFIG["workflow"]["checkpoints"]["stageLabels"], *FIXED_TEMPLATE_CHECKPOINTS.values()
+)
 LITE_ONLY_CHECKPOINTS = FIXED_TEMPLATE_CHECKPOINTS.get(LITE_WORKFLOW_TEMPLATE, frozenset()) - KNOWN_CHECKPOINTS
 LITE_STATE_RECOVERY_ERROR = "STATE.md 含 lite-v1 特性，无法恢复已批准范围。请从备份恢复 .autobizdevops/state.json。"
 DEFAULT_STAGE_BY_CHECKPOINT = WORKFLOW_CONTRACTS.stage_labels
@@ -163,6 +166,7 @@ def _normalize_record(
         errors.append(f"{context}: Feature key '{feature}' 与记录 feature '{record_feature}' 不一致")
         return None
 
+    raw_record = migrate_standard_test_record(BOARD_CONFIG, raw_record)
     workflow_profile = normalize_workflow_profile(_clean(raw_record.get("workflowProfile"), BASE_WORKFLOW_PROFILE))
     workflow_template = normalize_workflow_template(_clean(raw_record.get("workflowTemplate"), BASE_WORKFLOW_TEMPLATE))
     try:

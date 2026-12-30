@@ -21,7 +21,7 @@ from board_core.workflow import (  # noqa: E402
     validate_enable_request,
     validate_skip_request,
 )
-from board_core.workflow_compiler import compile_board_config, read_json  # noqa: E402
+from board_core.workflow_compiler import load_record_effective_board_config, read_json  # noqa: E402
 from hooks.update_checkpoint import prepare_enable_update, prepare_skip_update  # noqa: E402
 
 
@@ -139,10 +139,15 @@ class TestSelectionTests(unittest.TestCase):
 
 
 class WorkflowConfigTests(unittest.TestCase):
+    def _all_test_nodes(self, skipped=()):
+        return load_record_effective_board_config(record={
+            "workflowTemplate": "custom-v1",
+            "workflowNodes": ["test.prepare", "test.e2e", "test.review", "test.runtime", "dev.test"],
+            "workflowSkippedNodes": list(skipped),
+        })["workflow"]
+
     def test_test_nodes_and_transitions(self):
-        config = read_json(ROOT / "board_core" / "board_config.json")
-        effective = compile_board_config(config, repo_root=ROOT)
-        workflow = effective["workflow"]
+        workflow = self._all_test_nodes()
         test_nodes = [n for n in workflow["nodes"] if n.get("group") == "Test"]
         # **节点链顺序** —— 准备 → 端到端 → 检视 → 定向测试 → 验收收口。
         self.assertEqual(
@@ -174,8 +179,7 @@ class WorkflowConfigTests(unittest.TestCase):
 
     def test_prepare_owns_compile_and_process_evidence(self):
         """编译输出与服务进程登记归「测试准备」节点。"""
-        config = read_json(ROOT / "board_core" / "board_config.json")
-        nodes = compile_board_config(config, repo_root=ROOT)["workflow"]["nodes"]
+        nodes = self._all_test_nodes()["nodes"]
         owners = {}
         for node in nodes:
             for item in (node.get("artifacts") or {}).get("outputs") or []:
@@ -186,31 +190,22 @@ class WorkflowConfigTests(unittest.TestCase):
         self.assertNotIn("test.runtime", owners.get("review/evidence/compile.txt") or [])
 
     def test_skip_e2e_bridges_transitions(self):
-        config = read_json(ROOT / "board_core" / "board_config.json")
-        effective = compile_board_config(
-            config, repo_root=ROOT, skipped_nodes=["test.e2e"])
-        trans = effective["workflow"]["checkpoints"]["transitions"]
+        trans = self._all_test_nodes(["test.e2e"])["checkpoints"]["transitions"]
         self.assertEqual(trans["test_prepare_done"], ["test_review_in_progress"])
         self.assertEqual(trans["test_review_done"], ["test_runtime_in_progress"])
         self.assertNotIn("test_e2e_in_progress", trans)
 
     def test_skip_review_bridges_transitions(self):
-        config = read_json(ROOT / "board_core" / "board_config.json")
-        effective = compile_board_config(
-            config, repo_root=ROOT, skipped_nodes=["test.review"])
-        trans = effective["workflow"]["checkpoints"]["transitions"]
+        trans = self._all_test_nodes(["test.review"])["checkpoints"]["transitions"]
         self.assertEqual(trans["test_e2e_done"], ["test_runtime_in_progress"])
         self.assertNotIn("test_review_in_progress", trans)
-        both = compile_board_config(
-            config, repo_root=ROOT,
-            skipped_nodes=["test.e2e", "test.review"])["workflow"]["checkpoints"]["transitions"]
+        both = self._all_test_nodes(["test.e2e", "test.review"])["checkpoints"]["transitions"]
         self.assertEqual(both["test_prepare_done"], ["test_runtime_in_progress"])
         self.assertNotIn("test_e2e_done", both)
         self.assertNotIn("test_review_in_progress", both)
 
     def test_skip_and_enable_validation(self):
-        config = read_json(ROOT / "board_core" / "board_config.json")
-        nodes = compile_board_config(config, repo_root=ROOT)["workflow"]["nodes"]
+        nodes = self._all_test_nodes()["nodes"]
         locked = ["test.prepare", "dev.test"]
         self.assertTrue(validate_skip_request(
             nodes, "test_in_progress", ["dev.test"], locked_nodes=locked))
@@ -227,8 +222,7 @@ class WorkflowConfigTests(unittest.TestCase):
             nodes, "test_in_progress", locked_nodes=locked))
         self.assertIn("test.runtime", skippable_node_ids(
             nodes, "test_in_progress", locked_nodes=locked))
-        skipped = compile_board_config(
-            config, repo_root=ROOT, skipped_nodes=["test.e2e"])["workflow"]["nodes"]
+        skipped = self._all_test_nodes(["test.e2e"])["nodes"]
         self.assertEqual(validate_enable_request(
             skipped, "test_in_progress", ["test.e2e"], locked_nodes=locked), [])
         self.assertTrue(validate_enable_request(

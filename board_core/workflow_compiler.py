@@ -198,10 +198,35 @@ def workflow_template_uses_nodes(base_config: dict, template: str | None) -> boo
     return configured_workflow_templates(base_config).get(template, {}).get("kind") == "custom"
 
 
+def standard_nodes(workflow: dict) -> list[dict]:
+    """The shared catalog also contains Test nodes selectable only in custom workflows."""
+    return [node for node in workflow.get("nodes", []) if node.get("group") != "Test"]
+
+
+def migrate_standard_test_record(base_config: dict, record: dict) -> dict:
+    """Keep an old Feature already in Test on its original chain until it finishes."""
+    if normalize_workflow_template(record.get("workflowTemplate")) != BASE_WORKFLOW_TEMPLATE:
+        return record
+    checkpoint = record.get("checkpoint")
+    if checkpoint == "needs_fix":
+        checkpoint = record.get("needsFixFromCheckpoint")
+    nodes = base_config["workflow"]["nodes"]
+    tests = [node for node in nodes if node.get("group") == "Test"]
+    if any(checkpoint in node["checkpoints"] for node in tests):
+        return dict(record, workflowTemplate=CUSTOM_WORKFLOW_TEMPLATE,
+                    workflowNodes=[node["id"] for node in nodes])
+    # Old skip entries for absent nodes must not invalidate the remaining chain.
+    skipped = record.get("workflowSkippedNodes")
+    if isinstance(skipped, list) and skipped:
+        test_ids = {node["id"] for node in tests}
+        return dict(record, workflowSkippedNodes=[item for item in skipped if item not in test_ids])
+    return record
+
+
 def _optional_nodes(workflow: dict, entries: object) -> list[dict]:
     if not isinstance(entries, list):
         raise WorkflowCompileError("standard.optionalNodes must be a list")
-    known = {node["id"] for node in workflow["nodes"]}
+    known = {node["id"] for node in standard_nodes(workflow)}
     options = {}
     for entry in entries:
         node_id = entry.get("id") if isinstance(entry, dict) else None
@@ -219,7 +244,7 @@ def standard_skipped_nodes(base_config: dict, template: dict, selected: list[str
     options = template["optionalNodes"]
     if selected is None:
         return [item["id"] for item in options if not item["defaultChecked"]]
-    known = {node["id"] for node in base_config["workflow"]["nodes"]}
+    known = {node["id"] for node in standard_nodes(base_config["workflow"])}
     unknown = set(selected) - known
     if unknown:
         raise WorkflowCompileError(f"unknown standard nodes: {', '.join(sorted(unknown))}")
@@ -299,13 +324,7 @@ def configured_workflow_templates(base_config: dict) -> dict[str, dict]:
 
 def configured_template_options(base_config: dict) -> list[dict[str, object]]:
     templates = configured_workflow_templates(base_config)
-    workflow = base_config.get("workflow")
-    base_nodes = workflow.get("nodes", []) if isinstance(workflow, dict) else []
-    base_node_ids = [
-        node["id"]
-        for node in base_nodes
-        if isinstance(node, dict) and isinstance(node.get("id"), str)
-    ]
+    workflow = base_config.get("workflow", {})
 
     def _display_nodes(template: dict) -> list[str]:
         if template["kind"] == "fixed":
@@ -313,7 +332,7 @@ def configured_template_options(base_config: dict) -> list[dict[str, object]]:
         if template["kind"] == "nodeSubset":
             return list(template["nodes"])
         if template["kind"] == "profile":
-            return list(base_node_ids)
+            return [node["id"] for node in standard_nodes(workflow)]
         return []  # custom: 由用户选择，UI 走 nodes/closure 端点
 
     ordered = [BASE_WORKFLOW_TEMPLATE] + [name for name in templates if name != BASE_WORKFLOW_TEMPLATE]
@@ -843,25 +862,20 @@ def compile_board_config(
         if overlay.get("nodes"):
             raise WorkflowCompileError("dynamic workflow node insertion is no longer supported")
 
-    if not loaded_overlays and not skipped:
-        workflow = effective.get("workflow")
-        nodes = workflow.get("nodes") if isinstance(workflow, dict) else None
-        if not isinstance(nodes, list):
-            raise WorkflowCompileError("workflow.nodes must be a list")
+    workflow = effective.get("workflow")
+    if not isinstance(workflow, dict):
+        raise WorkflowCompileError("workflow must be an object")
+    if not isinstance(workflow.get("nodes"), list):
+        raise WorkflowCompileError("workflow.nodes must be a list")
+    nodes = standard_nodes(workflow)
+    filtered = len(nodes) != len(workflow["nodes"])
+    if not filtered and not loaded_overlays and not skipped:
         effective["workflowProfile"] = profile
         effective["workflowDecisions"] = decisions
         return effective
 
-    workflow = effective.get("workflow")
-    if not isinstance(workflow, dict):
-        raise WorkflowCompileError("workflow must be an object")
-    nodes = workflow.get("nodes")
-    if not isinstance(nodes, list):
-        raise WorkflowCompileError("workflow.nodes must be a list")
-    nodes = copy.deepcopy(nodes)
-
     dropped: dict[str, list[str]] = {}
-    if skipped:
+    if filtered or skipped:
         active = _mark_skipped_nodes(nodes, skipped)
         dropped = _drop_broken_inputs(active)
         _filter_checkpoint_config(workflow, active)

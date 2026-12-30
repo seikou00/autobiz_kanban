@@ -47,8 +47,7 @@ python "<插件根目录>/hooks/update_checkpoint.py" --feature "<特性名>" --
 
 服务是**测试准备节点**起好的，继续保留给后续节点复用，**本节点不要停服务**。
 推进成功后按 `${pluginPath}/skills/references/ui-continuation-guide.md` 处理阶段完成：
-输出结果与产物，提醒用户回到项目 UI、打开当前 Feature，按看板下一步提示新建对话进入下一个已启用节点
-（下一个是**测试验收与收口**）；**不得在当前对话中直接调用下一节点技能**。
+输出结果与产物，提醒用户回到项目 UI、打开当前 Feature，按看板下一步提示新建对话进入下一个已启用节点。**不得在当前对话中直接调用下一节点技能**。
 
 路径约定：`<插件根目录>` 与 `<特性名>` 都是**占位符**，执行前要换成**字面值** —— `<插件根目录>` 换成插件的**字面绝对路径**（正斜杠，本文件所在目录的上两级就是插件根），`<特性名>` 换成当前 feature 名。**不要用环境变量**（`$PLUGIN_ROOT` / `$env:PLUGIN_ROOT` / `$FEATURE_ID`）：宿主会拒掉含环境变量展开的命令，实测报错 `Command forbidden: unsupported or dynamic shell syntax`。
 

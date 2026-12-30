@@ -1005,7 +1005,7 @@ def _is_absent(decisions, node_id):
 def workflow_node_ids(feature_dir):
     """这条 feature **实际流程**里的节点 id 集合。
 
-    - ``None`` —— 没做节点子集（全量主干流程，模板是 ``standard``）；
+    - ``None`` —— 记录中没有显式节点列表，例如标准模板；
     - 集合 —— 创建特性时选了「自定义」模板，集合里就是本轮真正会跑的节点。
 
     事实源是项目 ``state.json`` 里这条 feature 记录的 ``workflowNodes``。
@@ -1073,7 +1073,7 @@ def _apply_workflow_scope(selection, feature_dir):
         }
         explicit.append(node_id)
     selection["explicitNodes"] = explicit
-    # **这轮流程是自定义的** —— 门禁、报告、prepare 阶段都按这个口径读。
+    # 流程已确定节点集合，准备阶段无需再次询问。
     selection["workflowFixed"] = True
     selection["workflowNodes"] = sorted(node_ids)
 

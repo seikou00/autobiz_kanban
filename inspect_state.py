@@ -29,6 +29,7 @@ from board_core.workflow_compiler import (  # type: ignore[import-untyped]
     BASE_WORKFLOW_PROFILE,
     BASE_WORKFLOW_TEMPLATE,
     LITE_WORKFLOW_TEMPLATE,
+    compile_board_config,
     load_effective_board_config,
     load_record_effective_board_config,
     normalize_workflow_decisions,
@@ -176,6 +177,8 @@ def build_run_context(workspace: Path, feature: str, config: dict) -> tuple[dict
         or workflow_skipped
     ):
         config = _load_record_config(workspace, record)
+    else:
+        config = compile_board_config(config)
     nodes_config = config["workflow"]["nodes"]
     suffix_states = config["checkpointSuffixState"]
 
@@ -436,16 +439,23 @@ def _collect_project_runs(
 
 def project_mode(workspace: Path, projects: list[str], config: dict) -> int:
     """Handle --mode project with one or more projects."""
+    standard = compile_board_config(config)
     all_projects: dict[str, dict] = {}
     for project in projects:
         project_workspace = _resolve_project_workspace(workspace, project)
         if not project_workspace.is_dir():
             print(f"project 不存在: {project_workspace}", file=sys.stderr)
             continue
-        runs = _collect_project_runs(project_workspace, config)
+        runs = _collect_project_runs(project_workspace, standard)
         all_projects[project] = {"runs": runs}
 
+    # Keep catalog order across mixed projects, including only the Test nodes in use.
+    visible_ids = {node["id"] for node in standard["workflow"]["nodes"]}
+    for project in all_projects.values():
+        for run in project["runs"]:
+            visible_ids.update(run["nodeIds"])
     workflow = build_workflow_shell(config)
+    workflow["nodes"] = [node for node in workflow["nodes"] if node["id"] in visible_ids]
     if any(run.get("workflowTemplate") == LITE_WORKFLOW_TEMPLATE
            for project in all_projects.values() for run in project["runs"]):
         lite = _load_record_config(workspace, {"workflowTemplate": LITE_WORKFLOW_TEMPLATE})

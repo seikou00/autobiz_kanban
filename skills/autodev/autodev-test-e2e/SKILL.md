@@ -105,7 +105,7 @@ python "<插件根目录>/hooks/update_checkpoint.py" --feature "<特性名>" --
 
 推进成功后按 `${pluginPath}/skills/references/ui-continuation-guide.md` 处理阶段完成：
 输出用例/数据/脚本/结果与产物，提醒用户回到项目 UI、打开当前 Feature，按看板下一步提示新建对话进入
-下一个已启用节点（`test.review`，如已跳过则为 `dev.test`）；**不得在当前对话中直接调用下一节点技能**。
+下一个已启用节点。**不得在当前对话中直接调用下一节点技能**。
 
 ## 1. 共享环境资源与业务数据（先查后造）
 

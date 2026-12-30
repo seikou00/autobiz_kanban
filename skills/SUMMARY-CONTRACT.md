@@ -9,7 +9,7 @@ Test 的 5 个节点技能 `/autodev-test-prepare` / `-runtime` / `-e2e` / `-rev
 
 ## 一句话
 
-**每个节点完成时，交回一节"人能直接用"的总结：结论先行、有主次、只留要点。**
+**节点完成时，只交 `summaryRequired.sections` 列出的总结。结论先行、有主次、只留要点。**
 
 不是"这轮我干了什么"的流水账。
 
@@ -38,7 +38,7 @@ Test 的 5 个节点技能 `/autodev-test-prepare` / `-runtime` / `-e2e` / `-rev
 ```
 
 - `sections` 就是**本轮该交的全部总结** —— 按 `id` 找文件、按 `hint` 写内容；
-- `testStage` 是 `absent` 时（见下节）说明本轮没有 Test 阶段，`sections` 里不会有 `dev.test`；
+- `testStage` 是 `absent` 时（见下节）说明本轮没有 Test 阶段，`sections` 为空；
 - 不带 `--json` 时，同一份清单会以文字形式直接打在命令输出后面。
 
 **口径只有一处**：`summaryRequired` 的内容直接来自 `board_core/summary.required_sections`
@@ -64,10 +64,9 @@ ${FEATURE_DIR}/summaries/<节点 id>.json
 
 - **Test 中间节点**：`test.prepare`（测试准备）、`test.runtime`（定向测试）、
   `test.e2e`（端到端验证）、`test.review`（代码检视）在看板上都标了 `"summary": false` —— 它们不交节点总结，
-  只把产物写到 `review/` 与 `review/evidence/`；验收与收口仍由末尾的 `dev.test`
-  统一交五块总结（形状与口径完全不变）。
+  只把产物写到 `review/` 与 `review/evidence/`。仅勾选了 `dev.test` 时才由该节点统一交五块总结。
 - `ops.cicd`（CI/CD）：看板上标了 `"summary": false` —— 流水线结果落在
-  `CICD_CHECKLIST.md` 和检视报告里，不再额外要一节；它之后的归档仍会核对前 6 节。
+  `CICD_CHECKLIST.md` 和检视报告里，不再额外要一节。归档时按实际清单核对。
 - `ops.archive`（归档）：只有一个 checkpoint，已经是终态，没有"这一节该讲什么"。
 
 需要重新要 CI/CD 这一节时，把 `board_config.json` 里 `ops.cicd` 的
@@ -80,7 +79,7 @@ ${FEATURE_DIR}/summaries/<节点 id>.json
 
 ### 整个 Test 阶段没启用时（`testStage: absent`）
 
-创建特性时（模板 `custom-v1`）五个 Test 节点**一个都不勾**，即本轮**没有 Test 阶段**。
+标准流程（`standard`）与轻量版（`lite-v1`）均无 Test 阶段。选择「自选测试环节」（`custom-v1`）且五个 Test 节点**一个都不勾**时，本轮也没有 Test 阶段。
 这时总结契约整体不适用：
 
 | 项 | 表现 |
@@ -98,8 +97,7 @@ ${FEATURE_DIR}/summaries/<节点 id>.json
 
 **缺席 ≠ 跳过**：
 
-- **缺席**（节点没勾，不在本轮流程里）：只有五个 Test 节点全不勾才算"没有 Test 阶段"，
-  走上面这张表；
+- **缺席**指本轮有效流程中没有任何 Test 节点，适用上表。
 - **跳过**（节点勾了，但运行时决定不做，写明了原因）：Test 阶段**仍然启用** ——
   总结链路照常跑、报告照常出，被跳过节点负责的证据类别正常豁免，
   收尾节里写明"本轮未做 XX 及原因"。

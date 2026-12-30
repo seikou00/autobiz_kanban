@@ -253,7 +253,7 @@ class BoardConfigInvariantsTest(unittest.TestCase):
         transition_ids = {transition["id"] for transition in transitions}
         self.assertEqual(
             {"prd-to-specs", "specs-to-design", "design-to-plan", "plan-to-code",
-             "code-to-test", "test-to-cicd", "cicd-to-archive"},
+             "code-to-cicd", "cicd-to-archive"},
             transition_ids,
         )
 

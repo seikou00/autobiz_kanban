@@ -79,10 +79,13 @@ class TestStageScopeTests(unittest.TestCase):
         self.p = _Project()
         self.addCleanup(self.p.cleanup)
 
-    def test_全量主干模板下Test阶段启用(self):
+    def test_标准模板没有Test阶段(self):
         self.p.write_state(_record("standard"))
-        self.assertTrue(teststage.test_stage_enabled(self.p.feature_dir))
-        self.assertFalse(teststage.test_stage_absent(self.p.feature_dir))
+        self.assertFalse(teststage.test_stage_enabled(self.p.feature_dir))
+        self.assertTrue(teststage.test_stage_absent(self.p.feature_dir))
+        self.assertEqual(teststage.effective_node_ids(self.p.feature_dir), set(TRUNK))
+        self.assertEqual(gate.required_classes(ROOT, self.p.feature_dir), [])
+        self.assertEqual(preflight.check_all(self.p.feature_dir), [])
 
     def test_自定义模板一个Test节点都没勾时缺席(self):
         self.p.write_state(_record("custom-v1", TRUNK))

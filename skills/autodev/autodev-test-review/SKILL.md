@@ -45,7 +45,7 @@ python "<插件根目录>/hooks/run_review.py" --feature "<特性名>"
 - `run_review.py` 的输出末尾会直接打出**还差哪一节收尾总结**（`dev.delivery` 交付总结）
   的文件路径、模板与入库命令 —— **照着那个写**，口径见
   `<插件根目录>/skills/SUMMARY-CONTRACT.md` 的 `dev.delivery` 一节。
-  这一节**由 `dev.test` 节点收口时交**（本节点只产出检视结果与提示，不代交）。
+  是否需要交 `dev.delivery` 以 `update_checkpoint.py` 返回的 `summaryRequired.sections` 为准。
 
 ## 2. 完成节点
 
@@ -54,18 +54,16 @@ python "<插件根目录>/hooks/update_checkpoint.py" --feature "<特性名>" --
 ```
 
 推进成功后按 `${pluginPath}/skills/references/ui-continuation-guide.md` 处理阶段完成：
-输出检视结论与产物，提醒用户回到项目 UI、打开当前 Feature，按看板下一步提示新建对话进入 `dev.test`；
+输出检视结论与产物，提醒用户回到项目 UI、打开当前 Feature，按看板下一步提示新建对话进入下一个已启用节点。
 **不得在当前对话中直接调用下一节点技能**。
 
 ## 3. 跳过本节点
 
-- 在准备阶段由用户选择跳过：`review/test-context.json` 的 `testNodes.test.review` 写
+- `custom-v1` 在创建时选择是否执行代码检视，未勾选时不进入本节点，也无需补写跳过原因。准备阶段不要重复询问。
+- 手动流程中用户明确要求跳过时，`review/test-context.json` 的 `testNodes.test.review` 写
   `{"state": "skipped", "reason": "<原因>"}`，再重跑 `prepare_test.py --stage scope`；
   未写原因会由 `testselection` / `preflight.check_test_selection` 报错。
-- **运行时不再有跳过入口**：看板节点卡片上的「跳过当前节点」按钮已移除
-  （插件不再向宿主注册 `skip_node` 命令），`hooks/skip_node.py` 也不再是看板 UI 的入口。
-  本节点是否执行在准备阶段一次定下来 —— 走到本节点时若 `testNodes.test.review` 是
-  `skipped`，直接结束本回合，不在运行时临时改口径。
+- 若 `testNodes.test.review` 为 `skipped`，直接结束本回合，不在运行时重新询问。
 - **跳过原因会被记进 feature 记录**：准备阶段声明的 `reason` 写进该 feature 记录的
   `workflowSkipReasons`（`{"test.review": "<原因>"}`）；报告第 6 章据此渲染
   「本轮按节点决策未做代码检视（原因…）」，**与「压根没扫到文件」区分开** ——
@@ -73,7 +71,7 @@ python "<插件根目录>/hooks/update_checkpoint.py" --feature "<特性名>" --
 
 ### 3.1 跳过时的产出要求（主动跳过 ≠ 没扫到文件）
 
-- **主动跳过**（用户在准备阶段选跳过）与**扫不到文件**（工作区没有未提交改动、
+- **主动跳过**（用户明确要求跳过）与**扫不到文件**（工作区没有未提交改动、
   不是 git 仓库）是两回事，报告里必须分得清：
   - 主动跳过 → **交付总结（`dev.delivery`）与本节点输出里写明「本次未做代码检视」+ 跳过原因**
     （原因取 `review/test-context.json` 的 `testNodes.test.review.reason`，
@@ -90,8 +88,7 @@ python "<插件根目录>/hooks/update_checkpoint.py" --feature "<特性名>" --
   python "<插件根目录>/hooks/collect_summary.py" --feature "<特性名>" --node dev.delivery
   ```
 
-- 跳过后**不跑 `run_review.py`**，也不手工推进 `test_review_done` ——
-  跳过的 checkpoint 推进由准备阶段的选择写入（`apply_test_selection.py`）；后续 `dev.test` 仍可继续收口。
+- 跳过后**不跑 `run_review.py`**，也不手工推进 `test_review_done`。按看板路由继续。
 
 ## 本技能不覆盖的事
 

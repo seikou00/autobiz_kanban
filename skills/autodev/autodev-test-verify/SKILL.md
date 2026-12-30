@@ -9,7 +9,7 @@ license: MIT
 ## 职责
 
 **只管验收到收口**：接口到数据库的一致性验证、逐条验收判定、可信验证、证据自检、按节点选项做质量加码，以及 `dev.test` 的五块总结与最终收口。
-本节点是看板节点 `dev.test`（`test_verify_in_progress` → `test_done`），必需锁定、保留两项 validator。
+本节点是看板节点 `dev.test`（`test_verify_in_progress` → `test_done`），创建时可选，勾选后锁定并保留两项 validator。
 
 **不做**：不确定测试范围、不生成 E2E 用例/数据、不探测共享环境资源、不造数、不起服务、不跑单测与版本回归测试主流程、不操作浏览器。
 
@@ -265,7 +265,7 @@ python "<插件根目录>/hooks/stop_services.py" --feature "<特性名>"
 | 情况 | 交不交 | 怎么写 |
 |---|---|---|
 | `test.review` **未被跳过**且已经跑过检视 | **要交** | 基于 `review/review.json` / `review/summary.json` 与报告页写 |
-| `test.review` **被跳过**（准备阶段选了跳过） | **仍然要交** | 整节写明「**本轮未做代码检视**」+ 跳过原因（`workflowSkipReasons["test.review"]` 或 `testNodes.test.review.reason`） |
+| `test.review` **被跳过** | **仍然要交** | 整节写明「**本轮未做代码检视**」+ 跳过原因（`workflowSkipReasons["test.review"]` 或 `testNodes.test.review.reason`） |
 | 检视**该做却没做**（既没跳过、也没有检视结果） | 不要求 | 没有依据，写出来只会变成没根据的结论 |
 
 **写在哪 / 怎么写**：

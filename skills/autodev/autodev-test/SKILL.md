@@ -27,7 +27,9 @@ license: MIT
 
 完整规则与正确写法见 `<插件根目录>/skills/references/command-execution.md`。
 
-## 五个 Test 节点（看板节点链）
+## 五个 Test 节点
+
+下表列出手动执行整段测试的节点与职责。看板标准流程不含 Test 阶段，只有 `custom-v1` 在创建时提供这五个节点供勾选，默认全不勾。
 
 | 顺序 | 看板节点 | 技能 | checkpoints | 职责 / 产物 |
 |---|---|---|---|---|
@@ -60,12 +62,12 @@ license: MIT
 
 ## 节点选择（用户直接决定）
 
-看板流程中 Test 的 5 个节点（`test.prepare` → `test.e2e` → `test.review` → `test.runtime` → `dev.test`）逐个执行；
+看板仅按顺序执行创建时勾选的节点（`test.prepare` → `test.e2e` → `test.review` → `test.runtime` → `dev.test`），不重复询问节点组合。
 每个节点完成并推进 checkpoint 后按 `<插件根目录>/skills/references/ui-continuation-guide.md` 处理阶段完成：
 输出结果并提醒用户回到项目 UI、打开当前 Feature，按看板下一步提示新建对话进入下一个已启用节点，
 不在当前对话直接调用下一节点技能。`test.e2e`、`test.review` 与 `test.runtime` 可按用户决定启用或跳过（须写原因）；
 `test.prepare` 与 `dev.test` 是**勾选后必需**的节点（模板 `custom-v1` 中可不勾，勾了就必需、存在即锁定）。
-用户口径只落一处：`review/test-context.json.testNodes`：
+手动总控入口将用户的节点选择和选项写入 `review/test-context.json.testNodes`。
 
 ```json
 {
@@ -86,7 +88,7 @@ license: MIT
   `skipped` 须写 `abReason`）；`dev.test` 的额外硬证据是 `options.dev.test.extraEvidence`
   （`changed-line-coverage` / `test-effectiveness`）。
 - 跳过 `test.e2e`、`test.review` 或 `test.runtime` 写 `{"state": "skipped", "reason": "..."}`。
-- `prepare-gaps.json` 出现 `test-nodes` 缺口时，直接按 `ask-user-question.md` 问用户要运行哪些
+- 仅手动总控缺少节点选择且 `prepare-gaps.json` 出现 `test-nodes` 缺口时，按 `ask-user-question.md` 问用户要运行哪些
   Test 节点（不要再问档位）；写盘后重跑 `prepare_test.py --stage scope`。
 - 取值认不出来/选项冲突不会静默：缺口与 `preflight.check_test_selection` 会点名报错。
 

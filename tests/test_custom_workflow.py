@@ -4,7 +4,7 @@
 覆盖三件事：
 
 1. **模板注册表**里真的有「自定义」这张卡（宿主按 ``templates`` 渲染单选卡片），
-   锁死的是主干 + ``test.prepare`` / ``dev.test``，中间三个 Test 节点可勾可不勾。
+   固定主干，五个 Test 节点均可选。标准模板仅包含主干。
 2. **没进流程的 Test 节点 = 这轮不做** —— 视为「人决定的跳过」，它负责的证据
    类别一并豁免（门禁不会点名要没人产出的证据）。
 3. **准备阶段不再追问** —— 节点集合在创建特性时就定死了，不该再问一遍。
@@ -12,6 +12,8 @@
 只用标准库，要求 Python 3.7+。
 """
 
+import contextlib
+import io
 import json
 import os
 import shutil
@@ -26,11 +28,15 @@ if str(ROOT) not in sys.path:
 
 from board_core.review import testselection  # noqa: E402
 from board_core.workflow_compiler import (  # noqa: E402
+    WorkflowCompileError,
     configured_template_options,
+    configured_workflow_templates,
+    load_record_effective_board_config,
     read_json,
     resolve_template_subset,
 )
 from hooks.init_workspace import create_feature, init_workspace  # noqa: E402
+from hooks.inspect_workflow_templates import _closure_payload, _node_catalog  # noqa: E402
 
 BOARD_CONFIG = ROOT / "board_core" / "board_config.json"
 
@@ -93,6 +99,26 @@ class CustomTemplateTests(unittest.TestCase):
         options = configured_template_options(read_json(BOARD_CONFIG))
         self.assertEqual(options[0]["id"], "standard")
         self.assertEqual(options[0]["templateType"], "classical")
+        self.assertEqual(tuple(options[0]["nodes"]), EXPECTED_REQUIRED)
+        self.assertEqual(options[0]["optionalNodes"], [])
+
+    def test_标准预览与自选测试目录分离(self):
+        base = read_json(BOARD_CONFIG)
+        templates = configured_workflow_templates(base)
+        standard = _closure_payload(base, None, auto_include=True, template=templates["standard"])
+        self.assertEqual(tuple(standard["nodes"]), EXPECTED_REQUIRED)
+        self.assertEqual(standard["transitions"]["code_done"], ["cicd_in_progress"])
+        self.assertFalse(any(cp.startswith("test_") for cp in standard["transitions"]))
+        self.assertEqual(tuple(n["id"] for n in _node_catalog(base) if n["testStage"]), TEST_NODES)
+        for node_id in TEST_NODES:
+            with self.subTest(node_id=node_id):
+                with self.assertRaises(WorkflowCompileError):
+                    _closure_payload(base, [node_id], auto_include=False, template=templates["standard"])
+                preview = _closure_payload(base, [node_id], auto_include=False, template=templates["custom-v1"])
+                self.assertEqual(preview["nodes"], [*EXPECTED_REQUIRED[:-2], node_id, *EXPECTED_REQUIRED[-2:]])
+                effective = load_record_effective_board_config(
+                    record={"workflowTemplate": "custom-v1", "workflowNodes": [node_id]})
+                self.assertEqual(preview["transitions"], effective["workflow"]["checkpoints"]["transitions"])
 
 
 class CustomCardTests(unittest.TestCase):
@@ -115,7 +141,7 @@ class CustomCardTests(unittest.TestCase):
         self.assertIn("custom-v1", by_id)
         card = by_id["custom-v1"]
         self.assertEqual(card["templateType"], "custom")
-        self.assertEqual(card["label"], "自定义")
+        self.assertEqual(card["label"], "自选测试环节")
         self.assertEqual(tuple(card["requiredNodes"]), EXPECTED_REQUIRED)
         # **Test 节点不在必选之列** —— 勾不勾由人定。
         for node_id in TEST_NODES:
@@ -126,6 +152,11 @@ class CustomCardTests(unittest.TestCase):
         record = self._records()["demo-custom"]
         self.assertEqual(record["workflowTemplate"], "custom-v1")
         self.assertEqual(tuple(record["workflowNodes"]), EXPECTED_REQUIRED)
+
+    def test_标准模板拒绝添加测试节点(self):
+        with contextlib.redirect_stderr(io.StringIO()), self.assertRaises(SystemExit):
+            create_feature(self.project, "invalid", workflow_nodes=["test.review"])
+        self.assertNotIn("invalid", self._records())
 
     def test_勾选可选节点后写进流程(self):
         create_feature(
@@ -184,13 +215,13 @@ class WorkflowScopeTests(unittest.TestCase):
         self.assertEqual(testselection.node_state(selection, "test.review"), "skipped")
         self.assertFalse(testselection.allows_skip(selection, "e2eTest"))
 
-    def test_标准流程不受影响(self):
+    def test_标准流程没有测试节点(self):
         selection = self._selection(None)
-        # 没有 workflowNodes → 不是自定义流程，口径仍由预设/选择决定。
-        self.assertNotIn("workflowFixed", selection)
+        self.assertTrue(selection["workflowFixed"])
+        self.assertEqual(selection["required"], [])
         for item in testselection.NODE_REGISTRY:
             reason = testselection.node_skip_reason(selection, item["id"])
-            self.assertNotIn(u"本轮流程未包含", reason)
+            self.assertEqual(reason, testselection.ABSENT_NODE_REASON)
 
     def test_用户自己写的跳过原因不被覆盖(self):
         self.p.write_state({
@@ -260,10 +291,10 @@ class PrepareGapTests(unittest.TestCase):
         gap_ids = [gap.get("id") for gap in gaps]
         self.assertNotIn("test-nodes", gap_ids)
 
-    def test_标准流程仍然要问(self):
+    def test_标准流程不询问测试节点(self):
         gaps = self._gaps(None)
         gap_ids = [gap.get("id") for gap in gaps]
-        self.assertIn("test-nodes", gap_ids)
+        self.assertNotIn("test-nodes", gap_ids)
 
 
 if __name__ == "__main__":

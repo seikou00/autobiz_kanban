@@ -26,9 +26,8 @@ from hooks.update_checkpoint import prepare_checkpoint_update, prepare_skip_upda
 
 ROOT = Path(__file__).resolve().parents[1]
 LITE_NODES = ["lite.plan", "lite.code", "ops.cicd", "ops.archive"]
-FULL_NODES = ["biz.prd", "dev.specs", "dev.design", "dev.plan", "dev.code",
-              "test.prepare", "test.e2e", "test.review", "test.runtime", "dev.test",
-              "ops.cicd", "ops.archive"]
+FULL_NODES = ["biz.prd", "dev.specs", "dev.design", "dev.plan", "dev.code", "ops.cicd", "ops.archive"]
+TEST_NODES = ["test.prepare", "test.e2e", "test.review", "test.runtime", "dev.test"]
 SPEC_TEXT = "# 小需求\n\n## 目标\n交付两个仓库。\n\n## 验收标准\n- AC1 各仓正常。\n\n## 仓库与计划\n- R01 实现。\n- R02 实现。\n"
 COMPONENT_A = "后台服务/企业经营/LF39.05_bcentpaiskill"
 COMPONENT_B = "后台服务/B"
@@ -142,7 +141,9 @@ class LiteWorkflowTest(unittest.TestCase):
         full = load_record_workflow_contracts(ROOT, {"workflowTemplate": "standard"})
         lite = load_record_workflow_contracts(ROOT, {"workflowTemplate": "lite-v1"})
         self.assertEqual([node["id"] for node in full.nodes], FULL_NODES)
-        self.assertEqual(full.nodes, tuple(config["workflow"]["nodes"]))
+        self.assertTrue(full.known_checkpoints.isdisjoint(
+            cp for node in config["workflow"]["nodes"] if node["group"] == "Test" for cp in node["checkpoints"]
+        ))
         self.assertEqual([node["id"] for node in lite.nodes], LITE_NODES)
         self.assertEqual(lite.initial_checkpoints, {"lite_plan_in_progress"})
         self.assertEqual(full.contract_for_skill("autoops-cicd").required_inputs, ("evidence/EVIDENCE.jsonl",))
@@ -156,10 +157,17 @@ class LiteWorkflowTest(unittest.TestCase):
         self.assertEqual([run["nodeIds"] for run in snapshot["projects"]["project"]["runs"]], [LITE_NODES, FULL_NODES])
         discover = json.loads(self.cli("hooks/inspect_workflow_templates.py", "--mode", "templates").stdout)
         self.assertEqual([template["id"] for template in discover["templates"]], ["standard", "custom-v1", "lite-v1"])
-        self.assertEqual([node["id"] for node in discover["nodes"]], FULL_NODES + LITE_NODES[:2])
+        self.assertEqual([node["id"] for node in discover["nodes"]],
+                         FULL_NODES[:-2] + TEST_NODES + FULL_NODES[-2:] + LITE_NODES[:2])
+        create_feature(self.project, "custom", workflow_template="custom-v1", workflow_nodes=["test.review"])
+        mixed = self.board("project")
+        selected = FULL_NODES[:-2] + ["test.review"] + FULL_NODES[-2:]
+        self.assertEqual([node["id"] for node in mixed["workflow"]["nodes"]], selected + LITE_NODES[:2])
+        self.assertEqual([run["nodeIds"] for run in mixed["projects"]["project"]["runs"]],
+                         [LITE_NODES, selected, FULL_NODES])
         records = self.records()
-        # 标准链路含 Test 阶段：先走到 Test 结束，再推进 CI/CD，缺证据应被拦下。
-        records["full"]["checkpoint"] = "test_done"
+        # 标准流程直接进入 CI/CD，仍要求 Code 批次交付证据。
+        records["full"]["checkpoint"] = "code_done"
         write_state_records(self.project, records)
         result = prepare_checkpoint_update(workspace=self.project, feature="full", checkpoint="cicd_in_progress")
         self.assertFalse(result.ok)

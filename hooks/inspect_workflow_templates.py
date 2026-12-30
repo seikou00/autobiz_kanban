@@ -83,8 +83,8 @@ def _node_catalog(base_config: dict) -> list[dict]:
 def _closure_payload(base_config: dict, node_ids: list[str] | None, *, auto_include: bool, template: dict) -> dict:
     if "optionalNodes" in template:
         skipped = standard_skipped_nodes(base_config, template, node_ids)
-        node_ids = [node["id"] for node in base_config["workflow"]["nodes"] if node["id"] not in skipped]
         effective = compile_board_config(base_config, skipped_nodes=skipped)
+        node_ids = [node["id"] for node in effective["workflow"]["nodes"] if not node.get("skipped")]
         result = solve_node_closure(base_config, node_ids)
     else:
         node_ids = list(node_ids or [])

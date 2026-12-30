@@ -23,7 +23,7 @@ Stop hook 照样每轮出报告。
 
 | 情况 | ``test_stage_enabled`` |
 | --- | --- |
-| ``standard``（全量主干） | True |
+| ``standard``（编码完成后直接进入 CI/CD） | **False** |
 | ``custom-v1`` 勾了至少一个 Test 节点 | True |
 | ``custom-v1`` 一个 Test 节点都没勾 | **False** |
 | ``lite-v1``（固定链，本来就没有 Test 节点） | **False** |
@@ -137,14 +137,17 @@ def _node_ids_for_record(record):
     try:
         from ..workflow_compiler import (
             configured_workflow_templates,
+            migrate_standard_test_record,
             normalize_workflow_template,
             resolve_template_subset,
+            standard_nodes,
         )
     except Exception:
         return None
 
     base_config = _base_config()
     try:
+        record = migrate_standard_test_record(base_config, record)
         template = normalize_workflow_template(record.get("workflowTemplate"))
         specs = configured_workflow_templates(base_config)
     except Exception:
@@ -153,9 +156,7 @@ def _node_ids_for_record(record):
 
     kind = spec.get("kind") if isinstance(spec, dict) else None
     if kind == "profile":
-        # 全量主干 —— 所有节点都在本轮流程里（含 5 个 Test 节点）。
-        # 返回 None 表示「不过滤」，与「全量」等价，但省掉一次模板解析。
-        return None
+        return {node["id"] for node in standard_nodes(base_config["workflow"])} or None
     if kind in ("fixed", "nodeSubset"):
         nodes = (spec.get("nodes") or []) if isinstance(spec, dict) else []
         return set(str(item).strip() for item in nodes if str(item).strip()) or None

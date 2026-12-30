@@ -104,7 +104,7 @@ class UpdateCheckpointFixedWorkflowTest(unittest.TestCase):
         effective = compile_board_config(
             config, workflow_decisions={"detail_design_before_code": "enabled"},
         )
-        self.assertEqual(effective["workflow"]["nodes"], config["workflow"]["nodes"])
+        self.assertEqual(effective["workflow"]["nodes"], compile_board_config(config)["workflow"]["nodes"])
         self.assertEqual(effective["workflow"]["checkpoints"]["transitions"]["plan_done"], ["code_in_progress"])
 
     def test_fixed_nodes_can_still_be_skipped(self) -> None:
@@ -144,7 +144,10 @@ class UpdateCheckpointFixedWorkflowTest(unittest.TestCase):
         self.assertEqual(records[self.feature]["checkpoint"], "code_done")
         route, exit_code = resolve_route(self.project, self.feature)
         self.assertEqual(exit_code, 0, route)
-        self.assertEqual(route["recommendedNextSkill"], "autodev-test-prepare")
+        self.assertEqual(route["allowedNextCheckpoints"], ["cicd_in_progress"])
+        self.assertEqual(route["recommendedNextSkill"], "autoops-cicd")
+        self.assertEqual(route["nextAction"]["slashSkill"], "autoops-cicd")
+        self.assertEqual(json.loads(stdout.getvalue())["summaryRequired"]["testStage"], "absent")
 
     def test_code_done_respects_the_bound_workflow_status(self) -> None:
         self._enter_code()

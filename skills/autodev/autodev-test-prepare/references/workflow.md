@@ -30,7 +30,7 @@ python "<插件根目录>/hooks/preflight_check.py" --feature "<特性名>" --st
 | `review/impact-analysis.json` | 受影响接口、页面、路由、菜单/按钮候选、角色线索 |
 | `review/test-plan.md` | 五块测试方案骨架（抬头含节点选择） |
 | `review/evidence/env-probe.json` | 共享环境资源只读探测结果（由 `test.runtime` / `test.e2e` 读取） |
-| `review/prepare-gaps.json` | 范围级缺口与用户可见输出判定（含 `test-nodes` 直接选节点缺口） |
+| `review/prepare-gaps.json` | 范围级缺口与用户可见输出判定 |
 | `review/browser-cases.json` / `browser-script-*` | **不在本节点生成**；由 `prepare_e2e.py`（`test.e2e` 节点入口）生成骨架与草稿 |
 
 已有产物默认保留；重算用 `--refresh`。单独重算可运行：
@@ -54,7 +54,9 @@ python "<插件根目录>/hooks/write_artifact.py" --feature "<特性名>" \
 
 脚本无法可靠得知：仓库路径、实际启动方式、完整访问地址、认证方式、分支/commit/环境名、需手工创建的资源、菜单路径、按钮和业务数据口径。按 `prepare-gaps.json` 一次确认，不重复问已答问题。
 
-`test-nodes` 缺口直接列出 Test 节点（`nodes` 字段带节点说明，含可选的 `test.e2e` 与 `test.review`；`options` 是直接节点组合，
+看板流程以创建 `custom-v1` 特性时勾选的节点为准，不再询问节点组合。若 `test-nodes` 提示配置无效或冲突，只修正提示的配置问题。
+
+仅手动总控缺少节点选择时，`test-nodes` 缺口直接列出 Test 节点（`nodes` 字段带节点说明，含可选的 `test.e2e` 与 `test.review`；`options` 是直接节点组合，
 `description` 写明运行哪些节点；`customOption.schema` 是逐节点写法）。`options` 同时直接暴露节点内开关：
 跳过版本回归测试（`skip-ab`）、加做变更行覆盖率（`extra-coverage`）、加做测试有效性抽查
 （`extra-effectiveness`，自动要求 `test.runtime.ab=required`）。按共享
@@ -96,22 +98,14 @@ token 获取方式、签名算法与密钥来源、启动方式、环境、数�
 }
 ```
 
-示例里**故意不写节点选择** —— 它是问出来的用户选择，不是模板默认值。
-**上一轮文件里留下的旧选择不算本轮已选**：本轮用户没说就重新问，答完覆盖。
-**不再选择 `light / standard / deep` 档位**：由用户直接决定运行哪些 Test 节点并写入
-`testNodes`（`test.prepare` / `dev.test` 必需；`test.e2e` 与 `test.review` 可 enabled / skipped 并写原因；
-`test.runtime` 运行定向测试，`options.test.runtime.ab` 可选 enabled / skipped / required；
-`options.dev.test.extraEvidence` 可选额外硬证据；准备缺口的 `options` 已直接列出
-「跳过版本回归测试 / 加做变更行覆盖率 / 加做测试有效性抽查」三项开关，用户可直接点选）。**用户没说时先按共享
-`<插件根目录>/skills/references/ask-user-question.md` 问一次**（直接问要运行哪些节点，
-见 `prepare-gaps.json` 的 `test-nodes` 缺口），再把答案写进 `review/test-context.json`。
+示例省略节点选择。看板流程由脚本读取本轮有效节点，未勾选的节点无需补写跳过原因。
+已选节点的选项写入 `testNodes`。`options.test.runtime.ab` 可选 enabled / skipped / required，
+`options.dev.test.extraEvidence` 指定额外证据。
 旧 `depth` 字段仅保留用于历史数据兼容，不需要再写。
 
 `prepare_test.py` 会把它盖章进 `test-scope.json`（`testNodes` 快照；旧代码读 `depth` 时自动兼容）；
 之后 context 里的显式值优先于 scope 快照，scope 里 `source=default` 的盖章不算用户选择。
-**第一次准备之后再改节点组合，要重跑 `prepare_test.py --stage scope` 重新盖章** ——
-否则后面节点仍按旧选择跑。`prepare-gaps.json` 出现 `test-nodes` 缺口时，说明还没选：
-把缺口回传主 agent 直接问用户，答完写盘再重跑准备（逐节点写法见缺口的 `customOption.schema`）。
+**更新选项后，重跑 `prepare_test.py --stage scope` 刷新快照**。
 
 写它用 `write_artifact.py`（可覆盖，JSON 自动格式化）：
 

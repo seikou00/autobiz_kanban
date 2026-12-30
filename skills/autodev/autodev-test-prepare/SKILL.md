@@ -10,11 +10,9 @@ license: MIT
 
 **做范围级准备 + 编译构建与服务托管**：把「测什么、怎么测、还缺什么信息」定下来，
 再把服务**起好**（编译 → 起服务 → 登记），产出后面几个节点可以各自独立读取的底稿与运行环境。
-本节点是看板节点 `test.prepare`（`test_in_progress` → `test_prepare_done`），必需锁定。
+本节点是看板节点 `test.prepare`（`test_in_progress` → `test_prepare_done`），创建时可选，勾选后锁定。
 
-**为什么服务在本节点起**：端到端验证紧接在测试准备之后（看板顺序：测试准备 → 端到端验证 →
-代码检视 → 定向测试 → 测试验收与收口），端到端要打的就是这里起好的服务；
-服务一旦起好就一直保留到 `dev.test` 收口后才停，后面的节点只复用、不重复起。
+本节点启动的服务供已勾选的后续测试节点复用，无需重复启动。选了 `dev.test` 时，服务保留到该节点收口后再停。
 
 **不做**：不生成 E2E 用例定稿 / 脚本 / 数据（那是 `test.e2e` 节点的事，用例骨架与脚本草稿由
 `prepare_e2e.py` 在该节点入口生成）；不探测共享环境资源创建、不造数、不跑定向单测与版本回归测试、
@@ -88,7 +86,7 @@ python "<插件根目录>/hooks/preflight_check.py" --feature "<特性名>" --st
 ## 1.5 编译构建与服务托管
 
 **测试目标确认之后**（`test-targets.json` 里已有 `path` / `launch` / `baseUrl` / 编译命令），
-本节点把服务起好 —— 端到端验证紧接在本节点之后，用的就是这里起好的服务。
+本节点把服务起好，供后续测试复用。
 
 ```bash
 python "<插件根目录>/hooks/run_test_pipeline.py" --feature "<特性名>" \
@@ -102,15 +100,13 @@ python "<插件根目录>/hooks/run_test_pipeline.py" --feature "<特性名>" \
   **没有编译命令**时把这条写进 `prepare-gaps.json`（要谁补），不要伪造编译结论。
 - 服务必须用插件脚本起（`hooks/start_service.py`），否则 `Stop` 停不掉它；
   起不来先看 `review/logs/service-<name>.log` 与 `processes.json` 的 `spawnNotes`，同一命令最多尝试 2 次。
-- **本节点不要停服务** —— 服务要留给端到端验证、代码检视与定向单测复用，
-  一直到 `dev.test` 收工检查跑过之后才停。
+- 后续还有测试节点时保留服务。选了 `dev.test` 时，等收工检查通过后再停。
 - 后端 `ready` 后插件会落 `review/evidence/runtime-config.json`（运行时 profile、实际端口、生效数据源）。
 
 节点完成时推进到 `test_prepare_done`：
   `python "<插件根目录>/hooks/update_checkpoint.py" --feature "<特性名>" --checkpoint test_prepare_done`。
   推进成功后按 `${pluginPath}/skills/references/ui-continuation-guide.md` 处理阶段完成：
-  输出准备结果与产物，并提醒用户回到项目 UI、打开当前 Feature，按看板下一步提示新建对话进入下一个
-  已启用的 Test 节点（下一个是**端到端验证**）；**不得在当前对话中直接调用下一节点技能**。
+  输出准备结果与产物，并提醒用户回到项目 UI、打开当前 Feature，按看板下一步提示新建对话进入下一个已启用节点。**不得在当前对话中直接调用下一节点技能**。
 
 ## 2. 确认测试目标与方案
 
@@ -120,31 +116,17 @@ python "<插件根目录>/hooks/run_test_pipeline.py" --feature "<特性名>" \
 - 前端路径与访问地址（仅本次涉及前端时）；
 - 分支 / commit / tag、环境名；
 - DDL、ES 索引、Kafka topic 等共享环境资源由谁创建、如何只读确认；
-- 是否做浏览器端到端；
-- **Test 要运行哪些节点（直接选节点，不再选 light / standard / deep 模式）**：
-  `test.prepare` 与 `dev.test` 是**勾选后必需**的节点（创建特性时（模板 `custom-v1`）可不勾，
-  勾了就必需、存在即锁定）；`test.runtime` 跑定向单测与版本回归测试（含版本回归测试选项）；
-  `test.e2e`（端到端验证）、`test.review`（代码检视）与 `test.runtime` 由用户决定启用或跳过（跳过时写明原因）。
-  默认三者均启用；如需跳过在 `testNodes` 中写 `skipped` 与原因。
-  **注意**：本节点（`test.prepare`）自身若没被勾选，就不会执行到这一节 —— 整个 Test 阶段
-  都不启用时不要求任何节点总结、不入库、不生成任何报告产物（口径见 `board_core/review/teststage`）。
-  **用户没指定时不能静默按默认组合跑** —— 把 `prepare-gaps.json` 里的 `test-nodes` 缺口
-  （`nodes` 给出节点说明，`options` 给出直接节点组合，`customOption.schema` 给出逐节点写法）
-  回传主 agent，由主 agent 按共享 `ask-user-question.md` 直接问用户要运行哪些节点；
-  `options` 里已把节点内开关直接列出：跳过版本回归测试（`skip-ab`）、加做变更行覆盖率
-  （`extra-coverage`）、加做测试有效性抽查（`extra-effectiveness`，自动要求版本回归测试为 `required`）。
-  把答案写入 `review/test-context.json.testNodes`（逐节点 `enabled | skipped` 与
-  `options.test.runtime.ab` / `options.dev.test.extraEvidence`），再重跑
-  `prepare_test.py --stage scope`。**不要再问档位**；旧 `depth` 仅用于历史数据兼容。
-  **例外 —— 创建特性时用了「自定义」模板**：节点集合在创建那一刻就定死了，
-  `prepare-gaps.json` 里不会再有 `test-nodes` 缺口，也**不要**再问用户要跑哪些节点；
-  没进流程的节点这轮就是不做（门禁已豁免它负责的证据，报告按「跳过」呈现）。
+- 勾选了 `test.e2e` 时，确认需要验证的浏览器场景。
+
+**看板流程不再询问要运行哪些测试节点**。`custom-v1` 按创建时的勾选结果执行，未勾选的节点不执行，也不要求其证据。
+只补齐已选节点的配置缺口，如 `options.test.runtime.ab` 或 `options.dev.test.extraEvidence`。修正 `review/test-context.json.testNodes` 后，重跑 `prepare_test.py --stage scope`。
+手动总控的 `test-nodes` 缺口处理见 `references/workflow.md`。
 
 只写已确认的字段到 `review/test-targets.json`，不编路径、命令、账号或 token。认证 token 由 Factory 造的用户动态登录获取，不硬编码；同时确认签名、timestamp / nonce、密钥与网关鉴权链路。
 
 `prepare_test.py` 会保守识别 proxy target、请求体签名、SM3/HMAC、timestamp/nonce 与密钥来源线索，并写入 `impact-analysis.json` / `test-targets.json.detected`。这些是候选不是结论；`auth={}`、只写 `enabled=true`、或缺签名算法/密钥来源都会进 `prepare-gaps.json`，必须一次确认。
 
-**浏览器范围看用户可见输出，不只看前端 diff**：改前端，或后端话术、错误提示、返回字段/状态会展示给用户，都必须端到端；声明 `browser.userVisibleOutput=true`。只有既无前端变化也无可见输出变化时才设 `browser.enabled=false`，并清理无关前端路径。
+**勾选 `test.e2e` 时，浏览器范围看用户可见输出，不只看前端 diff**。改前端，或后端话术、错误提示、返回字段/状态会展示给用户，都必须端到端。声明 `browser.userVisibleOutput=true`。只有既无前端变化也无可见输出变化时才设 `browser.enabled=false`，并清理无关前端路径。
 
 首次启动前对齐 `launch`、程序参数、配置、前端代理和 `baseUrl` 的端口/context-path。Windows 上 Spring Boot 依赖多时优先 `java -jar`，避免 classpath 超长。
 
