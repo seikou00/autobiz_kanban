@@ -9,21 +9,19 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from types import SimpleNamespace
 from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
+from hooks.collect_knowledge import KnowledgeCollectorError  # noqa: E402
 from hooks.render_collected_session_context import _main, render  # noqa: E402
 from hooks.init_workspace import create_feature, init_workspace  # noqa: E402
 from hooks.lite_delivery import feature_base, write_runtime  # noqa: E402
 
 
-def _proc(payload, *, returncode=0, stderr=""):
-    stdout = payload if isinstance(payload, str) else json.dumps(payload, ensure_ascii=False)
-    return SimpleNamespace(returncode=returncode, stdout=stdout, stderr=stderr)
+COLLECT = "hooks.render_collected_session_context.collect_session"
 
 
 def _legacy_plugin_root() -> Path:
@@ -72,89 +70,18 @@ class CollectedSessionContextTest(unittest.TestCase):
                 "scope": {"R01": {component: "edit"}},
             })
             selected = [{"deployUnitId": "A", "localRepoPath": str(repo / component)}]
-            with patch("hooks.render_collected_session_context._run_with_timeout",
-                       side_effect=[_proc(""), _proc(["A"]), _proc({"systemPrompt": "# 单元约束\n"})]):
-                context = render(selected, collector_script=str(root / "collect-knowledge.js"),
+            with patch(COLLECT,
+                       return_value=(["A"], {"A": {"systemPrompt": "# 单元约束\n"}})):
+                context = render(selected,
                                  plugin_workspace=str(root), project="project", feature="alpha")["sessionContext"]
             self.assertIn(str(repo / component), context)
             self.assertIn(f'"{component}": "edit"', context)
             self.assertIn("--subdir <Git 根相对目录>", context)
 
-    def test_installs_missing_dependency_once_then_reuses_files(self):
-        calls = []
-        with tempfile.TemporaryDirectory() as directory:
-            collector = Path(directory) / "collect-knowledge.js"
-            collector.write_text("", encoding="utf-8")
-
-            def fake_run(command, **kwargs):
-                calls.append(command)
-                if command[-1] == "install":
-                    self.assertEqual(kwargs["cwd"], str(collector.resolve().parent))
-                    package = collector.parent / "node_modules" / "gray-matter"
-                    package.mkdir(parents=True)
-                    (package / "package.json").write_text("{}", encoding="utf-8")
-                    (package / "index.js").write_text("", encoding="utf-8")
-                    return _proc("")
-                if "--listDeployUnits" in command:
-                    return _proc(["U1"])
-                if "--deployUnit" in command:
-                    return _proc({"systemPrompt": "# 远端知识\n"})
-                self.fail("不应额外启动依赖检查进程: {}".format(command))
-
-            with patch(
-                "hooks.render_collected_session_context._run_with_timeout", side_effect=fake_run
-            ):
-                for _ in range(2):
-                    result = render(
-                        [{"deployUnitId": "U1", "localRepoPath": ""}],
-                        collector_script=str(collector),
-                    )
-                    self.assertEqual(result["message"], "remote 1 / local 0 / 缺 0")
-                    self.assertIn("# 远端知识", result["sessionContext"])
-
-        self.assertEqual(sum(command[-1] == "install" for command in calls), 1)
-        self.assertEqual(len(calls), 5)
-
-    def test_incomplete_dependency_files_still_trigger_install(self):
-        for files in ((), ("package.json",), ("index.js",)):
-            with self.subTest(files=files), tempfile.TemporaryDirectory() as directory:
-                collector = Path(directory) / "collect-knowledge.js"
-                package = collector.parent / "node_modules" / "gray-matter"
-                package.mkdir(parents=True)
-                for name in files:
-                    (package / name).write_text("", encoding="utf-8")
-                with patch(
-                    "hooks.render_collected_session_context._run_with_timeout",
-                    side_effect=[_proc(""), _proc(["U1"]), _proc({"systemPrompt": "知识"})],
-                ) as run:
-                    result = render(
-                        [{"deployUnitId": "U1", "localRepoPath": ""}],
-                        collector_script=str(collector),
-                    )
-                self.assertTrue(result["ok"])
-                self.assertEqual(run.call_args_list[0][0][0][-1], "install")
-
-    def test_calls_list_then_deploy_and_injects_system_prompt(self):
-        calls = []
-
-        def fake_run(command, **kwargs):
-            calls.append((command, kwargs.get("cwd")))
-            if command[-1] == "install":
-                return _proc("")
-            if "--listDeployUnits" in command:
-                return _proc(["LF39.18_wg_flow"])
-            return _proc(
-                {
-                    "systemPrompt": (
-                        "<knowledge>\n"
-                        "path: D:\\back\\LF39_Product_Knowledge\\architecture.md\n"
-                        "type: Product Knowledge\n"
-                        "title: 架构设计\n"
-                        "</knowledge>"
-                    )
-                }
-            )
-
+    def test_batch_injects_system_prompt(self):
+        response = (["LF39.18_wg_flow"], {
+            "LF39.18_wg_flow": {"systemPrompt": "<knowledge>\ntitle: 架构设计\n</knowledge>"},
+        })
         selected = [
             {
                 "deployUnitId": "LF39.18_wg_flow",
@@ -163,11 +90,10 @@ class CollectedSessionContextTest(unittest.TestCase):
             }
         ]
         with patch(
-            "hooks.render_collected_session_context._run_with_timeout", side_effect=fake_run
-        ):
+            COLLECT, return_value=response
+        ) as run:
             result = render(
                 selected,
-                collector_script="collect-knowledge.js",
                 knowledge_path="D:\\back\\LF39_Product_Knowledge",
                 platform="win32",
             )
@@ -177,39 +103,19 @@ class CollectedSessionContextTest(unittest.TestCase):
         self.assertIn("title: 架构设计", result["sessionContext"])
         self.assertEqual(result["message"], "remote 1 / local 0 / 缺 0")
         self.assertEqual(result["agentmdLoadStatus"][0]["source"], "remote")
-        self.assertEqual(calls[0][0][-1], "install")
-        self.assertEqual(calls[0][1], str(Path("collect-knowledge.js").resolve().parent))
-        self.assertEqual(
-            [command for command, _cwd in calls[1:]],
-            [
-                [
-                    "node",
-                    "collect-knowledge.js",
-                    "--listDeployUnits",
-                    "--knowledgePath",
-                    "D:\\back\\LF39_Product_Knowledge",
-                ],
-                [
-                    "node",
-                    "collect-knowledge.js",
-                    "--deployUnit",
-                    "LF39.18_wg_flow",
-                    "--knowledgePath",
-                    "D:\\back\\LF39_Product_Knowledge",
-                ],
-            ],
-        )
+        run.assert_called_once()
+        self.assertEqual(run.call_args.args[0], ["LF39.18_wg_flow"])
+        self.assertEqual(run.call_args.kwargs["knowledge_path"], r"D:\back\LF39_Product_Knowledge")
 
-    def test_list_interface_failure_delegates_to_legacy_renderer(self):
+    def test_scan_failure_delegates_to_legacy_renderer(self):
         plugin_root = _legacy_plugin_root()
         with patch(
-            "hooks.render_collected_session_context._run_with_timeout",
-            return_value=_proc("", returncode=1, stderr="collector unavailable"),
+            COLLECT,
+            side_effect=KnowledgeCollectorError("collector unavailable"),
         ):
             result = render(
                 [{"deployUnitId": "LF39.18_wg_flow", "localRepoPath": ""}],
                 plugin_root=plugin_root,
-                collector_script="collect-knowledge.js",
             )
 
         self.assertTrue(result["ok"])
@@ -220,13 +126,12 @@ class CollectedSessionContextTest(unittest.TestCase):
     def test_supported_unit_invalid_payload_falls_back_to_local_agents(self):
         local = Path(tempfile.mkdtemp())
         (local / "AGENTS.md").write_text("# 本地知识\n", encoding="utf-8")
-        responses = [_proc(""), _proc(["U1"]), _proc({"unexpected": "value"})]
+        response = (["U1"], {"U1": {"unexpected": "value"}})
         with patch(
-            "hooks.render_collected_session_context._run_with_timeout", side_effect=responses
+            COLLECT, return_value=response
         ):
             result = render(
                 [{"deployUnitId": "U1", "localRepoPath": str(local)}],
-                collector_script="collect-knowledge.js",
             )
 
         self.assertIn("# 本地知识", result["sessionContext"])
@@ -234,21 +139,16 @@ class CollectedSessionContextTest(unittest.TestCase):
         self.assertTrue(result["agentmdLoadStatus"][0]["loaded"])
         self.assertIn("缺少非空 systemPrompt", result["agentmdLoadStatus"][0]["message"])
 
-    def test_empty_array_payload_falls_back_to_local_and_logs_reason(self):
+    def test_api_failure_falls_back_to_local_and_logs_reason(self):
         local = Path(tempfile.mkdtemp())
         (local / "AGENTS.md").write_text("# 本地知识\n", encoding="utf-8")
-        responses = [
-            _proc(""),
-            _proc(["U1"]),
-            _proc([], stderr="[WARN] 获取应用类型信息失败: 请求超时"),
-        ]
+        response = (["U1"], {"U1": {"error": "获取应用类型信息失败: 请求超时"}})
         stderr = io.StringIO()
         with patch(
-            "hooks.render_collected_session_context._run_with_timeout", side_effect=responses
+            COLLECT, return_value=response
         ), contextlib.redirect_stderr(stderr):
             result = render(
                 [{"deployUnitId": "U1", "localRepoPath": str(local)}],
-                collector_script="collect-knowledge.js",
             )
 
         self.assertIn("remote 0 / local 1 / 缺 0", result["message"])
@@ -259,22 +159,20 @@ class CollectedSessionContextTest(unittest.TestCase):
         self.assertEqual(status["source"], "local")
         self.assertTrue(status["loaded"])
         self.assertIn("已回退本地 AGENTS.md", status["message"])
-        self.assertIn("空数组", status["message"])
         self.assertIn("获取应用类型信息失败: 请求超时", status["message"])
         log = stderr.getvalue()
-        self.assertIn("collector.env info script=", log)
-        self.assertIn("collector.--deployUnit U1 stderr [WARN] 获取应用类型信息失败: 请求超时", log)
+        self.assertIn("collector.scan start", log)
+        self.assertIn("unit.U1 local_fallback 获取应用类型信息失败: 请求超时", log)
         self.assertIn('render.summary done remote=[] local=["U1"] miss=[]', log)
 
     def test_unlisted_unit_reports_similar_ids(self):
-        responses = [_proc(""), _proc(["LF39.18_WG_FLOW", "OTHER"])]
+        response = (["LF39.18_WG_FLOW", "OTHER"], {})
         stderr = io.StringIO()
         with patch(
-            "hooks.render_collected_session_context._run_with_timeout", side_effect=responses
+            COLLECT, return_value=response
         ), contextlib.redirect_stderr(stderr):
             result = render(
                 [{"deployUnitId": "LF39.18_wg_flow", "localRepoPath": ""}],
-                collector_script="collect-knowledge.js",
             )
 
         message = result["agentmdLoadStatus"][0]["message"]
@@ -282,27 +180,18 @@ class CollectedSessionContextTest(unittest.TestCase):
         self.assertIn('collector.listDeployUnits result count=2 ids=["LF39.18_WG_FLOW", "OTHER"]',
                       stderr.getvalue())
 
-    def test_silent_collector_failure_mentions_missing_knowledge_path(self):
-        missing = str(Path(tempfile.mkdtemp()) / "missing")
-        responses = [_proc(""), _proc(["U1"]), _proc("", returncode=1)]
-        with patch(
-            "hooks.render_collected_session_context._run_with_timeout", side_effect=responses
-        ), contextlib.redirect_stderr(io.StringIO()):
-            result = render(
-                [{"deployUnitId": "U1", "localRepoPath": ""}],
-                collector_script="collect-knowledge.js",
-                knowledge_path=missing,
-            )
-
-        message = result["message"]
-        self.assertIn("返回码 1", message)
-        self.assertIn(f"knowledgePath 不存在: {missing}", message)
+    def test_missing_knowledge_path_is_reported(self):
+        with tempfile.TemporaryDirectory() as directory:
+            missing = str(Path(directory) / "missing")
+            result = render([{"deployUnitId": "U1", "localRepoPath": ""}], knowledge_path=missing)
+            self.assertIn("无法读取知识库", result["message"])
+            self.assertIn(missing, result["message"])
 
     def test_cli_reports_silent_empty_result_and_missing_files_in_message(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory).resolve()
             local = root / "repo"
-            responses = [_proc(""), _proc(["U1"]), _proc([])]
+            response = (["U1"], {"U1": {"systemPrompt": ""}})
             args = [
                 "--selected-deployUnit", json.dumps([{"deployUnitId": "U1", "localRepoPath": str(local)}]),
                 "--knowledge-path", str(root / "sys"),
@@ -310,52 +199,18 @@ class CollectedSessionContextTest(unittest.TestCase):
             ]
             stdout = io.StringIO()
             with patch(
-                "hooks.render_collected_session_context._run_with_timeout", side_effect=responses,
+                COLLECT, return_value=response,
             ), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
                 self.assertEqual(_main(args), 0)
 
             message = json.loads(stdout.getvalue())["message"]
-            self.assertIn("collector 为部署单元 U1 返回空数组", message)
+            self.assertIn("deployUnit U1 缺少非空 systemPrompt", message)
             self.assertIn(str(root / "sys" / "agents.manifest.json"), message)
             self.assertIn(str(local / "AGENTS.md"), message)
             self.assertIn(str(root / "demo" / ".autobizdevops" / "CONTEXT.md"), message)
 
-    def test_npm_install_failure_still_allows_collector(self):
-        def fake_run(command, **_kwargs):
-            if command[-1] == "install":
-                return _proc("", returncode=1, stderr="registry unreachable")
-            if "--listDeployUnits" in command:
-                return _proc(["U1"])
-            return _proc({"systemPrompt": "# 远端知识\n"})
-
-        with patch(
-            "hooks.render_collected_session_context._run_with_timeout", side_effect=fake_run
-        ):
-            result = render(
-                [{"deployUnitId": "U1", "localRepoPath": ""}],
-                collector_script="collect-knowledge.js",
-            )
-
-        self.assertIn("# 远端知识", result["sessionContext"])
-        self.assertEqual(result["agentmdLoadStatus"][0]["source"], "remote")
-
-    def test_npm_install_failure_is_reported_when_collector_also_fails(self):
-        plugin_root = _legacy_plugin_root()
-        with patch(
-            "hooks.render_collected_session_context._run_with_timeout",
-            return_value=_proc("", returncode=1, stderr="registry unreachable"),
-        ):
-            result = render(
-                [{"deployUnitId": "LF39.18_wg_flow", "localRepoPath": ""}],
-                plugin_root=plugin_root,
-                collector_script="collect-knowledge.js",
-            )
-
-        self.assertIn("npm install 失败", result["message"])
-        self.assertIn("已回退旧逻辑", result["message"])
-
     def test_empty_selection_does_not_start_collector(self):
-        with patch("hooks.render_collected_session_context._run_with_timeout") as run:
+        with patch(COLLECT) as run:
             result = render([])
         run.assert_not_called()
         self.assertTrue(result["ok"])
@@ -432,14 +287,13 @@ class CollectedSessionContextTest(unittest.TestCase):
         args = [
             "--selected-deployUnit",
             json.dumps([{"deployUnitId": "LF39.18_wg_flow", "localRepoPath": ""}]),
-            "--knowledge-collector", str(plugin_root / "collect-knowledge.js"),
             "--knowledge-path", str(plugin_root / "sys"),
             "--knowledge-path-platform", "${knowledgePath}",
         ]
         stdout = io.StringIO()
         with patch(
-            "hooks.render_collected_session_context._run_with_timeout",
-            return_value=_proc("", returncode=1, stderr="collector unavailable"),
+            COLLECT,
+            side_effect=KnowledgeCollectorError("collector unavailable"),
         ), contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(io.StringIO()):
             self.assertEqual(_main(args), 0)
 
@@ -456,21 +310,16 @@ class CollectedSessionContextTest(unittest.TestCase):
             command = config["inspectCommands"][platform]["session_context_inject"]
             separator = "\\" if platform == "win32" else "/"
             self.assertIn("render_collected_session_context.py", command)
-            self.assertIn("--collector-timeout-seconds 60", command)
-            self.assertIn("--npm-install-timeout-seconds 15", command)
+            self.assertEqual(command.count("--collector-timeout-seconds"), 1)
+            self.assertRegex(command, r"--collector-timeout-seconds 60(?:\s|$)")
+            self.assertNotIn("npm", command)
             self.assertIn('--knowledge-path-platform "${knowledgePath}"', command)
-            self.assertIn(
-                "--knowledge-collector ${{pluginPath}}{0}hooks{0}collect-knowledge.js".format(
-                    separator
-                ),
-                command,
-            )
+            self.assertNotIn("--knowledge-collector", command)
             self.assertIn(
                 '--knowledge-path "${{pluginPath}}{0}sys"'.format(separator),
                 command,
             )
-        self.assertTrue((ROOT / "hooks" / "collect-knowledge.js").is_file())
-        self.assertTrue((ROOT / "hooks" / "package.json").is_file())
+        self.assertTrue((ROOT / "hooks" / "collect-knowledge.py").is_file())
 
 
 if __name__ == "__main__":

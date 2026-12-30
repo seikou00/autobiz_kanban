@@ -43,8 +43,11 @@ def write_package(temporary_zip, destination, manifest):
             if not root.is_dir():
                 continue
             for directory, subdirs, files in os.walk(root, onerror=raise_walk_error):
-                subdirs[:] = sorted(name for name in subdirs if name != "__pycache__")
                 directory = Path(directory)
+                # 旧版收集器可能在开发机留下 hooks/node_modules。
+                if directory == ROOT / "hooks" and "node_modules" in subdirs:
+                    subdirs.remove("node_modules")
+                subdirs[:] = sorted(name for name in subdirs if name != "__pycache__")
                 archive.write(directory, directory.relative_to(ROOT))
                 for name in sorted(files):
                     path = directory / name

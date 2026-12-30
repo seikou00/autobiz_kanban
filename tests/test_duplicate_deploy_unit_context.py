@@ -75,8 +75,8 @@ class DuplicateDeployUnitContextTest(unittest.TestCase):
 
     def test_collected_loader_skips_ambiguous_id(self):
         with patch(
-            "hooks.render_collected_session_context.list_supported_deploy_units",
-            return_value=["U.normal", "U.duplicate"],
+            "hooks.render_collected_session_context.collect_session",
+            return_value=(["U.normal", "U.duplicate"], {}),
         ), patch(
             "hooks.render_collected_session_context._deploy_unit_prompt",
             return_value="# collected normal unit\n",

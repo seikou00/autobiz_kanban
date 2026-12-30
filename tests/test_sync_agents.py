@@ -133,8 +133,6 @@ class RunFailurePathTest(unittest.TestCase):
         stdout = io.StringIO()
         with mock.patch.object(sync_agents, "get_agents_root", return_value=dest), mock.patch.object(
             sync_agents, "_run_git", side_effect=failures
-        ), mock.patch.object(
-            sync_agents, "prepare_collector_dependencies", return_value="",
         ), contextlib.redirect_stdout(stdout):
             code = sync_agents.main(
                 [
@@ -157,11 +155,6 @@ class RunFailurePathTest(unittest.TestCase):
 
 
 class RunSuccessPathTest(unittest.TestCase):
-    def setUp(self):
-        dependencies = mock.patch.object(sync_agents, "prepare_collector_dependencies", return_value="")
-        self.addCleanup(dependencies.stop)
-        dependencies.start()
-
     def test_payload_records_canonical_urls_and_actual_transport(self):
         config = (
             '{"agentsRepo": {"url": "https://git/x.git", '
@@ -177,7 +170,7 @@ class RunSuccessPathTest(unittest.TestCase):
             side_effect=lambda *, repo_info: {"ok": True, "repo": repo_info},
         ), mock.patch.object(
             sync_agents,
-            "_collector_supported_units",
+            "list_supported_deploy_units",
             return_value=["U1"],
         ):
             result = sync_agents.run(None, None)
@@ -214,8 +207,8 @@ class RunSuccessPathTest(unittest.TestCase):
             return_value={"commit": "abc123", "transport": "https"},
         ), mock.patch.object(
             sync_agents,
-            "_collector_supported_units",
-            return_value=["JS-1", "JS-2"],
+            "list_supported_deploy_units",
+            return_value=["PY-1", "PY-2"],
         ), mock.patch.object(
             sync_agents,
             "build_sync_payload",
@@ -224,8 +217,8 @@ class RunSuccessPathTest(unittest.TestCase):
             result = sync_agents.run(None, None)
 
         self.assertTrue(result["ok"])
-        self.assertEqual(["JS-1", "JS-2"], result["supported_deploy_units"])
-        self.assertEqual("collect-knowledge.js", result["supported_deploy_units_source"])
+        self.assertEqual(["PY-1", "PY-2"], result["supported_deploy_units"])
+        self.assertEqual("collect-knowledge.py", result["supported_deploy_units_source"])
         self.assertIn("识别 2 个支持的部署单元", result["message"])
 
     def test_collector_failure_falls_back_to_manifest_units(self):
@@ -236,8 +229,8 @@ class RunSuccessPathTest(unittest.TestCase):
             return_value={"commit": "abc123", "transport": "https"},
         ), mock.patch.object(
             sync_agents,
-            "_collector_supported_units",
-            side_effect=sync_agents.KnowledgeCollectorError("node failed"),
+            "list_supported_deploy_units",
+            side_effect=sync_agents.KnowledgeCollectorError("collector failed"),
         ), mock.patch.object(
             sync_agents,
             "build_sync_payload",
@@ -253,7 +246,7 @@ class RunSuccessPathTest(unittest.TestCase):
         self.assertTrue(result["ok"])
         self.assertEqual(["MANIFEST-1"], result["supported_deploy_units"])
         self.assertEqual("agents.manifest.json", result["supported_deploy_units_source"])
-        self.assertEqual("node failed", result["collectorWarning"])
+        self.assertEqual("collector failed", result["collectorWarning"])
         self.assertIn("已回退清单解析", result["message"])
 
     def test_empty_collector_result_does_not_erase_manifest_units(self):
@@ -264,7 +257,7 @@ class RunSuccessPathTest(unittest.TestCase):
             return_value={"commit": "abc123", "transport": "https"},
         ), mock.patch.object(
             sync_agents,
-            "_collector_supported_units",
+            "list_supported_deploy_units",
             return_value=[],
         ), mock.patch.object(
             sync_agents,
@@ -289,8 +282,8 @@ class RunSuccessPathTest(unittest.TestCase):
             return_value={"commit": "abc123", "transport": "https"},
         ), mock.patch.object(
             sync_agents,
-            "_collector_supported_units",
-            return_value=["JS-1"],
+            "list_supported_deploy_units",
+            return_value=["PY-1"],
         ), mock.patch.object(
             sync_agents,
             "build_sync_payload",
@@ -299,7 +292,7 @@ class RunSuccessPathTest(unittest.TestCase):
             result = sync_agents.run(None, None)
 
         self.assertTrue(result["ok"])
-        self.assertEqual(["JS-1"], result["supported_deploy_units"])
+        self.assertEqual(["PY-1"], result["supported_deploy_units"])
         self.assertEqual([], result["systems"])
 
     def test_collector_and_manifest_failure_returns_error(self):
@@ -310,8 +303,8 @@ class RunSuccessPathTest(unittest.TestCase):
             return_value={"commit": "abc123", "transport": "https"},
         ), mock.patch.object(
             sync_agents,
-            "_collector_supported_units",
-            side_effect=sync_agents.KnowledgeCollectorError("node failed"),
+            "list_supported_deploy_units",
+            side_effect=sync_agents.KnowledgeCollectorError("collector failed"),
         ), mock.patch.object(
             sync_agents,
             "build_sync_payload",
@@ -320,7 +313,7 @@ class RunSuccessPathTest(unittest.TestCase):
             result = sync_agents.run(None, None)
 
         self.assertFalse(result["ok"])
-        self.assertIn("node failed", result["message"])
+        self.assertIn("collector failed", result["message"])
         self.assertIn("missing manifest", result["message"])
 
     def test_prefer_manifest_flag_skips_collector_and_uses_manifest_units(self):
@@ -337,7 +330,7 @@ class RunSuccessPathTest(unittest.TestCase):
             return_value={"commit": "abc123", "transport": "https"},
         ), mock.patch.object(
             sync_agents,
-            "_collector_supported_units",
+            "list_supported_deploy_units",
             side_effect=AssertionError("collector should not run"),
         ), mock.patch.object(
             sync_agents,
@@ -362,7 +355,7 @@ class RunSuccessPathTest(unittest.TestCase):
             return_value={"commit": "abc123", "transport": "https"},
         ), mock.patch.object(
             sync_agents,
-            "_collector_supported_units",
+            "list_supported_deploy_units",
             side_effect=AssertionError("collector should not run"),
         ), mock.patch.object(
             sync_agents,
@@ -816,17 +809,14 @@ class WriteBoardConfigTest(unittest.TestCase):
         self.assertEqual(sync_agents._platform_key("windows"), "win32")
         self.assertEqual(sync_agents._platform_key(" win32 "), "win32")
 
-    def test_against_real_board_config_copy_changes_exactly_one_line(self):
+    def test_real_board_config_only_changes_supported_array(self):
         real = (ROOT / "board_core" / "board_config.json").read_text(encoding="utf-8")
         cfg = self._write(real)
         sync_agents.merge_supported_units_into_board_config(["X1", "X2"], cfg)
-        after = cfg.read_text(encoding="utf-8").splitlines()
-        before = real.splitlines()
-        self.assertEqual(json.loads("\n".join(after))["supported_deploy_units"], ["X1", "X2"])
-        self.assertEqual(len(before), len(after))
-        diffs = [i for i, (a, b) in enumerate(zip(before, after)) if a != b]
-        self.assertEqual(len(diffs), 1)
-        self.assertIn("supported_deploy_units", before[diffs[0]])
+        after = cfg.read_text(encoding="utf-8")
+        start = real.index("[", real.index('"supported_deploy_units"'))
+        end = real.index("]", start) + 1
+        self.assertEqual(after, real[:start] + '["X1", "X2"]' + real[end:])
 
 
 class LocalKnowledgeRefreshTest(unittest.TestCase):
@@ -844,7 +834,7 @@ class LocalKnowledgeRefreshTest(unittest.TestCase):
         self.addCleanup(patcher.stop)
         patcher.start()
 
-    def _invoke(self, collector_error=None, sync_error=None):
+    def _invoke(self, collector_error=None, sync_error=None, prefer_manifest=True):
         config = json.dumps({
             "agentsRepo": {"url": "https://git/x.git", "ref": "main"},
             "supported_deploy_units": ["OLD"],
@@ -860,12 +850,9 @@ class LocalKnowledgeRefreshTest(unittest.TestCase):
             },
         ), mock.patch.object(
             sync_agents, "list_supported_deploy_units", side_effect=collector_error,
-            return_value=["JS-ONLY", "SHARED", "JS-ONLY"],
-        ) as collector, mock.patch.object(
-            sync_agents, "prepare_collector_dependencies",
-            side_effect=AssertionError("refresh must not install dependencies"),
-        ), contextlib.redirect_stdout(output):
-            sync_agents.main(["--prefer-manifest", "--write-board-config"])
+            return_value=["PY-ONLY", "SHARED", "PY-ONLY"],
+        ) as collector, contextlib.redirect_stdout(output):
+            sync_agents.main(["--write-board-config"] + (["--prefer-manifest"] if prefer_manifest else []))
             stored = json.loads(cfg.read_text(encoding="utf-8"))
         return json.loads(output.getvalue()), stored, collector
 
@@ -875,13 +862,13 @@ class LocalKnowledgeRefreshTest(unittest.TestCase):
         self.assertIn("克隆超时", result["message"])
         self.assertTrue(result["boardConfigWritten"])
         self.assertTrue(result["localKnowledgeRefreshed"])
-        self.assertEqual(config["supported_deploy_units"], ["JS-ONLY", "SHARED", "JSON-ONLY"])
+        self.assertEqual(config["supported_deploy_units"], ["PY-ONLY", "SHARED", "JSON-ONLY"])
         self.assertEqual(config["inspectCommands"][sync_agents._platform_key()]["knowledge_path"], str(self.dest))
-        self.assertEqual(collector.call_args.kwargs["dependency_error"], "")
+        collector.assert_called_once_with(self.dest)
 
-    def test_missing_js_dependencies_still_writes_json_after_timeout(self):
+    def test_collector_timeout_still_writes_manifest_after_git_timeout(self):
         result, config, _ = self._invoke(
-            collector_error=sync_agents.KnowledgeCollectorError("Cannot find module 'gray-matter'"),
+            collector_error=sync_agents.KnowledgeCollectorError("collector timeout"),
             sync_error=subprocess.TimeoutExpired("git", 10),
         )
         self.assertFalse(result["ok"])
@@ -889,16 +876,22 @@ class LocalKnowledgeRefreshTest(unittest.TestCase):
         self.assertEqual(config["supported_deploy_units"], ["SHARED", "JSON-ONLY"])
         self.assertEqual(result["supported_deploy_units_source"], "agents.manifest.json")
 
+    def test_write_reuses_sync_scan(self):
+        result, config, collector = self._invoke(prefer_manifest=False)
+        collector.assert_called_once()
+        self.assertTrue(result["ok"])
+        self.assertEqual(config["supported_deploy_units"], ["PY-ONLY", "SHARED", "JSON-ONLY"])
+
     def test_success_also_refreshes_union_despite_prefer_manifest(self):
         result, config, _ = self._invoke()
         self.assertTrue(result["ok"])
         self.assertTrue(result["boardConfigWritten"])
-        self.assertEqual(config["supported_deploy_units"], ["JS-ONLY", "SHARED", "JSON-ONLY"])
+        self.assertEqual(config["supported_deploy_units"], ["PY-ONLY", "SHARED", "JSON-ONLY"])
 
     def test_both_sources_unavailable_preserves_old_config(self):
         (self.dest / "agents.manifest.json").write_text("invalid JSON", encoding="utf-8")
         result, config, _ = self._invoke(
-            collector_error=sync_agents.KnowledgeCollectorError("node unavailable"),
+            collector_error=sync_agents.KnowledgeCollectorError("collector unavailable"),
             sync_error=RuntimeError("克隆失败"),
         )
         self.assertNotIn("boardConfigWritten", result)
